@@ -164,10 +164,10 @@ def test_run_without_strategy_or_data(tmp_path, data):
         s.run({"a": [1]}, progress=False)
 
 
-def test_backend_not_local(tmp_path, data):
+def test_backend_unknown(tmp_path, data):
     s = mk(tmp_path, data, Q.good)
-    with pytest.raises(NotImplementedError):
-        s.run({"a": [1]}, backend="ray", progress=False)
+    with pytest.raises(ValueError, match="unknown backend"):
+        s.run({"a": [1]}, backend="nope", progress=False)
 
 
 def test_decorator_form_and_depends_on(tmp_path, data):
