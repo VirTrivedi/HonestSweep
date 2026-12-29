@@ -89,9 +89,9 @@ assigned to the cluster whose mean series they correlate with most.
 N_{\text{eff}} \approx \bar\rho + (1 - \bar\rho)\,N
 \]
 
-with \(\bar\rho\) the mean off-diagonal correlation, clipped to \([1, N]\). This formula is
-reported as `n_trials_effective_simple` and is **not verified against its source**; see the
-[FAQ](faq.md#effective-n-fallback-formula). It is not used for any DSR number.
+with \(\bar\rho\) the mean off-diagonal correlation, clipped to \([1, N]\). This formula
+(Bailey and López de Prado, 2014, Appendix A.3) is reported as `n_trials_effective_simple`; see
+the [FAQ](faq.md#effective-n-fallback-formula). It is not used for any DSR number.
 
 `sweeplab.stats.effective_n_clustering`, `cluster_representatives`, `effective_n_fallback`.
 

@@ -9,3 +9,4 @@ dist/
 SPEC.md
 # Claude Code local state and agent worktrees
 .claude/
+site/

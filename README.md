@@ -41,6 +41,6 @@ renaming the function do not.
 - Notebook: [`examples/flagship_null_momentum.ipynb`](examples/flagship_null_momentum.ipynb)
   sweeps 240 momentum configurations on a random walk and shows the winner failing deflation.
 
-Optional Ray backend: `backend="ray"` (not yet run against a real Ray cluster). Per-trial
+Optional Ray backend: `backend="ray"` tested on a real single-machine Ray, not yet on a multi-node cluster. Per-trial
 `timeout=` is local-backend only. Optuna adapter:
 `study.run(space, sampler=optuna_study, n_trials=N)`.
