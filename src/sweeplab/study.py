@@ -12,7 +12,7 @@ from scipy import stats as sps
 from tqdm.auto import tqdm
 
 from . import __version__
-from .backends.local import run_local
+from .backends.local import check_timeout, run_local
 from .grid import expand_grid
 from .hashing import cache_key, canonical_params, code_hash, data_hash
 from .ledger import Ledger, home
@@ -91,13 +91,17 @@ class Study:
 
     # -- running ---------------------------------------------------------------
     def run(self, grid, backend: str = "local", n_jobs: int = -1, periods_per_year: int | None = None,
-            force: bool = False, progress: bool = True, ray_address: str | None = None) -> Results:
+            force: bool = False, progress: bool = True, timeout: float | None = None,
+            ray_address: str | None = None) -> Results:
         if self._fn is None:
             raise RuntimeError("register a strategy with @study.strategy first")
         if self.data is None:
             raise RuntimeError("Study needs data=... to run")
         if backend not in ("local", "ray"):
             raise ValueError(f"unknown backend {backend!r}: choose 'local' or 'ray'")
+        check_timeout(timeout)
+        if backend == "ray" and timeout is not None:
+            raise ValueError("timeout is only supported by the 'local' backend")
         ch, dh = self._code_hash, self._data_hash
         configs = expand_grid(grid)
         todo, cached = [], 0
@@ -116,7 +120,7 @@ class Study:
                 from .backends.ray import run_ray
                 results = run_ray(self._fn, self.data, todo, address=ray_address, n_jobs=n_jobs)
             else:
-                results = run_local(self._fn, self.data, todo, n_jobs)
+                results = run_local(self._fn, self.data, todo, n_jobs, timeout)
             for idx, ret, err, dur in results:
                 params = configs[idx]
                 key = cache_key(ch, dh, params)
