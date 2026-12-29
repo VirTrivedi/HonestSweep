@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS trials (
   status TEXT, error TEXT, n_obs INTEGER, sharpe REAL, mean REAL, std REAL,
   skew REAL, kurtosis REAL, started_at TEXT, finished_at TEXT, duration REAL,
   sweeplab_version TEXT, python_version TEXT, hostname TEXT,
-  run_id INTEGER, grid_pos INTEGER
+  run_id INTEGER, grid_pos INTEGER, optuna_trial INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_cache ON trials(cache_key);
 CREATE TABLE IF NOT EXISTS events (ts TEXT DEFAULT CURRENT_TIMESTAMP, message TEXT);
@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 COLUMNS = ["study", "params", "code_hash", "data_hash", "cache_key", "status", "error", "n_obs",
            "sharpe", "mean", "std", "skew", "kurtosis", "started_at", "finished_at", "duration",
-           "sweeplab_version", "python_version", "hostname", "run_id", "grid_pos"]
+           "sweeplab_version", "python_version", "hostname", "run_id", "grid_pos",
+           "optuna_trial"]
 
 
 def home() -> Path:
@@ -44,7 +45,7 @@ class Ledger:
                 self.con.execute("PRAGMA journal_mode=WAL")
                 self.con.executescript(SCHEMA)
                 have = {r[1] for r in self.con.execute("PRAGMA table_info(trials)")}
-                for col in ("run_id", "grid_pos"):  # ledgers created before these existed
+                for col in ("run_id", "grid_pos", "optuna_trial"):  # ledgers created before these existed
                     if col not in have:
                         self.con.execute(f"ALTER TABLE trials ADD COLUMN {col} INTEGER")
                 self.con.commit()

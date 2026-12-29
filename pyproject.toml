@@ -26,6 +26,7 @@ classifiers = [
 dependencies = ["pandas", "numpy", "scipy", "scikit-learn", "pyarrow", "tqdm", "jinja2", "plotly", "cloudpickle"]
 
 [project.optional-dependencies]
+optuna = ["optuna"]
 ray = ["ray"]
 dev = ["pytest", "hypothesis", "ruff", "build"]
 

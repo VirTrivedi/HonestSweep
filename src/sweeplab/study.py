@@ -92,7 +92,14 @@ class Study:
     # -- running ---------------------------------------------------------------
     def run(self, grid, backend: str = "local", n_jobs: int = -1, periods_per_year: int | None = None,
             force: bool = False, progress: bool = True, timeout: float | None = None,
-            ray_address: str | None = None) -> Results:
+            ray_address: str | None = None, sampler=None, n_trials: int | None = None) -> Results:
+        if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
+            if backend != "local" or timeout is not None:
+                raise ValueError("sampler= runs trials one at a time on the local backend; "
+                                 "backend/timeout options are not supported with it yet")
+            from .adapters.optuna import run_optuna
+            return run_optuna(self, sampler, grid, n_trials, periods_per_year=periods_per_year,
+                              force=force, progress=progress)
         if self._fn is None:
             raise RuntimeError("register a strategy with @study.strategy first")
         if self.data is None:
