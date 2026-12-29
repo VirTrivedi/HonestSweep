@@ -12,7 +12,7 @@ from scipy import stats as sps
 from tqdm.auto import tqdm
 
 from . import __version__
-from .backends.local import run_local
+from .backends.local import check_timeout, run_local
 from .grid import expand_grid
 from .hashing import cache_key, canonical_params, code_hash, data_hash
 from .ledger import Ledger, home
@@ -91,13 +91,14 @@ class Study:
 
     # -- running ---------------------------------------------------------------
     def run(self, grid, backend: str = "local", n_jobs: int = -1, periods_per_year: int | None = None,
-            force: bool = False, progress: bool = True) -> Results:
+            force: bool = False, progress: bool = True, timeout: float | None = None) -> Results:
         if self._fn is None:
             raise RuntimeError("register a strategy with @study.strategy first")
         if self.data is None:
             raise RuntimeError("Study needs data=... to run")
         if backend != "local":
             raise NotImplementedError("only the 'local' backend is in the MVP")
+        check_timeout(timeout)
         ch, dh = self._code_hash, self._data_hash
         configs = expand_grid(grid)
         todo, cached = [], 0
@@ -112,7 +113,7 @@ class Study:
         bar = tqdm(total=len(configs), disable=not progress, desc=self.name)
         bar.update(cached)
         try:
-            for idx, ret, err, dur in run_local(self._fn, self.data, todo, n_jobs):
+            for idx, ret, err, dur in run_local(self._fn, self.data, todo, n_jobs, timeout):
                 params = configs[idx]
                 key = cache_key(ch, dh, params)
                 finished = _now()

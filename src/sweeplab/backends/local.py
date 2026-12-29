@@ -43,12 +43,113 @@ def _work(idx: int, params: dict):
     return idx, r, err, dur
 
 
-def run_local(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs: int = -1
-              ) -> Iterator[tuple[int, pd.Series | None, str | None, float]]:
+def check_timeout(timeout: float | None) -> None:
+    if timeout is None:
+        return
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float, np.integer, np.floating)) \
+            or not (0 < timeout < float("inf")):
+        raise ValueError(f"timeout must be a positive number of seconds or None, got {timeout!r}")
+
+
+def _timeout_worker(conn, fn_bytes: bytes, data_bytes: bytes) -> None:
+    _init(fn_bytes, data_bytes)
+    conn.send("ready")
+    while True:
+        try:
+            msg = conn.recv()
+        except EOFError:
+            return
+        if msg is None:
+            return
+        conn.send(_work(*msg))
+
+
+def _run_with_timeout(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs: int, timeout: float):
+    """Each worker is a killable process; a trial past its deadline gets its worker killed and respawned.
+    The deadline starts when a trial is dispatched to an initialised worker, not at process start."""
+    import contextlib
+    import multiprocessing as mp
+    from multiprocessing.connection import wait
+    ctx = mp.get_context("spawn")
+    fn_b, data_b = cloudpickle.dumps(fn), cloudpickle.dumps(data)
+    pending = list(reversed(tasks))
+    n_workers = min(n_jobs, len(tasks))
+    workers: list[dict] = []
+
+    def spawn() -> dict:
+        parent, child = ctx.Pipe()
+        proc = ctx.Process(target=_timeout_worker, args=(child, fn_b, data_b), daemon=True)
+        proc.start()
+        child.close()
+        w = {"proc": proc, "conn": parent, "task": None, "deadline": None, "ready": False}
+        workers.append(w)
+        return w
+
+    def kill(w: dict) -> None:
+        workers.remove(w)
+        with contextlib.suppress(Exception):
+            w["proc"].kill()
+        w["proc"].join(5)
+        w["conn"].close()
+
+    try:
+        for _ in range(n_workers):
+            spawn()
+        while pending or any(w["task"] is not None for w in workers):
+            for w in workers:
+                if w["ready"] and w["task"] is None and pending:
+                    w["task"] = pending.pop()
+                    w["t0"] = time.perf_counter()
+                    w["deadline"] = time.monotonic() + timeout
+                    w["conn"].send(w["task"])
+            now = time.monotonic()
+            deadlines = [w["deadline"] for w in workers if w["task"] is not None]
+            wait_for = max(0.0, min(deadlines) - now) if deadlines else None
+            ready = wait([w["conn"] for w in workers], wait_for)
+            for w in workers[:]:
+                if w["conn"] in ready:
+                    try:
+                        msg = w["conn"].recv()
+                    except (EOFError, OSError):
+                        task = w["task"]
+                        kill(w)
+                        if task is None:
+                            raise RuntimeError("timeout worker died during startup") from None
+                        spawn()
+                        yield task[0], None, "worker process died unexpectedly", time.perf_counter() - w["t0"]
+                        continue
+                    if msg == "ready":
+                        w["ready"] = True
+                    else:
+                        w["task"], w["deadline"] = None, None
+                        yield msg
+            now = time.monotonic()
+            for w in workers[:]:
+                if w["task"] is not None and now >= w["deadline"] and w["conn"] not in ready:
+                    task = w["task"]
+                    kill(w)
+                    if pending:
+                        spawn()
+                    yield task[0], None, f"timeout after {timeout:g}s", time.perf_counter() - w["t0"]
+            if pending and len(workers) < n_workers:
+                while len(workers) < n_workers:
+                    spawn()
+    finally:
+        for w in workers[:]:
+            kill(w)
+
+
+def run_local(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs: int = -1,
+              timeout: float | None = None) -> Iterator[tuple[int, pd.Series | None, str | None, float]]:
     """Yield (task_index, returns, error, duration) as trials finish."""
     import os
+    check_timeout(timeout)
     if n_jobs == -1:
         n_jobs = os.cpu_count() or 1
+    if timeout is not None:
+        if tasks:
+            yield from _run_with_timeout(fn, data, tasks, max(1, n_jobs), float(timeout))
+        return
     if n_jobs <= 1 or len(tasks) <= 1:
         for idx, params in tasks:
             r, err, dur = evaluate(fn, data, params)
