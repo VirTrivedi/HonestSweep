@@ -1,0 +1,85 @@
+# FAQ and limitations
+
+sweeplab is alpha software. This page lists what is verified, what is not, and where the
+statistics can mislead.
+
+## Effective-N fallback formula
+
+`n_trials_effective_simple` uses \(N_{\text{eff}} \approx \bar\rho + (1-\bar\rho)N\). The project
+spec says this formula must be verified against its source before being relied on, and **that
+verification has not been done**. The formula is reported for transparency only; no DSR, flag or
+verdict uses it. If you need a number you can defend, use the clustering estimate, and say that
+it is an estimate.
+
+The clustering estimate itself is a simplified, ONC-style procedure (k-means with silhouette
+selection), not the full algorithm of López de Prado and Lewis (2019), and it has not been
+validated against their results.
+
+## Ray backend
+
+The Ray backend is tested against an in-process fake of Ray's API and, where Ray is installed,
+a local single-machine Ray. It has **not been run against a real multi-node cluster**, so
+behaviour there (serialization of large data, worker loss, autoscaling) is unverified. Timeouts
+are not supported with Ray.
+
+## Deflation caveats
+
+- **A low DSR is not proof of no skill, and a high DSR is not proof of skill.** DSR is a
+  probability computed under assumptions: trial Sharpes behave roughly like draws from one
+  distribution, the returns are roughly stationary, and the best trial's skewness and kurtosis
+  describe its sampling error. With few trials or short samples the numbers are rough, and
+  `honest()` says so when fewer than 20 trials were run.
+- **The variance \(V\) is estimated from the trials you ran.** If your grid is narrow, \(V\) is
+  small and \(SR_0\) is optimistic; if it contains many obviously bad configurations, \(V\) is
+  large and \(SR_0\) is harsh. The result depends on the shape of the search space, which is
+  partly a choice.
+- **Effective N is an estimate, and it changes the answer.** Clustering can undercount distinct
+  ideas (merging different strategies that happen to correlate in this sample) or overcount them
+  (splitting one idea across clusters). Both DSR values are shown; neither should be read to
+  two decimals.
+- **Adaptive search is not an i.i.d. search.** The DSR derivation assumes trials are not chosen
+  using each other's results. With the Optuna adapter that assumption is violated, and neither
+  raw nor effective N is exact. Use them as a warning level, not a p-value.
+- **sweeplab only counts what it sees.** Trials you ran in another notebook, other strategies
+  you discarded before using sweeplab, and data you looked at while forming the idea are not in
+  N. The ledger is only as honest as the workflow around it.
+- **Data snooping across data sets.** N counts distinct (code, parameters) pairs across the whole
+  ledger, but the variance, effective N and PBO use only the current data. If you tune on
+  several datasets in one study, read the numbers per dataset.
+- **PBO needs return series on a common index.** It is computed from trials with identical,
+  aligned indices; configurations with different warm-up periods are cut to the overlap
+  (the `dropna` of an inner join), which can shorten the sample.
+- **MinTRL is not deflated.** It takes the best Sharpe at face value.
+- **Sharpe is per-period, annualization is by \(\sqrt{\text{ppy}}\).** This assumes uncorrelated
+  returns. Autocorrelated strategies (for example a smoothed or illiquid series) have their
+  annualized Sharpe overstated.
+
+## FAQ
+
+**Does editing a comment add trials?** No. Comments, docstrings, whitespace, decorators and the
+function name are normalized away. Changing a constant or any logic does.
+
+**I changed a helper function, why did N not grow?** Helpers are only hashed if you list them:
+`@study.strategy(depends_on=[helper])`.
+
+**Why does `honest()` count failed trials?** A configuration that crashed was still something
+you tried and could have fixed and rerun. Dropping failures would let you hide search effort.
+
+**Can I reset the count?** `study.reset(confirm=True)` wipes the history and logs the event.
+Starting a new study with a different name does the same silently, so keep one study per idea.
+
+**Why is my strategy rerun when nothing changed?** The data hash changed (a new row, a different
+dtype or index), or the strategy has a closure or default argument whose value changed. Both
+are part of the cache key.
+
+**Can I use it without the Study?** Yes. `sweeplab.stats` has pure functions for Sharpe, PSR,
+DSR, MinTRL, CSCV and effective N that take plain arrays.
+
+**Can a strategy return something other than a Series?** An array-like is converted to a Series
+with a default integer index, but a timestamp-indexed Series is the contract and is required for
+sensible annualization and for aligning trials in PBO.
+
+**Where is the real-data example?** The [flagship notebook][nb] has a clearly marked TODO for a
+real-dataset section; it is not implemented because it needs downloaded data.
+
+[nb]: https://github.com/VirTrivedi/Sweep-Runner/blob/main/examples/flagship_null_momentum.ipynb

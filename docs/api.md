@@ -1,0 +1,116 @@
+# API reference
+
+Hand-written reference for the public API. Everything here is importable from `sweeplab` or
+`sweeplab.stats`.
+
+## `sweeplab.Study`
+
+```python
+Study(name: str, data=None, root: str | Path | None = None)
+```
+
+A named collection of trials. `data` is the DataFrame, Series or array handed to the strategy.
+`root` overrides the storage folder (default `$SWEEPLAB_HOME/<name>`, else `./.sweeplab/<name>`).
+Without `root`, `name` must be a plain folder name.
+
+### `Study.open(name, data=None, root=None) -> Study`
+Class method. Reopens an existing study; raises `FileNotFoundError` if there is no ledger.
+
+### `Study.strategy(fn=None, *, depends_on=None)`
+Decorator (or plain call) that registers the strategy `fn(data, **params) -> pd.Series` and
+computes its code hash. `depends_on` is a list of helper functions whose source is included in
+the hash. Returns the function unchanged.
+
+### `Study.run(grid, backend="local", n_jobs=-1, periods_per_year=None, force=False, progress=True, timeout=None, ray_address=None, sampler=None, n_trials=None) -> Results`
+
+| Argument | Meaning |
+|---|---|
+| `grid` | dict of parameter name to values (Cartesian product), or a list of parameter dicts. With `sampler=`, a function `space(trial) -> dict` |
+| `backend` | `"local"` or `"ray"` |
+| `n_jobs` | worker processes (`-1` = all CPUs, `1` = in-process); for Ray, cap on in-flight trials |
+| `periods_per_year` | annualization factor; inferred from the index frequency if `None` |
+| `force` | rerun cached configurations (not counted as new trials) |
+| `progress` | show a tqdm bar |
+| `timeout` | per-trial limit in seconds; local backend only |
+| `ray_address` | address of an existing Ray cluster |
+| `sampler`, `n_trials` | an Optuna study (direction `maximize`) and the number of ask/tell rounds |
+
+Raises `RuntimeError` if no strategy is registered or the study has no data, and `ValueError` for
+an unknown backend or an unsupported option combination.
+
+### `Study.trials() -> pd.DataFrame`
+The full ledger, one row per recorded run.
+
+### `Study.reset(confirm=False)`
+Wipes the trial history. Requires `confirm=True`; logs the event.
+
+## `sweeplab.results.Results`
+
+Returned by `Study.run`. A view of the study's trials on the current data.
+
+| Member | Description |
+|---|---|
+| `trials` | DataFrame of trials deduplicated by cache key, in run order, with `sharpe_annualized` |
+| `all_trials` | the raw ledger |
+| `ok()` | successful trials only |
+| `returns_matrix()` | T x N DataFrame of the successful trials' returns on their common index |
+| `best()` | dict: `params`, `sharpe`, `sharpe_annualized`, `cache_key`, `trial_id` |
+| `best_returns()` | the best configuration's returns |
+| `honest(S=16, seed=0)` | an `Honest` summary (cached until the ledger changes) |
+| `report(path="report.html")` | writes the HTML report and returns its absolute path |
+
+## `sweeplab.results.Honest`
+
+A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `best_params` | dict | winning configuration |
+| `best_sharpe`, `best_sharpe_ann` | float | per-period and annualized Sharpe |
+| `n_trials_raw` | int | distinct (code hash, params) pairs ever run, failures included |
+| `n_trials_ok` | int | successful trials on the current data |
+| `n_trials_effective` | float or None | clusters of similar trials; `None` if fewer than 3 trials or 10 rows |
+| `n_trials_effective_simple` | float or None | simple fallback (unverified formula) |
+| `var_sharpe` | float | variance of trial Sharpes (raw-N SR0) |
+| `psr` | float | PSR against 0 |
+| `dsr_raw_n`, `dsr_effective_n` | float, float or None | deflated Sharpe ratio |
+| `pbo` | float or None | probability of backtest overfitting; `None` if fewer than 2 trials |
+| `mintrl_periods`, `mintrl_years` | float | minimum track record length |
+| `verdict` | str | one-line summary |
+| `flags` | list[str] | warnings |
+
+## `sweeplab.stats`
+
+Pure functions, per-period Sharpe throughout. Kurtosis arguments are **not** excess kurtosis.
+
+| Function | Description |
+|---|---|
+| `sharpe(returns)` | mean / std (ddof = 1); NaN for fewer than 2 observations, 0.0 for zero volatility |
+| `moments(returns)` | `(skewness, kurtosis)` with biased estimators and non-excess kurtosis |
+| `psr(sr, T, skew, kurt, sr_benchmark=0.0)` | probabilistic Sharpe ratio |
+| `expected_max_sharpe(n_trials, var_sharpe)` | SR0, the expected maximum Sharpe of `n_trials` unskilled trials |
+| `dsr(sr, T, skew, kurt, n_trials, var_sharpe)` | deflated Sharpe ratio, `psr(..., sr_benchmark=SR0)` |
+| `mintrl(sr, skew, kurt, sr_benchmark=0.0, alpha=0.05)` | minimum track record length in periods |
+| `running_curve(sharpes_in_order, var_sharpe_fn_or_value=None)` | `(running_best, running_SR0)` arrays; `None` uses the expanding variance |
+| `cscv(returns_df, S=16, max_combinations=5000, seed=0)` | a `CSCVResult` with `pbo`, `logits`, `is_sharpe`, `oos_sharpe`, `n_combinations`, `S` |
+| `effective_n_clustering(returns_df, max_trials=2000, seed=0)` | `(n_clusters, labels, order)` |
+| `cluster_representatives(returns_df, labels)` | equal-weight mean return series per cluster |
+| `effective_n_fallback(corr_or_returns)` | simple estimate, **unverified formula** |
+
+```python
+import numpy as np
+from sweeplab import stats as st
+
+sr, T = 0.09, 1000
+st.psr(sr, T, skew=0.0, kurt=3.0)                         # vs a zero benchmark
+sr0 = st.expected_max_sharpe(n_trials=240, var_sharpe=0.0004)
+st.dsr(sr, T, 0.0, 3.0, n_trials=240, var_sharpe=0.0004)  # = psr(..., sr_benchmark=sr0)
+```
+
+## Command line
+
+```text
+sweeplab ls
+sweeplab show <study>
+sweeplab report <study> [-o report.html]
+```

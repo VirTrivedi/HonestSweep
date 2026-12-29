@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
 - `res.honest()` verdict that deflates the winner by the number of trials tried.
 - Self-contained HTML report (`res.report(...)`).
 - CLI: `sweeplab ls`, `sweeplab show`, `sweeplab report`.
+- Documentation site (mkdocs-material; `pip install sweeplab[docs]`, `mkdocs serve`), a CI
+  job that builds it with `--strict`, and the executed notebook
+  `examples/flagship_null_momentum.ipynb`.
 - `examples/null_demo.py`: momentum on a random walk failing deflation.
 - CI (ruff + pytest on Linux/macOS/Windows, Python 3.11-3.13), tag-triggered PyPI release
   workflow, PEP 561 `py.typed` marker.
