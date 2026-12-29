@@ -29,6 +29,7 @@ dependencies = ["pandas", "numpy", "scipy", "scikit-learn", "pyarrow", "tqdm", "
 optuna = ["optuna"]
 ray = ["ray"]
 dev = ["pytest", "hypothesis", "ruff", "build"]
+docs = ["mkdocs-material>=9.5", "pymdown-extensions"]
 
 [project.urls]
 Homepage = "https://github.com/VirTrivedi/Sweep-Runner"
