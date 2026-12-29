@@ -5,11 +5,11 @@ statistics can mislead.
 
 ## Effective-N fallback formula
 
-`n_trials_effective_simple` uses \(N_{\text{eff}} \approx \bar\rho + (1-\bar\rho)N\). The project
-spec says this formula must be verified against its source before being relied on, and **that
-verification has not been done**. The formula is reported for transparency only; no DSR, flag or
-verdict uses it. If you need a number you can defend, use the clustering estimate, and say that
-it is an estimate.
+`n_trials_effective_simple` uses \(N_{\text{eff}} \approx \bar\rho + (1-\bar\rho)N\), from
+Bailey and López de Prado (2014), Appendix A.3, equations (8) and (9), where \(\bar\rho\) is the
+mean off-diagonal correlation. The implementation matches the paper; the only difference is that
+sweeplab clips the result to \([1, N]\). It is reported alongside the clustering estimate and no
+DSR, flag or verdict uses it. Both are estimates; say so when you quote them.
 
 The clustering estimate itself is a simplified, ONC-style procedure (k-means with silhouette
 selection), not the full algorithm of López de Prado and Lewis (2019), and it has not been
@@ -18,8 +18,9 @@ validated against their results.
 ## Ray backend
 
 The Ray backend is tested against an in-process fake of Ray's API and, where Ray is installed,
-a local single-machine Ray. It has **not been run against a real multi-node cluster**, so
-behaviour there (serialization of large data, worker loss, autoscaling) is unverified. Timeouts
+a real single-machine Ray (verified with Ray 2.61.0 on Python 3.13, macOS). It has **not been run
+against a multi-node cluster**, so behaviour there (serialization of large data, worker loss,
+autoscaling) is unverified. Timeouts
 are not supported with Ray.
 
 ## Deflation caveats

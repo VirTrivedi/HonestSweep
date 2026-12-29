@@ -70,7 +70,7 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 | `n_trials_raw` | int | distinct (code hash, params) pairs ever run, failures included |
 | `n_trials_ok` | int | successful trials on the current data |
 | `n_trials_effective` | float or None | clusters of similar trials; `None` if fewer than 3 trials or 10 rows |
-| `n_trials_effective_simple` | float or None | simple fallback (unverified formula) |
+| `n_trials_effective_simple` | float or None | simple fallback (Bailey and López de Prado 2014, App. A.3) |
 | `var_sharpe` | float | variance of trial Sharpes (raw-N SR0) |
 | `psr` | float | PSR against 0 |
 | `dsr_raw_n`, `dsr_effective_n` | float, float or None | deflated Sharpe ratio |
@@ -95,7 +95,7 @@ Pure functions, per-period Sharpe throughout. Kurtosis arguments are **not** exc
 | `cscv(returns_df, S=16, max_combinations=5000, seed=0)` | a `CSCVResult` with `pbo`, `logits`, `is_sharpe`, `oos_sharpe`, `n_combinations`, `S` |
 | `effective_n_clustering(returns_df, max_trials=2000, seed=0)` | `(n_clusters, labels, order)` |
 | `cluster_representatives(returns_df, labels)` | equal-weight mean return series per cluster |
-| `effective_n_fallback(corr_or_returns)` | simple estimate, **unverified formula** |
+| `effective_n_fallback(corr_or_returns)` | simple estimate (Bailey and López de Prado 2014, App. A.3) |
 
 ```python
 import numpy as np

@@ -121,8 +121,8 @@ of in-flight trials.
 
 !!! note "Ray status"
     The Ray backend is tested against an in-process stand-in for Ray's API and, when Ray is
-    installed, a single-machine local Ray. It **has not been run against a real multi-node
-    cluster**. Treat cluster use as untested until this note is removed.
+    installed, a real single-machine Ray. It **has not been run against a multi-node cluster**.
+    Treat cluster use as untested until this note is removed.
 
 **Timeout.** `study.run(grid, timeout=30)` gives each trial 30 seconds. A trial that overruns
 has its worker process killed and respawned, and is recorded as failed with
