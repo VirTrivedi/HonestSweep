@@ -48,8 +48,8 @@ def test_mintrl_closed_form():
     assert math.isclose(psr(sr, T, g3, g4, 0.02), 0.95, rel_tol=1e-9)
 
 
-# NOTE: no published worked example from Bailey/LdP is reproduced here (not recalled
-# with enough confidence); checks are against independent direct formula evaluation.
+# NOTE: checks here are direct formula evaluation; published worked examples and skfolio
+# cross-checks live in tests/test_stats_reference.py.
 
 @settings(max_examples=100, deadline=None)
 @given(st.floats(-0.3, 0.3), st.floats(0.001, 0.2), st.floats(-0.5, 0.5),
