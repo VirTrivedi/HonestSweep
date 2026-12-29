@@ -122,6 +122,7 @@ class Study:
         run_id = self.ledger.next_run_id()
         bar = tqdm(total=len(configs), disable=not progress, desc=self.name)
         bar.update(cached)
+        results = None
         try:
             if backend == "ray":
                 from .backends.ray import run_ray
@@ -160,6 +161,8 @@ class Study:
                 bar.set_postfix(done=done, cached=cached, failed=failed)
                 bar.update(1)
         finally:
+            if results is not None:
+                results.close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
         ppy = periods_per_year or _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
         self.ledger.set_meta("periods_per_year", ppy)
