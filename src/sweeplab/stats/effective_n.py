@@ -36,9 +36,12 @@ def effective_n_fallback(corr_matrix_or_returns_df) -> float:
     """Simple N_eff = rho_bar + (1 - rho_bar) * N, rho_bar = mean off-diagonal correlation,
     clipped to [1, N].
 
-    NOTE: this formula is UNVERIFIED against the source (SPEC 4.5 says to verify before
-    shipping). Input is a square symmetric unit-diagonal matrix (treated as a correlation
-    matrix) or a T x N returns frame/array.
+    Source: Bailey & Lopez de Prado (2014), "The Deflated Sharpe Ratio", Appendix A.3,
+    Eq. (8) (equal-weighted average correlation) and Eq. (9) (N_hat = rho_hat + (1 - rho_hat) M,
+    an interpolation between N = 1 at rho = 1 and N = M at rho = 0). The paper does not clip;
+    we clip to [1, N] because a negative rho_bar can push the raw value above N. Input is a
+    square symmetric unit-diagonal matrix (treated as a correlation matrix) or a T x N
+    returns frame/array.
     """
     a = np.asarray(corr_matrix_or_returns_df, dtype=float)
     c = a if _is_corr_matrix(a) else _corr(a)
