@@ -12,6 +12,7 @@ license = { text = "MIT" }
 dependencies = ["pandas", "numpy", "scipy", "scikit-learn", "pyarrow", "tqdm", "jinja2", "plotly", "cloudpickle"]
 
 [project.optional-dependencies]
+optuna = ["optuna"]
 dev = ["pytest", "hypothesis", "ruff"]
 
 [project.scripts]

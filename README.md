@@ -24,7 +24,9 @@ CLI: `sweeplab ls`, `sweeplab show <study>`, `sweeplab report <study> -o report.
 ## MVP status
 Done: ledger, code/data hashing, cache and resume, local backend, `sweeplab.stats`
 (Sharpe, PSR, DSR, MinTRL, CSCV/PBO, effective N), HTML report, CLI.
-Not yet: Ray backend, Optuna adapter, docs site, CI. `examples/null_demo.py` runs momentum on
+Optuna adapter: `study.run(space, sampler=optuna_study, n_trials=N)` (`pip install sweeplab[optuna]`).
+
+Not yet: Ray backend, docs site, CI. `examples/null_demo.py` runs momentum on
 a random walk and shows the winner failing deflation.
 
 Counting rule: N is every distinct (code_hash, params) pair ever run in the study, failed
