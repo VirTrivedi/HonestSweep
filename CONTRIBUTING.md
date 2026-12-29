@@ -3,8 +3,8 @@
 ## Dev setup
 
 ```bash
-git clone https://github.com/VirTrivedi/Sweep-Runner
-cd Sweep-Runner
+git clone https://github.com/VirTrivedi/honestsweep
+cd honestsweep
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 ```
@@ -24,7 +24,7 @@ CI runs both commands on Linux, macOS and Windows for Python 3.11, 3.12 and 3.13
 
 ## How the stats are tested
 
-`sweeplab.stats` is checked in three ways:
+`honestsweep.stats` is checked in three ways:
 
 - Known values and edge cases (constant, empty, NaN-containing and tiny series).
 - Property tests with `hypothesis` (see `tests/strategies.py`), e.g. invariance to

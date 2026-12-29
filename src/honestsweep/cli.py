@@ -8,7 +8,7 @@ from .study import Study
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="sweeplab")
+    ap = argparse.ArgumentParser(prog="honestsweep")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ls")
     sh = sub.add_parser("show"); sh.add_argument("study")

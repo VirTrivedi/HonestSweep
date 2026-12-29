@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-import sweeplab as sl
+import honestsweep as hs
 
 
 def momentum(data, lookback, hold):
@@ -16,7 +16,7 @@ if __name__ == "__main__":
     rng = np.random.default_rng(1)
     idx = pd.bdate_range("2015-01-01", periods=1000)
     data = pd.DataFrame({"ret": rng.normal(0, 0.01, 1000)}, index=idx)
-    study = sl.Study("null-demo", data=data)
+    study = hs.Study("null-demo", data=data)
     study.strategy(momentum)
     grid = {"lookback": range(5, 105, 5), "hold": [1, 3, 5, 10, 20, 40, 60, 80, 100, 120]}
     res = study.run(grid, n_jobs=-1)

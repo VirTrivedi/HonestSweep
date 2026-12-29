@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import sweeplab as sl
+import honestsweep as hs
 from tests import strategies as S
 
 
@@ -17,7 +17,7 @@ GRID = {"lookback": [5, 10, 20, 40], "hold": [1, 5, 10]}
 
 
 def mk(tmp_path, data, fn):
-    s = sl.Study("t", data=data, root=tmp_path / "t")
+    s = hs.Study("t", data=data, root=tmp_path / "t")
     s.strategy(fn)
     return s
 
@@ -69,7 +69,7 @@ def test_resume_after_partial(tmp_path, data):
 def test_reopen_and_reset(tmp_path, data):
     s = mk(tmp_path, data, S.momentum)
     s.run(GRID, n_jobs=1, progress=False)
-    s2 = sl.Study.open("t", data=data, root=tmp_path / "t")
+    s2 = hs.Study.open("t", data=data, root=tmp_path / "t")
     assert len(s2.trials()) == 12
     with pytest.raises(ValueError):
         s2.reset()

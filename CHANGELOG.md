@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Renamed
+- The project was developed under the working name `sweeplab` and is now `honestsweep` (package,
+  CLI command, `HONESTSWEEP_HOME`, `.honestsweep/` data folder). The ledger column
+  `sweeplab_version` is now `honestsweep_version`; ledgers that still have the old column are
+  migrated in place when opened.
+
 ### Fixed
 - `Study.run` now closes the backend generator on any exit, so a `KeyboardInterrupt` (or other error)
   while recording results cancels in-flight Ray trials immediately instead of when the traceback is freed.

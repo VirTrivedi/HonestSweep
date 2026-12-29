@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import sweeplab as sl
+import honestsweep as hs
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def fast(data, a):
 
 
 def mk(tmp_path, data, fn):
-    s = sl.Study("t", data=data, root=tmp_path / "t")
+    s = hs.Study("t", data=data, root=tmp_path / "t")
     s.strategy(fn)
     return s
 

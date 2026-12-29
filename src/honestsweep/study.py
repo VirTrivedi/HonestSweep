@@ -135,7 +135,7 @@ class Study:
                 finished = _now()
                 row = {"study": self.name, "params": canonical_params(params), "code_hash": ch,
                            "data_hash": dh, "cache_key": key, "started_at": finished, "finished_at": finished,
-                           "duration": dur, "run_id": run_id, "grid_pos": idx, "sweeplab_version": __version__,
+                           "duration": dur, "run_id": run_id, "grid_pos": idx, "honestsweep_version": __version__,
                            "python_version": platform.python_version(), "hostname": socket.gethostname()}
                 if ret is None:
                     row.update(status="failed", error=err)

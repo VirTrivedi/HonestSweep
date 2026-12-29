@@ -4,7 +4,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from sweeplab.stats import (
+from honestsweep.stats import (
     cluster_representatives,
     cscv,
     dsr,

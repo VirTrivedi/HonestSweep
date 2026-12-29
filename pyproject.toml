@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "sweeplab"
+name = "honestsweep"
 version = "0.1.0.dev0"
 description = "Parameter sweep runner that keeps a ledger of every trial and deflates the winner."
 readme = "README.md"
@@ -32,16 +32,16 @@ dev = ["pytest", "hypothesis", "ruff", "build"]
 docs = ["mkdocs-material>=9.5", "pymdown-extensions"]
 
 [project.urls]
-Homepage = "https://github.com/VirTrivedi/Sweep-Runner"
-Repository = "https://github.com/VirTrivedi/Sweep-Runner"
-Issues = "https://github.com/VirTrivedi/Sweep-Runner/issues"
-Changelog = "https://github.com/VirTrivedi/Sweep-Runner/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/VirTrivedi/honestsweep"
+Repository = "https://github.com/VirTrivedi/honestsweep"
+Issues = "https://github.com/VirTrivedi/honestsweep/issues"
+Changelog = "https://github.com/VirTrivedi/honestsweep/blob/main/CHANGELOG.md"
 
 [project.scripts]
-sweeplab = "sweeplab.cli:main"
+honestsweep = "honestsweep.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/sweeplab"]
+packages = ["src/honestsweep"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

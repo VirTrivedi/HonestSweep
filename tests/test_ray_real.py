@@ -6,12 +6,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import sweeplab as sl
-from sweeplab.backends.local import run_local
+import honestsweep as hs
+from honestsweep.backends.local import run_local
 from tests import strategies as S
 
 ray = pytest.importorskip("ray")
-from sweeplab.backends import ray as rb
+from honestsweep.backends import ray as rb
 
 pytestmark = pytest.mark.ray
 
@@ -80,7 +80,7 @@ def test_study_run_matches_local(ray_up, tmp_path, data):
     grid = {"lookback": [5, 10], "hold": [1, 5]}
     res = {}
     for backend in ("local", "ray"):
-        s = sl.Study(backend, data=data, root=tmp_path / backend)
+        s = hs.Study(backend, data=data, root=tmp_path / backend)
         s.strategy(S.momentum)
         s.run(grid, backend=backend, n_jobs=2, progress=False)
         res[backend] = s.trials().sort_values("grid_pos").reset_index(drop=True)
@@ -180,7 +180,7 @@ def test_study_interrupt_cancels_ray_tasks(ray_up, data, tmp_path, monkeypatch):
     even while the traceback (and so the run() frame) is still alive, as in a notebook."""
     marks = tmp_path / "marks"
     marks.mkdir()
-    s = sl.Study("t", data=data, root=tmp_path / "t")
+    s = hs.Study("t", data=data, root=tmp_path / "t")
     s.strategy(sleepy_first_fast)
     orig = s.ledger.add
     calls = []

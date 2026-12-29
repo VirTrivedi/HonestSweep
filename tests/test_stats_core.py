@@ -5,7 +5,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from scipy.special import ndtr, ndtri
 
-from sweeplab.stats import dsr, expected_max_sharpe, mintrl, moments, psr, running_curve, sharpe
+from honestsweep.stats import dsr, expected_max_sharpe, mintrl, moments, psr, running_curve, sharpe
 
 G = 0.5772156649015329
 

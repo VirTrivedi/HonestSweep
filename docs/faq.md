@@ -1,6 +1,6 @@
 # FAQ and limitations
 
-sweeplab is alpha software. This page lists what is verified, what is not, and where the
+honestsweep is alpha software. This page lists what is verified, what is not, and where the
 statistics can mislead.
 
 ## Effective-N fallback formula
@@ -8,7 +8,7 @@ statistics can mislead.
 `n_trials_effective_simple` uses \(N_{\text{eff}} \approx \bar\rho + (1-\bar\rho)N\), from
 Bailey and López de Prado (2014), Appendix A.3, equations (8) and (9), where \(\bar\rho\) is the
 mean off-diagonal correlation. The implementation matches the paper; the only difference is that
-sweeplab clips the result to \([1, N]\). It is reported alongside the clustering estimate and no
+honestsweep clips the result to \([1, N]\). It is reported alongside the clustering estimate and no
 DSR, flag or verdict uses it. Both are estimates; say so when you quote them.
 
 The clustering estimate itself is a simplified, ONC-style procedure (k-means with silhouette
@@ -41,8 +41,8 @@ are not supported with Ray.
 - **Adaptive search is not an i.i.d. search.** The DSR derivation assumes trials are not chosen
   using each other's results. With the Optuna adapter that assumption is violated, and neither
   raw nor effective N is exact. Use them as a warning level, not a p-value.
-- **sweeplab only counts what it sees.** Trials you ran in another notebook, other strategies
-  you discarded before using sweeplab, and data you looked at while forming the idea are not in
+- **honestsweep only counts what it sees.** Trials you ran in another notebook, other strategies
+  you discarded before using honestsweep, and data you looked at while forming the idea are not in
   N. The ledger is only as honest as the workflow around it.
 - **Data snooping across data sets.** N counts distinct (code, parameters) pairs across the whole
   ledger, but the variance, effective N and PBO use only the current data. If you tune on
@@ -73,7 +73,7 @@ Starting a new study with a different name does the same silently, so keep one s
 dtype or index), or the strategy has a closure or default argument whose value changed. Both
 are part of the cache key.
 
-**Can I use it without the Study?** Yes. `sweeplab.stats` has pure functions for Sharpe, PSR,
+**Can I use it without the Study?** Yes. `honestsweep.stats` has pure functions for Sharpe, PSR,
 DSR, MinTRL, CSCV and effective N that take plain arrays.
 
 **Can a strategy return something other than a Series?** An array-like is converted to a Series
@@ -83,4 +83,4 @@ sensible annualization and for aligning trials in PBO.
 **Where is the real-data example?** The [flagship notebook][nb] has a clearly marked TODO for a
 real-dataset section; it is not implemented because it needs downloaded data.
 
-[nb]: https://github.com/VirTrivedi/Sweep-Runner/blob/main/examples/flagship_null_momentum.ipynb
+[nb]: https://github.com/VirTrivedi/honestsweep/blob/main/examples/flagship_null_momentum.ipynb
