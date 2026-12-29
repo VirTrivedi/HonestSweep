@@ -45,6 +45,7 @@ packages = ["src/sweeplab"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["ray: needs a real Ray install (skipped when ray is missing)"]
 
 [tool.ruff]
 line-length = 100

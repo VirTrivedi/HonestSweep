@@ -6,7 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- `Study.run` now closes the backend generator on any exit, so a `KeyboardInterrupt` (or other error)
+  while recording results cancels in-flight Ray trials immediately instead of when the traceback is freed.
+
 ### Added
+- Real-Ray test suite (`tests/test_ray_real.py`) and a separate non-matrix Ray CI job.
 - MVP: `Study` with a permanent SQLite ledger of every trial (failed ones included) and
   Parquet storage of per-trial returns.
 - Code and data hashing, so unchanged trials are cached and interrupted sweeps resume.
