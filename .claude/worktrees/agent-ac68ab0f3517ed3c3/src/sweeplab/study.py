@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import platform
+import socket
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy import stats as sps
+from tqdm.auto import tqdm
+
+from . import __version__
+from .backends.local import run_local
+from .grid import expand_grid
+from .hashing import cache_key, canonical_params, code_hash, data_hash
+from .ledger import Ledger, home
+from .results import Results
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+_PPY = [  # (regex on the leading letters of the pandas freq string, periods per year)
+    (r"^(MIN|T)$", 252 * 24 * 60), (r"^(S)$", 252 * 24 * 3600), (r"^(H)$", 252 * 24),
+    (r"^(BQ|BQE|BQS|Q|QE|QS)$", 4), (r"^(BY|BYE|BYS|BA|BAS|Y|YE|YS|A|AS)$", 1),
+    (r"^(BM|BME|BMS|M|ME|MS|SM|SME|SMS)$", 12), (r"^(W)$", 52), (r"^(B|C)$", 252), (r"^(D)$", 365),
+]
+
+
+def _infer_ppy(idx) -> int:
+    if isinstance(idx, pd.DatetimeIndex) and len(idx) > 2:
+        try:
+            freq = pd.infer_freq(idx)
+        except (ValueError, TypeError):
+            freq = None
+        if freq:
+            import re
+            m = re.match(r"^\d*([A-Za-z]+)", freq)
+            base = m.group(1).upper() if m else ""
+            mult = int(re.match(r"^(\d*)", freq).group(1) or 1)
+            for pat, ppy in _PPY:
+                if re.match(pat, base):
+                    return max(1, round(ppy / mult))
+        days = (idx[-1] - idx[0]).days or 1
+        return max(1, round((len(idx) - 1) / days * 365.25))
+    return 252
+
+
+class Study:
+    def __init__(self, name: str, data=None, root: str | Path | None = None):
+        if root is None and (not name or name in (".", "..") or any(c in name for c in "/\\\0")):
+            raise ValueError(f"invalid study name {name!r}: must be a plain folder name")
+        self.name = name
+        self.data = data
+        self.root = Path(root) if root else home() / name
+        self.ledger = Ledger(self.root)
+        self._fn: Callable | None = None
+        self._code_hash: str | None = None
+        self._data_hash = data_hash(data) if data is not None else None
+
+    @classmethod
+    def open(cls, name: str, data=None, root: str | Path | None = None) -> Study:
+        root = Path(root) if root else home() / name
+        if not (root / "ledger.sqlite").exists():
+            raise FileNotFoundError(f"no study {name!r} under {root.parent}")
+        return cls(name, data=data, root=root)
+
+    # -- strategy registration -------------------------------------------------
+    def strategy(self, fn: Callable | None = None, *, depends_on: list[Callable] | None = None):
+        def register(f: Callable):
+            self._fn = f
+            self._code_hash = code_hash(f, depends_on)
+            return f
+        return register(fn) if fn is not None else register
+
+    # -- ledger ----------------------------------------------------------------
+    def trials(self) -> pd.DataFrame:
+        return self.ledger.trials()
+
+    def reset(self, confirm: bool = False) -> None:
+        if not confirm:
+            raise ValueError("reset() wipes the study history; pass confirm=True")
+        self.ledger.log_event("study reset: history wiped")
+        with self.ledger.con:
+            self.ledger.con.execute("DELETE FROM trials")
+        for p in (self.root / "returns").glob("*.parquet"):
+            p.unlink()
+
+    # -- running ---------------------------------------------------------------
+    def run(self, grid, backend: str = "local", n_jobs: int = -1, periods_per_year: int | None = None,
+            force: bool = False, progress: bool = True) -> Results:
+        if self._fn is None:
+            raise RuntimeError("register a strategy with @study.strategy first")
+        if self.data is None:
+            raise RuntimeError("Study needs data=... to run")
+        if backend != "local":
+            raise NotImplementedError("only the 'local' backend is in the MVP")
+        ch, dh = self._code_hash, self._data_hash
+        configs = expand_grid(grid)
+        todo, cached = [], 0
+        for i, p in enumerate(configs):
+            key = cache_key(ch, dh, p)
+            if not force and self.ledger.has_ok(key):
+                cached += 1
+            else:
+                todo.append((i, p))
+        failed = done = 0
+        run_id = self.ledger.next_run_id()
+        bar = tqdm(total=len(configs), disable=not progress, desc=self.name)
+        bar.update(cached)
+        try:
+            for idx, ret, err, dur in run_local(self._fn, self.data, todo, n_jobs):
+                params = configs[idx]
+                key = cache_key(ch, dh, params)
+                finished = _now()
+                row = {"study": self.name, "params": canonical_params(params), "code_hash": ch,
+                           "data_hash": dh, "cache_key": key, "started_at": finished, "finished_at": finished,
+                           "duration": dur, "run_id": run_id, "grid_pos": idx, "sweeplab_version": __version__,
+                           "python_version": platform.python_version(), "hostname": socket.gethostname()}
+                if ret is None:
+                    row.update(status="failed", error=err)
+                    failed += 1
+                    self.ledger.add(row)
+                else:
+                    sd = float(ret.std(ddof=1)) if len(ret) > 1 else float("nan")
+                    mu = float(ret.mean())
+                    row.update(status="ok", n_obs=len(ret), mean=mu, std=sd,
+                               sharpe=mu / sd if sd and sd > 0 else float("nan"),
+                               skew=float(sps.skew(ret.values)),
+                               kurtosis=float(sps.kurtosis(ret.values, fisher=False)))
+                    if not np.isfinite(row["sharpe"]):
+                        row.update(status="failed", error="zero or undefined volatility")
+                        failed += 1
+                        self.ledger.add(row)
+                    else:
+                        if force and self.ledger.has_ok(key):
+                            pass  # forced rerun of a cached config: not a new trial
+                        else:
+                            self.ledger.add(row, ret)
+                        done += 1
+                bar.set_postfix(done=done, cached=cached, failed=failed)
+                bar.update(1)
+        finally:
+            bar.close()
+        ppy = periods_per_year or _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
+        self.ledger.set_meta("periods_per_year", ppy)
+        return Results(self, ppy)

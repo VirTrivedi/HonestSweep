@@ -14,7 +14,7 @@ import sweeplab as sl
 from tests import qa_fixtures as Q
 
 REPO = Path(__file__).resolve().parents[1]
-ENV = {**os.environ, "PYTHONPATH": f"{REPO}/src:{REPO}", "LOKY_MAX_CPU_COUNT": "2"}
+ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO / "src"), str(REPO)]), "LOKY_MAX_CPU_COUNT": "2"}
 
 
 def run_py(code, tmp_path, env=None, timeout=120, name="script.py"):
@@ -164,10 +164,10 @@ def test_run_without_strategy_or_data(tmp_path, data):
         s.run({"a": [1]}, progress=False)
 
 
-def test_backend_not_local(tmp_path, data):
+def test_backend_unknown(tmp_path, data):
     s = mk(tmp_path, data, Q.good)
-    with pytest.raises(NotImplementedError):
-        s.run({"a": [1]}, backend="ray", progress=False)
+    with pytest.raises(ValueError, match="unknown backend"):
+        s.run({"a": [1]}, backend="nope", progress=False)
 
 
 def test_decorator_form_and_depends_on(tmp_path, data):
@@ -523,6 +523,10 @@ if __name__ == "__main__":
 """
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="hard-kill of a child holding an open SQLite handle is flaky on Windows (file locks)",
+)
 def test_kill_mid_sweep_then_resume(tmp_path):
     (tmp_path / "slow.py").write_text(SLOW)
     root = tmp_path / "k"

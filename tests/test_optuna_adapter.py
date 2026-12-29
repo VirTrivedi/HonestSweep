@@ -102,3 +102,20 @@ def test_missing_optuna_error(tmp_path, data, monkeypatch):
     s = mk(tmp_path, data, S.momentum)
     with pytest.raises(ImportError, match=r"pip install sweeplab\[optuna\]"):
         s.run(space, sampler=object(), n_trials=1, progress=False)
+
+
+def test_sampler_rejects_unsupported_backend_and_timeout(tmp_path):
+    import numpy as np
+    import pandas as pd
+    import pytest
+
+    import sweeplab as sl
+
+    data = pd.DataFrame({"ret": np.random.default_rng(0).normal(0, 0.01, 100)},
+                        index=pd.bdate_range("2020-01-01", periods=100))
+    s = sl.Study("t", data=data, root=tmp_path / "t")
+    s.strategy(lambda d, a: d["ret"])
+    with pytest.raises(ValueError, match="sampler="):
+        s.run(lambda t: {"a": 1}, sampler=object(), n_trials=1, backend="ray")
+    with pytest.raises(ValueError, match="sampler="):
+        s.run(lambda t: {"a": 1}, sampler=object(), n_trials=1, timeout=5)

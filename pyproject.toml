@@ -9,11 +9,32 @@ description = "Parameter sweep runner that keeps a ledger of every trial and def
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
+authors = [{ name = "Vir Trivedi" }]
+keywords = ["parameter-sweep", "backtesting", "deflated-sharpe", "overfitting", "quant", "reproducibility"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
 dependencies = ["pandas", "numpy", "scipy", "scikit-learn", "pyarrow", "tqdm", "jinja2", "plotly", "cloudpickle"]
 
 [project.optional-dependencies]
 optuna = ["optuna"]
-dev = ["pytest", "hypothesis", "ruff"]
+ray = ["ray"]
+dev = ["pytest", "hypothesis", "ruff", "build"]
+
+[project.urls]
+Homepage = "https://github.com/VirTrivedi/Sweep-Runner"
+Repository = "https://github.com/VirTrivedi/Sweep-Runner"
+Issues = "https://github.com/VirTrivedi/Sweep-Runner/issues"
+Changelog = "https://github.com/VirTrivedi/Sweep-Runner/blob/main/CHANGELOG.md"
 
 [project.scripts]
 sweeplab = "sweeplab.cli:main"
