@@ -1,0 +1,108 @@
+"""Append-only SQLite ledger plus one Parquet file of returns per trial."""
+from __future__ import annotations
+
+import os
+import sqlite3
+import time
+from pathlib import Path
+
+import pandas as pd
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS trials (
+  trial_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  study TEXT, params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT,
+  status TEXT, error TEXT, n_obs INTEGER, sharpe REAL, mean REAL, std REAL,
+  skew REAL, kurtosis REAL, started_at TEXT, finished_at TEXT, duration REAL,
+  sweeplab_version TEXT, python_version TEXT, hostname TEXT,
+  run_id INTEGER, grid_pos INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_cache ON trials(cache_key);
+CREATE TABLE IF NOT EXISTS events (ts TEXT DEFAULT CURRENT_TIMESTAMP, message TEXT);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+COLUMNS = ["study", "params", "code_hash", "data_hash", "cache_key", "status", "error", "n_obs",
+           "sharpe", "mean", "std", "skew", "kurtosis", "started_at", "finished_at", "duration",
+           "sweeplab_version", "python_version", "hostname", "run_id", "grid_pos"]
+
+
+def home() -> Path:
+    return Path(os.environ.get("SWEEPLAB_HOME", ".sweeplab"))
+
+
+class Ledger:
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        (self.root / "returns").mkdir(parents=True, exist_ok=True)
+        self.db_path = self.root / "ledger.sqlite"
+        self.con = sqlite3.connect(self.db_path, timeout=30)
+        # Several processes may create a brand-new study at once; first-time setup can
+        # raise "database is locked" despite the timeout, so retry it.
+        for attempt in range(50):
+            try:
+                self.con.execute("PRAGMA journal_mode=WAL")
+                self.con.executescript(SCHEMA)
+                have = {r[1] for r in self.con.execute("PRAGMA table_info(trials)")}
+                for col in ("run_id", "grid_pos"):  # ledgers created before these existed
+                    if col not in have:
+                        self.con.execute(f"ALTER TABLE trials ADD COLUMN {col} INTEGER")
+                self.con.commit()
+                break
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e) or attempt == 49:
+                    raise
+                time.sleep(0.1 + 0.05 * attempt)
+
+    def set_meta(self, key: str, value) -> None:
+        with self.con:
+            self.con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                             (key, str(value)))
+
+    def get_meta(self, key: str, default=None):
+        r = self.con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return r[0] if r else default
+
+    def _returns_path(self, cache_key: str) -> Path:
+        return self.root / "returns" / f"{cache_key}.parquet"
+
+    def add(self, row: dict, returns: pd.Series | None = None) -> int:
+        """Write returns first, then the ledger row, so an ok row always has its Parquet."""
+        if returns is not None:
+            returns.rename("returns").to_frame().to_parquet(self._returns_path(row["cache_key"]))
+        cols = ",".join(COLUMNS)
+        qs = ",".join("?" * len(COLUMNS))
+        with self.con:
+            cur = self.con.execute(f"INSERT INTO trials ({cols}) VALUES ({qs})",
+                                   [row.get(c) for c in COLUMNS])
+        return cur.lastrowid
+
+    def next_run_id(self) -> int:
+        r = self.con.execute("SELECT COALESCE(MAX(run_id), 0) FROM trials").fetchone()
+        return int(r[0]) + 1
+
+    def signature(self) -> tuple:
+        """Cheap fingerprint of the ledger, to invalidate cached statistics."""
+        return tuple(self.con.execute("SELECT COUNT(*), COALESCE(MAX(trial_id), 0) FROM trials").fetchone())
+
+    def has_ok(self, cache_key: str) -> bool:
+        r = self.con.execute("SELECT 1 FROM trials WHERE cache_key=? AND status='ok' LIMIT 1",
+                             (cache_key,)).fetchone()
+        return r is not None and self._returns_path(cache_key).exists()
+
+    def seen_pair(self, code_hash: str, params: str) -> bool:
+        return self.con.execute("SELECT 1 FROM trials WHERE code_hash=? AND params=? LIMIT 1",
+                                (code_hash, params)).fetchone() is not None
+
+    def load_returns(self, cache_key: str) -> pd.Series:
+        return pd.read_parquet(self._returns_path(cache_key))["returns"]
+
+    def trials(self) -> pd.DataFrame:
+        return pd.read_sql_query("SELECT * FROM trials ORDER BY trial_id", self.con)
+
+    def log_event(self, message: str) -> None:
+        with self.con:
+            self.con.execute("INSERT INTO events (message) VALUES (?)", (message,))
+
+    def close(self):
+        self.con.close()

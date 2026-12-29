@@ -91,14 +91,17 @@ class Study:
 
     # -- running ---------------------------------------------------------------
     def run(self, grid, backend: str = "local", n_jobs: int = -1, periods_per_year: int | None = None,
-            force: bool = False, progress: bool = True, timeout: float | None = None) -> Results:
+            force: bool = False, progress: bool = True, timeout: float | None = None,
+            ray_address: str | None = None) -> Results:
         if self._fn is None:
             raise RuntimeError("register a strategy with @study.strategy first")
         if self.data is None:
             raise RuntimeError("Study needs data=... to run")
-        if backend != "local":
-            raise NotImplementedError("only the 'local' backend is in the MVP")
+        if backend not in ("local", "ray"):
+            raise ValueError(f"unknown backend {backend!r}: choose 'local' or 'ray'")
         check_timeout(timeout)
+        if backend == "ray" and timeout is not None:
+            raise ValueError("timeout is only supported by the 'local' backend")
         ch, dh = self._code_hash, self._data_hash
         configs = expand_grid(grid)
         todo, cached = [], 0
@@ -113,7 +116,12 @@ class Study:
         bar = tqdm(total=len(configs), disable=not progress, desc=self.name)
         bar.update(cached)
         try:
-            for idx, ret, err, dur in run_local(self._fn, self.data, todo, n_jobs, timeout):
+            if backend == "ray":
+                from .backends.ray import run_ray
+                results = run_ray(self._fn, self.data, todo, address=ray_address, n_jobs=n_jobs)
+            else:
+                results = run_local(self._fn, self.data, todo, n_jobs, timeout)
+            for idx, ret, err, dur in results:
                 params = configs[idx]
                 key = cache_key(ch, dh, params)
                 finished = _now()
