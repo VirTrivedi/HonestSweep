@@ -54,7 +54,7 @@ def test_report_hostile_strings_cannot_break_out(tmp_path):
         "html", "head", "meta", "title", "style", "body", "h1", "h2", "p", "div", "table", "thead",
         "tbody", "tr", "th", "td", "b", "script"}
     assert not any(k.startswith("on") for _, a in t.tags for k in a)
-    scripts = re.findall(r"<script.*?</script>", page, re.S)
+    scripts = re.findall(r"<script.*?</script>", page, re.DOTALL)
     assert not any("\u2028" in s or "\u2029" in s for s in scripts)
 
 
