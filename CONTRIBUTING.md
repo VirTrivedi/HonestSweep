@@ -22,6 +22,9 @@ The full suite takes a couple of minutes: it includes concurrency tests (several
 processes on one ledger) and a kill-mid-sweep resume test, which is skipped on Windows.
 CI runs both commands on Linux, macOS and Windows for Python 3.11, 3.12 and 3.13.
 
+Optionally, install [pre-commit](https://pre-commit.com) yourself (it is not a project
+dependency) and run `pre-commit install` to run the same `ruff check` before each commit.
+
 ## How the stats are tested
 
 `honestsweep.stats` is checked in three ways:
