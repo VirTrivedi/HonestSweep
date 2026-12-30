@@ -36,7 +36,7 @@ def test_null_demo_matches_caption(script, tmp_path_factory, monkeypatch):
 
 
 def test_readme_quotes_the_expected_numbers(script):
-    readme = (ROOT / "README.md").read_text()
+    readme = " ".join((ROOT / "README.md").read_text().split())  # undo line wraps
     assert f"{script.EXPECTED['sharpe_ann']:.2f}" in readme
     assert f"{script.EXPECTED['n_trials']} configurations" in readme
 
