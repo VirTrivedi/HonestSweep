@@ -35,6 +35,7 @@ nav:
   - How the statistics work: statistics.md
   - API reference: api.md
   - FAQ and limitations: faq.md
+  - Security audit: security-audit.md
 
 markdown_extensions:
   - admonition
