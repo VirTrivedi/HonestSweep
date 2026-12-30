@@ -1,5 +1,6 @@
 site_name: honestsweep
 site_description: Parameter sweeps that count their trials and deflate the winner.
+site_url: https://virtrivedi.github.io/honestsweep/
 repo_url: https://github.com/VirTrivedi/honestsweep
 repo_name: VirTrivedi/honestsweep
 edit_uri: edit/main/docs/
