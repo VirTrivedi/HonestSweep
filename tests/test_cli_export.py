@@ -1,0 +1,140 @@
+"""CLI: `export` and `show --json`."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import subprocess
+import sys
+
+import pytest
+
+from honestsweep.cli import main
+from honestsweep.ledger import Ledger
+from tests.test_qa_report_cli import cli, populate
+
+
+def _row(i, params, status="ok", **kw):
+    r = {"study": "s", "params": json.dumps(params, sort_keys=True, ensure_ascii=False),
+         "code_hash": "c", "data_hash": "d", "cache_key": f"k{i}", "status": status, "error": None,
+         "n_obs": 10, "sharpe": 0.1 * i, "run_id": 1, "grid_pos": i}
+    r.update(kw)
+    return r
+
+
+def _study(home, name, rows):
+    led = Ledger(home / name)
+    for r in rows:
+        led.add(r)
+    led.close()
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    h = tmp_path / "h"
+    monkeypatch.setenv("HONESTSWEEP_HOME", str(h))
+    return h
+
+
+def run_cli(capsys, *args):
+    code = main(list(args))
+    cap = capsys.readouterr()
+    return code, cap.out, cap.err
+
+
+def test_export_empty_study(home, capsys):
+    _study(home, "empty", [])
+    code, out, _ = run_cli(capsys, "export", "empty", "--format", "csv")
+    assert code == 0
+    rows = list(csv.reader(io.StringIO(out)))
+    assert len(rows) == 1 and "trial_id" in rows[0] and "params" in rows[0]
+    code, out, _ = run_cli(capsys, "export", "empty", "--format", "json")
+    assert code == 0 and json.loads(out) == []
+
+
+def test_export_includes_failed_trials(home, capsys):
+    _study(home, "f", [_row(1, {"a": 1}), _row(2, {"a": 2}, status="failed", error="boom", sharpe=None,
+                                               n_obs=None)])
+    _, out, _ = run_cli(capsys, "export", "f", "--format", "json")
+    data = json.loads(out)
+    assert [d["status"] for d in data] == ["ok", "failed"]
+    assert data[1]["error"] == "boom" and data[1]["sharpe"] is None
+    assert data[0]["params"] == {"a": 1}  # params emitted as JSON, not a string
+    _, out, _ = run_cli(capsys, "export", "f", "--format", "csv")
+    rows = list(csv.DictReader(io.StringIO(out)))
+    assert [r["status"] for r in rows] == ["ok", "failed"]
+    assert rows[1]["sharpe"] == "" and rows[1]["error"] == "boom"
+    assert json.loads(rows[0]["params"]) == {"a": 1}
+
+
+def test_export_default_format_is_csv(home, capsys):
+    _study(home, "d", [_row(1, {"a": 1})])
+    _, out, _ = run_cli(capsys, "export", "d")
+    assert out.startswith("trial_id,")
+
+
+def test_export_unknown_study(home, capsys):
+    code, out, err = run_cli(capsys, "export", "nope")
+    assert code == 1 and out == "" and "no study" in err and "Traceback" not in err
+    assert not (home / "nope").exists()
+
+
+@pytest.mark.parametrize("name", ["..", "../x", "a/b", ""])
+def test_export_invalid_name(home, capsys, name):
+    code, out, err = run_cli(capsys, "export", name)
+    assert code == 2 and out == "" and "invalid study name" in err
+
+
+def test_export_non_ascii_params(home, capsys, tmp_path):
+    p = {"名前": "café ☕", "k": [1, 2]}
+    _study(home, "u", [_row(1, p)])
+    _, out, _ = run_cli(capsys, "export", "u", "--format", "json")
+    assert json.loads(out)[0]["params"] == p
+    assert "café ☕" in out  # not \u-escaped
+    dest = tmp_path / "o.csv"
+    run_cli(capsys, "export", "u", "--out", str(dest))
+    rows = list(csv.DictReader(io.StringIO(dest.read_bytes().decode("utf-8"))))
+    assert json.loads(rows[0]["params"]) == p
+
+
+def test_export_out_creates_new_dir(home, capsys, tmp_path):
+    _study(home, "o", [_row(1, {"a": 1})])
+    dest = tmp_path / "new" / "deeper" / "o.json"
+    code, out, err = run_cli(capsys, "export", "o", "--format", "json", "--out", str(dest))
+    assert code == 0 and out == ""  # nothing on stdout when writing a file
+    assert len(json.loads(dest.read_text("utf-8"))) == 1
+    assert "1 ledger rows" in err
+
+
+def test_export_stdout_piping(tmp_path):
+    home = tmp_path / "h"
+    _study(home, "p", [_row(1, {"a": "é"}), _row(2, {"a": 2})])
+    pr = cli(["export", "p", "--format", "json"], home)
+    assert pr.returncode == 0 and pr.stderr == ""
+    assert len(json.loads(pr.stdout)) == 2  # stdout is only the payload
+    env = {"HONESTSWEEP_HOME": str(home), "PYTHONIOENCODING": "ascii", "PATH": ""}
+    raw = subprocess.run([sys.executable, "-m", "honestsweep.cli", "export", "p", "--format", "json"],
+                         capture_output=True, env=env, timeout=120)
+    assert raw.returncode == 0 and "é".encode() in raw.stdout  # UTF-8 regardless of stdout encoding
+
+
+def test_show_json_and_export_real_study(tmp_path):
+    home = tmp_path / "h"
+    assert populate(home).returncode == 0
+    sh = cli(["show", "demo", "--json"], home)
+    assert sh.returncode == 0, sh.stderr[-500:]
+    d = json.loads(sh.stdout)
+    assert d["n_trials_raw"] == 4 and "dsr_raw_n" in d and isinstance(d["flags"], list)
+    assert isinstance(d["best_params"], dict)
+    plain = cli(["show", "demo"], home)
+    assert "4 distinct trials" in plain.stdout and not plain.stdout.lstrip().startswith("{")
+    ex = json.loads(cli(["export", "demo", "--format", "json"], home).stdout)
+    assert len(ex) == 4 and all(isinstance(r["params"], dict) for r in ex)
+
+
+def test_show_json_no_ok_trials_and_unknown(home, capsys):
+    _study(home, "bad", [_row(1, {"a": 1}, status="failed", error="x")])
+    code, out, err = run_cli(capsys, "show", "bad", "--json")
+    assert code == 1 and out == "" and "no successful trials" in err
+    code, out, err = run_cli(capsys, "show", "nope", "--json")
+    assert code == 1 and out == "" and "no study" in err
