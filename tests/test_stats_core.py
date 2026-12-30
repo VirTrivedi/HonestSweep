@@ -96,6 +96,7 @@ def test_prime_cpu_count_never_raises():
 
 def test_clustering_quiet_without_sysctl(tmp_path):
     """With no sysctl/lscpu on PATH, clustering must not emit loky warnings/tracebacks."""
+    import os
     import subprocess
     import sys
 
@@ -105,7 +106,12 @@ def test_clustering_quiet_without_sysctl(tmp_path):
         "r = np.random.default_rng(0).normal(size=(300, 12))\n"
         "print(effective_n_clustering(pd.DataFrame(r))[0])\n"
     )
-    env = {"PATH": str(tmp_path), "HOME": str(tmp_path)}
+    if sys.platform == "win32":
+        # sysctl is irrelevant on Windows, and an emptied env breaks winsock init
+        # (WinError 10106); keep the environment intact there.
+        env = dict(os.environ)
+    else:
+        env = {"PATH": str(tmp_path), "HOME": str(tmp_path)}
     p = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
     assert p.stdout.strip() == "6"
