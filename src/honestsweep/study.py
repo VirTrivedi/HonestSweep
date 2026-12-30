@@ -49,10 +49,15 @@ def _infer_ppy(idx) -> int:
     return 252
 
 
+def _check_name(name: str) -> None:
+    if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
+        raise ValueError(f"invalid study name {name!r}: must be a plain folder name")
+
+
 class Study:
     def __init__(self, name: str, data=None, root: str | Path | None = None):
-        if root is None and (not name or name in (".", "..") or any(c in name for c in "/\\\0")):
-            raise ValueError(f"invalid study name {name!r}: must be a plain folder name")
+        if root is None:
+            _check_name(name)
         self.name = name
         self.data = data
         self.root = Path(root) if root else home() / name
@@ -63,6 +68,8 @@ class Study:
 
     @classmethod
     def open(cls, name: str, data=None, root: str | Path | None = None) -> Study:
+        if root is None:
+            _check_name(name)
         root = Path(root) if root else home() / name
         if not (root / "ledger.sqlite").exists():
             raise FileNotFoundError(f"no study {name!r} under {root.parent}")

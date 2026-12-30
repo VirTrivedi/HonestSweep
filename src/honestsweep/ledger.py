@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -26,6 +27,8 @@ COLUMNS = ["study", "params", "code_hash", "data_hash", "cache_key", "status", "
            "sharpe", "mean", "std", "skew", "kurtosis", "started_at", "finished_at", "duration",
            "honestsweep_version", "python_version", "hostname", "run_id", "grid_pos",
            "optuna_trial"]
+
+_SAFE_KEY = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
 def home() -> Path:
@@ -68,6 +71,10 @@ class Ledger:
         return r[0] if r else default
 
     def _returns_path(self, cache_key: str) -> Path:
+        # cache_key comes from a SQLite row, which may belong to a shared or merged ledger;
+        # never let it escape the returns/ folder.
+        if not isinstance(cache_key, str) or not _SAFE_KEY.fullmatch(cache_key):
+            raise ValueError(f"invalid cache_key {cache_key!r}: expected a short [A-Za-z0-9_-] token")
         return self.root / "returns" / f"{cache_key}.parquet"
 
     def add(self, row: dict, returns: pd.Series | None = None) -> int:
@@ -92,7 +99,8 @@ class Ledger:
     def has_ok(self, cache_key: str) -> bool:
         r = self.con.execute("SELECT 1 FROM trials WHERE cache_key=? AND status='ok' LIMIT 1",
                              (cache_key,)).fetchone()
-        return r is not None and self._returns_path(cache_key).exists()
+        return r is not None and _SAFE_KEY.fullmatch(cache_key) is not None \
+            and self._returns_path(cache_key).exists()
 
     def seen_pair(self, code_hash: str, params: str) -> bool:
         return self.con.execute("SELECT 1 FROM trials WHERE code_hash=? AND params=? LIMIT 1",
