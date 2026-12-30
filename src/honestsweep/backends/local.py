@@ -5,6 +5,7 @@ import time
 import traceback
 from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 
 import cloudpickle
 import numpy as np
@@ -41,6 +42,24 @@ def evaluate(fn: Callable, data, params: dict):
 def _work(idx: int, params: dict):
     r, err, dur = evaluate(_STATE["fn"], _STATE["data"], params)
     return idx, r, err, dur
+
+
+_POOL_HELP = (
+    "A worker process died before returning a result. Two common causes:\n"
+    "  1. Your script has no `if __name__ == \"__main__\":` guard. On macOS and Windows (and on "
+    "Linux with Python 3.14+) worker processes re-import your script, so the call to Study.run "
+    "must sit under the guard:\n"
+    "         if __name__ == \"__main__\":\n"
+    "             res = study.run(grid)\n"
+    "     (Alternatively pass n_jobs=1 to run in-process.)\n"
+    "  2. The strategy crashed the interpreter (segfault, os._exit, out of memory, killed by the OS). "
+    "Try n_jobs=1 to see the real error.\n"
+    "Original error: {orig}"
+)
+
+
+def _pool_error(orig: BaseException) -> RuntimeError:
+    return RuntimeError(_POOL_HELP.format(orig=f"{type(orig).__name__}: {orig}"))
 
 
 def check_timeout(timeout: float | None) -> None:
@@ -114,7 +133,10 @@ def _run_with_timeout(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs:
                         task = w["task"]
                         kill(w)
                         if task is None:
-                            raise RuntimeError("timeout worker died during startup") from None
+                            raise RuntimeError(
+                                "timeout worker died during startup. If your script has no "
+                                "`if __name__ == \"__main__\":` guard around Study.run, add one "
+                                "(required on macOS/Windows), or pass n_jobs=1.") from None
                         spawn()
                         yield task[0], None, "worker process died unexpectedly", time.perf_counter() - w["t0"]
                         continue
@@ -160,7 +182,11 @@ def run_local(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs: int = -
         futs = [ex.submit(_work, idx, p) for idx, p in tasks]
         try:
             for f in as_completed(futs):
-                yield f.result()
+                try:
+                    res = f.result()
+                except BrokenProcessPool as e:
+                    raise _pool_error(e) from e
+                yield res
         finally:
             for f in futs:
                 f.cancel()

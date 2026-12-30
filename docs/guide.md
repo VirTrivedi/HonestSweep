@@ -114,6 +114,29 @@ res = study.run(grid, backend="ray", ray_address=None)  # needs honestsweep[ray]
 initializer, not once per task. `n_jobs=-1` uses all CPUs and `n_jobs=1` runs in-process.
 Workers only compute; the parent writes the ledger.
 
+!!! warning "Scripts need an `if __name__ == \"__main__\":` guard"
+    On macOS and Windows (and Linux with Python 3.14+), worker processes start by re-importing
+    your script. Without a guard they re-run `Study.run` themselves and die, and honestsweep
+    raises `RuntimeError: A worker process died before returning a result...` (chained to the
+    original `BrokenProcessPool`). Keep the run under the guard:
+
+    ```python
+    import honestsweep as hs
+
+    study = hs.Study("momentum", data=prices)
+
+    @study.strategy
+    def momentum(data, lookback): ...
+
+    if __name__ == "__main__":
+        res = study.run({"lookback": range(5, 100, 5)})
+        print(res.honest())
+    ```
+
+    Notebooks and the REPL do not need it. `n_jobs=1` runs in-process and never needs it. The
+    same error appears if a strategy kills its interpreter (segfault, `os._exit`, out of memory);
+    use `n_jobs=1` to see the real traceback.
+
 **ray.** An optional backend (`pip install "honestsweep[ray]"`). The data is `ray.put` once and
 each trial is a Ray task. `ray_address` connects to an existing cluster; with `None`, honestsweep
 starts a local Ray, and shuts it down afterwards if it started it. `n_jobs > 0` caps the number
