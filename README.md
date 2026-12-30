@@ -1,5 +1,8 @@
 # honestsweep
 
+[![PyPI](https://img.shields.io/pypi/v/honestsweep)](https://pypi.org/project/honestsweep/)
+[![CI](https://github.com/VirTrivedi/HonestSweep/actions/workflows/ci.yml/badge.svg)](https://github.com/VirTrivedi/HonestSweep/actions/workflows/ci.yml)
+
 Parameter sweeps that count their trials. honestsweep keeps a permanent ledger of every
 configuration you try, caches finished runs, and reports the best result with statistics that
 correct for how many things you tried (deflated Sharpe, PBO, MinTRL).

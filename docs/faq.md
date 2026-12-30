@@ -83,4 +83,4 @@ sensible annualization and for aligning trials in PBO.
 **Where is the real-data example?** The [flagship notebook][nb] has a clearly marked TODO for a
 real-dataset section; it is not implemented because it needs downloaded data.
 
-[nb]: https://github.com/VirTrivedi/honestsweep/blob/main/examples/flagship_null_momentum.ipynb
+[nb]: https://github.com/VirTrivedi/HonestSweep/blob/main/examples/flagship_null_momentum.ipynb
