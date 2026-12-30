@@ -6,15 +6,15 @@ A `Study` is a named folder holding a ledger (SQLite) and one Parquet file of pe
 returns for every successful trial.
 
 ```python
-import sweeplab as sl
+import honestsweep as hs
 
-study = sl.Study("momentum", data=prices)          # default location: ./.sweeplab/momentum/
-study = sl.Study("momentum", data=prices, root="runs/momentum")   # explicit folder
-study = sl.Study.open("momentum")                  # reopen an existing study (no data needed to inspect)
+study = hs.Study("momentum", data=prices)          # default location: ./.honestsweep/momentum/
+study = hs.Study("momentum", data=prices, root="runs/momentum")   # explicit folder
+study = hs.Study.open("momentum")                  # reopen an existing study (no data needed to inspect)
 ```
 
-The root folder is `$SWEEPLAB_HOME/<name>` if the `SWEEPLAB_HOME` environment variable is set,
-otherwise `./.sweeplab/<name>`. The folder can be committed or copied between machines. The
+The root folder is `$HONESTSWEEP_HOME/<name>` if the `HONESTSWEEP_HOME` environment variable is set,
+otherwise `./.honestsweep/<name>`. The folder can be committed or copied between machines. The
 ledger is append-only in normal use. `study.reset(confirm=True)` wipes the trial history (and
 logs that it did); it refuses to run without `confirm=True`.
 
@@ -43,7 +43,7 @@ Rules:
 - **Return a Series of finite numbers.** Returning NaNs, infinities or an empty series, raising
   an exception, or producing zero volatility marks the trial as failed. The sweep continues, the
   error is stored in the ledger, and the failed trial still counts toward N.
-- **The function must be picklable for the process pool.** sweeplab ships the function and data
+- **The function must be picklable for the process pool.** honestsweep ships the function and data
   to worker processes with cloudpickle, which handles most closures and lambdas that the
   standard `pickle` cannot. Top-level functions defined in a `.py` file are the safest choice.
   Functions that capture large or unpicklable objects (open connections, locks, generators) will
@@ -89,7 +89,7 @@ A **trial** is a distinct *(code hash, parameters)* pair.
 ## Cache and resume
 
 Each configuration has a cache key, the SHA-256 of the code hash, the data hash and the
-canonical parameters. Before running, sweeplab skips any configuration that already has an
+canonical parameters. Before running, honestsweep skips any configuration that already has an
 `ok` trial and loads its stored returns.
 
 - **Resume.** If a sweep is interrupted (Ctrl-C, crash, closed laptop), run `study.run` again
@@ -107,15 +107,15 @@ canonical parameters. Before running, sweeplab skips any configuration that alre
 
 ```python
 res = study.run(grid, backend="local", n_jobs=-1)       # default
-res = study.run(grid, backend="ray", ray_address=None)  # needs sweeplab[ray]
+res = study.run(grid, backend="ray", ray_address=None)  # needs honestsweep[ray]
 ```
 
 **local.** A `ProcessPoolExecutor`; the function and data are sent once per worker by an
 initializer, not once per task. `n_jobs=-1` uses all CPUs and `n_jobs=1` runs in-process.
 Workers only compute; the parent writes the ledger.
 
-**ray.** An optional backend (`pip install "sweeplab[ray]"`). The data is `ray.put` once and
-each trial is a Ray task. `ray_address` connects to an existing cluster; with `None`, sweeplab
+**ray.** An optional backend (`pip install "honestsweep[ray]"`). The data is `ray.put` once and
+each trial is a Ray task. `ray_address` connects to an existing cluster; with `None`, honestsweep
 starts a local Ray, and shuts it down afterwards if it started it. `n_jobs > 0` caps the number
 of in-flight trials.
 
@@ -134,12 +134,12 @@ A progress bar (tqdm) shows done, cached and failed counts; pass `progress=False
 
 ## Optuna adapter
 
-Adaptive search is also search. The adapter lets Optuna propose configurations while sweeplab
+Adaptive search is also search. The adapter lets Optuna propose configurations while honestsweep
 runs, caches and logs each one, so the trial count and the deflation statistics stay correct.
 
 ```python
 import optuna
-import sweeplab as sl
+import honestsweep as hs
 
 def space(trial):
     return {"lookback": trial.suggest_int("lookback", 5, 120),
@@ -149,7 +149,7 @@ ostudy = optuna.create_study(direction="maximize")       # the objective is per-
 res = study.run(space, sampler=ostudy, n_trials=100)
 ```
 
-(`pip install "sweeplab[optuna]"`.) Each proposed configuration goes through the normal path:
+(`pip install "honestsweep[optuna]"`.) Each proposed configuration goes through the normal path:
 cache check, ledger row, failure isolation. A configuration that was already run is a cache
 hit and its stored Sharpe is told to Optuna again. Failed trials are told to Optuna as failed.
 Optuna's trial number is stored in the ledger's `optuna_trial` column. Trials run one at a
@@ -209,9 +209,9 @@ sortable table of all trials with code versions seen.
 ## CLI
 
 ```bash
-sweeplab ls                                   # studies under $SWEEPLAB_HOME (or ./.sweeplab), with trial counts
-sweeplab show momentum                        # ledger rows, distinct trials, failures, code versions, last 10 rows
-sweeplab report momentum -o report.html       # write the report from the ledger alone
+honestsweep ls                                   # studies under $HONESTSWEEP_HOME (or ./.honestsweep), with trial counts
+honestsweep show momentum                        # ledger rows, distinct trials, failures, code versions, last 10 rows
+honestsweep report momentum -o report.html       # write the report from the ledger alone
 ```
 
 The CLI reads the ledger and the stored returns, so it works without your data or code. For

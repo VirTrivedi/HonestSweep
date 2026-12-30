@@ -1,8 +1,8 @@
 # How the statistics work
 
-All Sharpe ratios in these formulas are **per period** (not annualized). sweeplab annualizes
+All Sharpe ratios in these formulas are **per period** (not annualized). honestsweep annualizes
 only for display, by multiplying by \(\sqrt{\text{periods per year}}\). Everything here lives in
-`sweeplab.stats` as pure functions that you can use without a `Study`.
+`honestsweep.stats` as pure functions that you can use without a `Study`.
 
 Notation: \(T\) is the number of return observations, \(\widehat{SR}\) the estimated Sharpe,
 \(\gamma_3\) the skewness and \(\gamma_4\) the kurtosis (not excess kurtosis, so a normal has
@@ -16,7 +16,7 @@ trials.
 \]
 
 the mean of the per-period returns divided by their sample standard deviation (ddof = 1).
-`sweeplab.stats.sharpe`.
+`honestsweep.stats.sharpe`.
 
 ## Probabilistic Sharpe ratio (PSR)
 
@@ -31,7 +31,7 @@ skewness and fat tails (Bailey and López de Prado, 2012):
 \]
 
 `honest()` reports PSR against \(SR^* = 0\). It ignores selection: it answers the question for a
-single backtest you ran once. `sweeplab.stats.psr`.
+single backtest you ran once. `honestsweep.stats.psr`.
 
 ## Deflated Sharpe ratio (DSR) and SR0
 
@@ -48,8 +48,8 @@ SR_0 = \sqrt{V}\left[(1-\gamma)\,\Phi^{-1}\!\left(1 - \frac{1}{N}\right)
 where \(V\) is the variance of the trial Sharpe ratios, \(\gamma \approx 0.5772\) is the
 Euler-Mascheroni constant and \(e\) is Euler's number. This is the standard approximation to the
 expected maximum of \(N\) draws from a normal distribution with variance \(V\). `SR0` is
-`sweeplab.stats.expected_max_sharpe` (zero for \(N \le 1\) or \(V \le 0\)); DSR is
-`sweeplab.stats.dsr`.
+`honestsweep.stats.expected_max_sharpe` (zero for \(N \le 1\) or \(V \le 0\)); DSR is
+`honestsweep.stats.dsr`.
 
 In `honest()`, \(\widehat{SR}\), \(T\), \(\gamma_3\) and \(\gamma_4\) are those of the best
 configuration. The statistic is computed twice:
@@ -66,7 +66,7 @@ what luck alone would produce given this much searching.
 
 Trials are not independent: neighbouring parameter values trade almost the same positions, and
 adaptive searches concentrate near earlier winners. Counting 240 correlated configurations as 240
-independent bets over-penalizes the winner. sweeplab estimates the effective \(N\) two ways.
+independent bets over-penalizes the winner. honestsweep estimates the effective \(N\) two ways.
 
 **Clustering (main method).** Following the approach of López de Prado and Lewis (2019), the
 correlation matrix \(\rho\) of the trial return series is turned into a distance
@@ -93,7 +93,7 @@ with \(\bar\rho\) the mean off-diagonal correlation, clipped to \([1, N]\). This
 (Bailey and López de Prado, 2014, Appendix A.3) is reported as `n_trials_effective_simple`; see
 the [FAQ](faq.md#effective-n-fallback-formula). It is not used for any DSR number.
 
-`sweeplab.stats.effective_n_clustering`, `cluster_representatives`, `effective_n_fallback`.
+`honestsweep.stats.effective_n_clustering`, `cluster_representatives`, `effective_n_fallback`.
 
 ## Probability of backtest overfitting (CSCV)
 
@@ -116,7 +116,7 @@ Combinatorially symmetric cross-validation (Bailey, Borwein, López de Prado and
 result also contains the \(\lambda\) values and the in-sample/out-of-sample Sharpe pairs, which the
 report plots as the performance-degradation scatter. When \(\binom{S}{S/2}\) exceeds 5000 (for
 \(S = 16\), it is 12,870), 5000 distinct combinations are sampled with a fixed seed. Out-of-sample
-ties use average ranks. `sweeplab.stats.cscv`.
+ties use average ranks. `honestsweep.stats.cscv`.
 
 A PBO near or above 0.5 means choosing the in-sample best did no better out of sample than
 choosing at random.
@@ -134,7 +134,7 @@ level \(\alpha\) (Bailey and López de Prado, 2012):
 with \(Z_\alpha = \Phi^{-1}(1-\alpha)\), default \(\alpha = 0.05\) and \(SR^* = 0\). It is
 reported in periods and in years (periods divided by periods per year). It is infinite when
 \(\widehat{SR} \le SR^*\). MinTRL takes the Sharpe at face value and does not deflate it; compare
-it with your sample length and read it next to the DSR. `sweeplab.stats.mintrl`.
+it with your sample length and read it next to the DSR. `honestsweep.stats.mintrl`.
 
 ## The search-aware curve
 
@@ -147,7 +147,7 @@ the report plots:
   first \(n\) trial Sharpes (and 0 for \(n = 1\)).
 
 Luck alone produces a rising threshold. A real edge shows as a running best that separates from
-the threshold and stays there. `sweeplab.stats.running_curve`. The 2026 arXiv paper
+the threshold and stays there. `honestsweep.stats.running_curve`. The 2026 arXiv paper
 listed below is cited as the motivation for logging every trial so that search effort is visible.
 
 ## References

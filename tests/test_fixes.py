@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import sweeplab as sl
-from sweeplab.hashing import code_hash
+import honestsweep as hs
+from honestsweep.hashing import code_hash
 from tests import strategies as S
 
 
@@ -20,7 +20,7 @@ GRID = {"lookback": [5, 10, 20, 40], "hold": [1, 5, 10]}
 
 
 def _study(tmp_path, data, name):
-    s = sl.Study("t", data=data, root=tmp_path / name)
+    s = hs.Study("t", data=data, root=tmp_path / name)
     s.strategy(S.momentum)
     return s
 
@@ -70,9 +70,9 @@ def test_closure_over_unhashable_object_is_stable():
 
 @pytest.mark.parametrize("bad", ["", ".", "..", "a/b", "../x"])
 def test_invalid_study_names(bad, tmp_path, monkeypatch):
-    monkeypatch.setenv("SWEEPLAB_HOME", str(tmp_path))
+    monkeypatch.setenv("HONESTSWEEP_HOME", str(tmp_path))
     with pytest.raises(ValueError, match="invalid study name"):
-        sl.Study(bad)
+        hs.Study(bad)
 
 
 def test_old_ledger_without_run_columns_is_migrated(tmp_path):
@@ -83,5 +83,5 @@ def test_old_ledger_without_run_columns_is_migrated(tmp_path):
                       " params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT, status TEXT);")
     con.commit()
     con.close()
-    s = sl.Study.open("old", root=root)
+    s = hs.Study.open("old", root=root)
     assert {"run_id", "grid_pos"} <= set(s.trials().columns)

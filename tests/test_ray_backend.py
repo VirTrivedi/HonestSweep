@@ -6,8 +6,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import sweeplab as sl
-from sweeplab.backends.local import run_local
+import honestsweep as hs
+from honestsweep.backends.local import run_local
 from tests import strategies as S
 
 HAVE_RAY = importlib.util.find_spec("ray") is not None
@@ -84,7 +84,7 @@ def _tasks(grid):
 
 
 def test_same_results_as_local(fake_ray, data):
-    from sweeplab.backends.ray import run_ray
+    from honestsweep.backends.ray import run_ray
     tasks = _tasks([{"lookback": lb, "hold": 5} for lb in (5, 10, 20)])
     loc = {i: r for i, r, e, d in run_local(S.momentum, data, tasks, n_jobs=1)}
     got = {i: r for i, r, e, d in run_ray(S.momentum, data, tasks)}
@@ -96,21 +96,21 @@ def test_same_results_as_local(fake_ray, data):
 
 
 def test_failures_captured_and_validated(fake_ray, data):
-    from sweeplab.backends.ray import run_ray
+    from honestsweep.backends.ray import run_ray
     out = {i: (r, e) for i, r, e, d in run_ray(S.flaky, data, _tasks([{"a": 1}, {"a": 3}]))}
     assert out[0][1] is None and out[1][0] is None
     assert "RuntimeError: boom" in out[1][1]
 
 
 def test_worker_crash_becomes_failed_trial(fake_ray, data, monkeypatch):
-    from sweeplab.backends import ray as rb
+    from honestsweep.backends import ray as rb
     monkeypatch.setattr(rb, "_task", lambda *a: (_ for _ in ()).throw(OSError("worker died")))
     res = list(rb.run_ray(S.flaky, data, _tasks([{"a": 1}])))
     assert res[0][0] == 0 and res[0][1] is None and "worker died" in res[0][2]
 
 
 def test_address_passed_and_existing_cluster_kept(fake_ray, data):
-    from sweeplab.backends.ray import run_ray
+    from honestsweep.backends.ray import run_ray
     list(run_ray(S.flaky, data, _tasks([{"a": 1}]), address="ray://head:10001"))
     assert fake_ray.calls["init"] == ["ray://head:10001"]
     fake_ray._up = True  # already initialised by the caller
@@ -119,28 +119,28 @@ def test_address_passed_and_existing_cluster_kept(fake_ray, data):
 
 
 def test_empty_tasks_and_n_jobs_cap(fake_ray, data):
-    from sweeplab.backends.ray import run_ray
+    from honestsweep.backends.ray import run_ray
     assert list(run_ray(S.flaky, data, [])) == []
     res = list(run_ray(S.flaky, data, _tasks([{"a": i} for i in (1, 2, 4, 5)]), n_jobs=2))
     assert sorted(r[0] for r in res) == [0, 1, 2, 3]
 
 
 def test_missing_ray_message(monkeypatch, data):
-    from sweeplab.backends.ray import run_ray
+    from honestsweep.backends.ray import run_ray
     monkeypatch.setitem(sys.modules, "ray", None)  # makes `import ray` raise ImportError
-    with pytest.raises(ImportError, match=r"pip install sweeplab\[ray\]"):
+    with pytest.raises(ImportError, match=r"pip install honestsweep\[ray\]"):
         list(run_ray(S.flaky, data, _tasks([{"a": 1}])))
 
 
 def test_unknown_backend(tmp_path, data):
-    s = sl.Study("t", data=data, root=tmp_path / "t")
+    s = hs.Study("t", data=data, root=tmp_path / "t")
     s.strategy(S.flaky)
     with pytest.raises(ValueError, match="unknown backend 'dask'"):
         s.run({"a": [1]}, backend="dask", progress=False)
 
 
 def test_study_run_ray_fake(fake_ray, tmp_path, data):
-    s = sl.Study("t", data=data, root=tmp_path / "t")
+    s = hs.Study("t", data=data, root=tmp_path / "t")
     s.strategy(S.flaky)
     s.run({"a": [1, 2, 3]}, backend="ray", ray_address="auto", progress=False)
     t = s.trials()
@@ -150,7 +150,7 @@ def test_study_run_ray_fake(fake_ray, tmp_path, data):
 
 @pytest.mark.skipif(not HAVE_RAY, reason="ray not installed")
 def test_real_ray_matches_local(tmp_path, data):
-    s = sl.Study("t", data=data, root=tmp_path / "t")
+    s = hs.Study("t", data=data, root=tmp_path / "t")
     s.strategy(S.flaky)
     s.run({"a": [1, 2, 3]}, backend="ray", n_jobs=2, progress=False)
     t = s.trials()

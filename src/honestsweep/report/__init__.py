@@ -119,9 +119,9 @@ def write_report(res, path: str) -> str:
     bad = bool(h.flags) and "overfit" in h.verdict
     body = "".join(f"<h2>{html.escape(t)}</h2>{g}" for t, g in figs)
     versions = trials["code_hash"].nunique()
-    page = f"""<!doctype html><html><head><meta charset="utf-8"><title>sweeplab report: {html.escape(res.study.name)}</title>
+    page = f"""<!doctype html><html><head><meta charset="utf-8"><title>honestsweep report: {html.escape(res.study.name)}</title>
 <style>{CSS}</style></head><body><h1>{html.escape(res.study.name)}</h1>
-<p class="muted">sweeplab {__version__} · {versions} code version(s) seen · {len(trials)} trials on current data</p>
+<p class="muted">honestsweep {__version__} · {versions} code version(s) seen · {len(trials)} trials on current data</p>
 <div class="verdict {'bad' if bad else 'good'}">{html.escape(h.verdict)}</div>
 <table class="kv">{kvh}</table>{''.join(f'<p class="muted">• {html.escape(x)}</p>' for x in h.flags)}
 {body}<h2>All trials</h2>{table}<script>{SORT_JS}</script></body></html>"""

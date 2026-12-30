@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS trials (
   study TEXT, params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT,
   status TEXT, error TEXT, n_obs INTEGER, sharpe REAL, mean REAL, std REAL,
   skew REAL, kurtosis REAL, started_at TEXT, finished_at TEXT, duration REAL,
-  sweeplab_version TEXT, python_version TEXT, hostname TEXT,
+  honestsweep_version TEXT, python_version TEXT, hostname TEXT,
   run_id INTEGER, grid_pos INTEGER, optuna_trial INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_cache ON trials(cache_key);
@@ -24,12 +24,12 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 COLUMNS = ["study", "params", "code_hash", "data_hash", "cache_key", "status", "error", "n_obs",
            "sharpe", "mean", "std", "skew", "kurtosis", "started_at", "finished_at", "duration",
-           "sweeplab_version", "python_version", "hostname", "run_id", "grid_pos",
+           "honestsweep_version", "python_version", "hostname", "run_id", "grid_pos",
            "optuna_trial"]
 
 
 def home() -> Path:
-    return Path(os.environ.get("SWEEPLAB_HOME", ".sweeplab"))
+    return Path(os.environ.get("HONESTSWEEP_HOME", ".honestsweep"))
 
 
 class Ledger:
@@ -45,6 +45,9 @@ class Ledger:
                 self.con.execute("PRAGMA journal_mode=WAL")
                 self.con.executescript(SCHEMA)
                 have = {r[1] for r in self.con.execute("PRAGMA table_info(trials)")}
+                if "sweeplab_version" in have and "honestsweep_version" not in have:
+                    # ledgers written under the project's working name (sweeplab)
+                    self.con.execute("ALTER TABLE trials RENAME COLUMN sweeplab_version TO honestsweep_version")
                 for col in ("run_id", "grid_pos", "optuna_trial"):  # ledgers created before these existed
                     if col not in have:
                         self.con.execute(f"ALTER TABLE trials ADD COLUMN {col} INTEGER")

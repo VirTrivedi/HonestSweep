@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sweeplab import stats as st
+from honestsweep import stats as st
 
 rng = np.random.default_rng(1)
 

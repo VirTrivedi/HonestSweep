@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import sweeplab as sl
+import honestsweep as hs
 from tests import qa_fixtures as Q
 
 REPO = Path(__file__).resolve().parents[1]
@@ -30,7 +30,7 @@ def data():
 
 
 def mk(tmp_path, data, fn, name="t"):
-    s = sl.Study(name, data=data, root=tmp_path / name)
+    s = hs.Study(name, data=data, root=tmp_path / name)
     s.strategy(fn)
     return s
 
@@ -116,7 +116,7 @@ def test_reset(tmp_path, data):
 def test_reopen_same_process_and_study_open(tmp_path, data):
     s = mk(tmp_path, data, Q.good)
     run(s, {"a": [1, 2]})
-    s2 = sl.Study.open("t", data=data, root=tmp_path / "t")
+    s2 = hs.Study.open("t", data=data, root=tmp_path / "t")
     s2.strategy(Q.good)
     run(s2, {"a": [1, 2]})
     assert len(s2.trials()) == 2
@@ -124,14 +124,14 @@ def test_reopen_same_process_and_study_open(tmp_path, data):
 
 def test_open_missing_study(tmp_path):
     with pytest.raises(FileNotFoundError):
-        sl.Study.open("nope", root=tmp_path / "nope")
+        hs.Study.open("nope", root=tmp_path / "nope")
     assert not (tmp_path / "nope").exists()
 
 
 def test_open_missing_study_does_not_create_dir_in_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("SWEEPLAB_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HONESTSWEEP_HOME", str(tmp_path / "home"))
     with pytest.raises(FileNotFoundError):
-        sl.Study.open("ghost")
+        hs.Study.open("ghost")
     assert not (tmp_path / "home" / "ghost").exists()
 
 
@@ -140,10 +140,10 @@ def test_reopen_in_new_process(tmp_path, data):
     run(s, {"a": [1, 2, 3]})
     s.ledger.close()
     code = f"""
-    import sweeplab as sl
+    import honestsweep as hs
     from tests import qa_fixtures as Q
     d = Q.make_data(300)
-    s = sl.Study.open("t", data=d, root={str(tmp_path / 't')!r})
+    s = hs.Study.open("t", data=d, root={str(tmp_path / 't')!r})
     s.strategy(Q.good)
     r = s.run({{"a": [1, 2, 3]}}, n_jobs=1, progress=False)
     assert len(s.trials()) == 3, len(s.trials())
@@ -155,10 +155,10 @@ def test_reopen_in_new_process(tmp_path, data):
 
 
 def test_run_without_strategy_or_data(tmp_path, data):
-    s = sl.Study("x", data=data, root=tmp_path / "x")
+    s = hs.Study("x", data=data, root=tmp_path / "x")
     with pytest.raises(RuntimeError, match="strategy"):
         s.run({"a": [1]}, progress=False)
-    s = sl.Study("y", root=tmp_path / "y")
+    s = hs.Study("y", root=tmp_path / "y")
     s.strategy(Q.good)
     with pytest.raises(RuntimeError, match="data"):
         s.run({"a": [1]}, progress=False)
@@ -171,7 +171,7 @@ def test_backend_unknown(tmp_path, data):
 
 
 def test_decorator_form_and_depends_on(tmp_path, data):
-    s = sl.Study("d", data=data, root=tmp_path / "d")
+    s = hs.Study("d", data=data, root=tmp_path / "d")
     s.strategy(depends_on=[Q.helper])(Q.uses_helper)
     s1 = s._code_hash
     s.strategy(depends_on=[Q.helper_changed])(Q.uses_helper)
@@ -184,7 +184,7 @@ def test_different_data_hash_results_and_n(tmp_path, data):
     run(s, {"a": [1, 2, 3, 4]})
     d2 = data.copy()
     d2.iloc[0, 0] += 0.01
-    s2 = sl.Study("t", data=d2, root=tmp_path / "t")
+    s2 = hs.Study("t", data=d2, root=tmp_path / "t")
     s2.strategy(Q.good)
     r2 = run(s2, {"a": [1, 2]})
     assert len(s2.trials()) == 6  # recomputed, not served from old data's cache
@@ -194,7 +194,7 @@ def test_different_data_hash_results_and_n(tmp_path, data):
     # N counts distinct (code, params) across data versions: a=1..4 -> 4
     assert h.n_trials_raw == 4
     # back to the first data: cache still hits
-    s3 = sl.Study("t", data=data, root=tmp_path / "t")
+    s3 = hs.Study("t", data=data, root=tmp_path / "t")
     s3.strategy(Q.good)
     r3 = run(s3, {"a": [1, 2, 3, 4]})
     assert len(s3.trials()) == 6 and len(r3.ok()) == 4
@@ -210,7 +210,7 @@ def test_stale_data_hash_after_mutation_debatable(tmp_path, data):
 
 def test_two_study_objects_same_folder(tmp_path, data):
     a = mk(tmp_path, data, Q.good, "t")
-    b = sl.Study("t", data=data, root=tmp_path / "t")
+    b = hs.Study("t", data=data, root=tmp_path / "t")
     b.strategy(Q.good)
     run(a, {"a": [1, 2]})
     r = run(b, {"a": [1, 2, 3]})
@@ -352,7 +352,7 @@ def test_series_data(tmp_path):
     def strat(data, a):
         return data * (1 + a) + a * 1e-4
 
-    s = sl.Study("ser", data=d, root=tmp_path / "ser")
+    s = hs.Study("ser", data=d, root=tmp_path / "ser")
     s.strategy(strat)
     r = run(s, {"a": [1, 2, 3]})
     assert len(r.ok()) == 3
@@ -365,7 +365,7 @@ def test_ndarray_data_has_no_index(tmp_path):
     def strat(data, a):
         return pd.Series(data * (1 + a) + a * 1e-4)
 
-    s = sl.Study("arr", data=d, root=tmp_path / "arr")
+    s = hs.Study("arr", data=d, root=tmp_path / "arr")
     s.strategy(strat)
     r = run(s, {"a": [1, 2, 3]})
     assert r.ppy == 252
@@ -392,7 +392,7 @@ def test_closure_capturing_variables(tmp_path, data):
     def strat(d, a):
         return d["ret"] * (1 + a / k) + offset
 
-    s = sl.Study("cl", data=data, root=tmp_path / "cl")
+    s = hs.Study("cl", data=data, root=tmp_path / "cl")
     s.strategy(strat)
     r = run(s, {"a": [1, 2, 3]}, n_jobs=2)
     assert len(r.ok()) == 3
@@ -421,7 +421,7 @@ def test_unpicklable_exception_in_worker(tmp_path, data):
 
 def test_strategy_in_main_script_njobs2(tmp_path):
     code = f"""
-    import sweeplab as sl, numpy as np, pandas as pd
+    import honestsweep as hs, numpy as np, pandas as pd
     def helper(x):
         return x * 2
     def strat(data, a):
@@ -429,7 +429,7 @@ def test_strategy_in_main_script_njobs2(tmp_path):
     if __name__ == "__main__":
         rng = np.random.default_rng(0)
         d = pd.DataFrame({{"ret": rng.normal(0, .01, 300)}}, index=pd.bdate_range("2020", periods=300))
-        s = sl.Study("m", data=d, root={str(tmp_path / 'm')!r})
+        s = hs.Study("m", data=d, root={str(tmp_path / 'm')!r})
         s.strategy(strat)
         r = s.run({{"a": [1, 2, 3, 4]}}, n_jobs=2, progress=False)
         print("OK", len(r.ok()), s.trials().status.tolist())
@@ -442,12 +442,12 @@ def test_strategy_in_main_script_njobs2(tmp_path):
 # ------------------------------------------------------------ concurrency / crash
 WRITER = """
 import sys, time
-import sweeplab as sl
+import honestsweep as hs
 from tests import qa_fixtures as Q
 if __name__ == "__main__":
     wid, root = int(sys.argv[1]), sys.argv[2]
     d = Q.make_data(300)
-    s = sl.Study("c", data=d, root=root)
+    s = hs.Study("c", data=d, root=root)
     s.strategy(Q.good)
     lo = wid * 5
     r = s.run({"a": list(range(lo, lo + 10))}, n_jobs=1, progress=False)
@@ -471,7 +471,7 @@ def test_concurrent_fresh_root_start(tmp_path):
 
 def test_concurrent_processes_same_ledger(tmp_path):
     root = tmp_path / "c"
-    sl.Study("c", root=root).ledger.close()  # create schema/WAL once to avoid the fresh-root race
+    hs.Study("c", root=root).ledger.close()  # create schema/WAL once to avoid the fresh-root race
     procs, outs = _spawn_writers(tmp_path, root)
     for p, (o, e) in zip(procs, outs):
         assert p.returncode == 0, e[-1500:]
@@ -485,7 +485,7 @@ def test_concurrent_processes_same_ledger(tmp_path):
         s = pd.read_parquet(root / "returns" / f"{k}.parquet")["returns"]
         assert len(s) > 100
     d = Q.make_data(300)
-    s = sl.Study("c", data=d, root=root)
+    s = hs.Study("c", data=d, root=root)
     s.strategy(Q.good)
     r = s.run({"a": list(range(25))}, n_jobs=1, progress=False)
     assert r.honest().n_trials_raw == 25
@@ -495,14 +495,14 @@ def test_concurrent_processes_same_ledger(tmp_path):
 def test_concurrent_duplicate_rows_are_deduped_in_results(tmp_path):
     (tmp_path / "w.py").write_text(WRITER)
     root = tmp_path / "c"
-    sl.Study("c", root=root).ledger.close()
+    hs.Study("c", root=root).ledger.close()
     procs = [subprocess.Popen([sys.executable, str(tmp_path / "w.py"), "0", str(root)], env=ENV,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(tmp_path))
              for _ in range(3)]  # identical grids -> races on the same cache_keys
     for p in procs:
         _o, e = p.communicate(timeout=150)
         assert p.returncode == 0, e[-1500:]
-    s = sl.Study("c", data=Q.make_data(300), root=root)
+    s = hs.Study("c", data=Q.make_data(300), root=root)
     s.strategy(Q.good)
     r = s.run({"a": list(range(10))}, n_jobs=1, progress=False)
     assert r.honest().n_trials_raw == 10 and len(r.trials) == 10
@@ -511,13 +511,13 @@ def test_concurrent_duplicate_rows_are_deduped_in_results(tmp_path):
 
 SLOW = """
 import sys, time
-import sweeplab as sl
+import honestsweep as hs
 from tests import qa_fixtures as Q
 def slow(data, a):
     time.sleep(0.4)
     return data["ret"] * (1 + a) + a * 1e-4
 if __name__ == "__main__":
-    s = sl.Study("k", data=Q.make_data(300), root=sys.argv[1])
+    s = hs.Study("k", data=Q.make_data(300), root=sys.argv[1])
     s.strategy(slow)
     s.run({"a": list(range(40))}, n_jobs=1, progress=False)
 """
@@ -557,7 +557,7 @@ def test_kill_mid_sweep_then_resume(tmp_path):
     r = subprocess.run([sys.executable, str(tmp_path / "fast.py"), str(root)], env=ENV, cwd=str(tmp_path),
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-1500:]
-    s = sl.Study("k", data=Q.make_data(300), root=root)
+    s = hs.Study("k", data=Q.make_data(300), root=root)
     t = s.trials()
     # the sleep line was removed -> new code hash (documented behaviour), so compare per code hash
     first = t[t.code_hash == t.code_hash.iloc[0]]

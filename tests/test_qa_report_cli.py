@@ -9,8 +9,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import sweeplab as sl
-from sweeplab.study import _infer_ppy
+import honestsweep as hs
+from honestsweep.study import _infer_ppy
 from tests import qa_fixtures as Q
 
 REPO = Path(__file__).resolve().parents[1]
@@ -18,7 +18,7 @@ ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO / "src"), str(REPO)
 
 
 def mk(tmp_path, data, fn, name="t"):
-    s = sl.Study(name, data=data, root=tmp_path / name)
+    s = hs.Study(name, data=data, root=tmp_path / name)
     s.strategy(fn)
     return s
 
@@ -270,22 +270,22 @@ def test_report_after_data_change_only_current_data(tmp_path):
 
 # ------------------------------------------------------------ CLI
 def cli(args, home, cwd=None):
-    return subprocess.run([sys.executable, "-m", "sweeplab.cli", *args], capture_output=True, text=True,
-                          env={**ENV, "SWEEPLAB_HOME": str(home)}, cwd=str(cwd or home.parent),
+    return subprocess.run([sys.executable, "-m", "honestsweep.cli", *args], capture_output=True, text=True,
+                          env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(cwd or home.parent),
                           timeout=120)
 
 
 def populate(home, fn_name="good", name="demo", n=300, freq="B", grid="[1,2,3,4]", seed=0):
     code = f"""
-import sweeplab as sl
+import honestsweep as hs
 from tests import qa_fixtures as Q
 if __name__ == "__main__":
-    s = sl.Study({name!r}, data=Q.make_data({n}, {seed}, {freq!r}))
+    s = hs.Study({name!r}, data=Q.make_data({n}, {seed}, {freq!r}))
     s.strategy(Q.{fn_name})
     s.run({{"a": {grid}}}, n_jobs=1, progress=False)
 """
     return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
-                          env={**ENV, "SWEEPLAB_HOME": str(home)}, cwd=str(home.parent))
+                          env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(home.parent))
 
 
 def test_cli_empty_home(tmp_path):
@@ -383,13 +383,13 @@ def test_cli_report_ppy_matches_python_api(tmp_path):
     assert populate(home, name="w", n=200, freq="W-SUN").returncode == 0
     out = tmp_path / "w.html"
     assert cli(["report", "w", "-o", str(out)], home).returncode == 0
-    os.environ["SWEEPLAB_HOME"] = str(home)
+    os.environ["HONESTSWEEP_HOME"] = str(home)
     try:
-        s = sl.Study.open("w", data=Q.make_data(200, 0, "W-SUN"))
+        s = hs.Study.open("w", data=Q.make_data(200, 0, "W-SUN"))
         s.strategy(Q.good)
         r = s.run({"a": [1, 2, 3, 4]}, n_jobs=1, progress=False)
     finally:
-        del os.environ["SWEEPLAB_HOME"]
+        del os.environ["HONESTSWEEP_HOME"]
     assert r.ppy == 52
     sr = f"{r.best()['sharpe_annualized']:.2f}"
     assert f"best Sharpe {sr} (annualized)" in parse(out)[0]

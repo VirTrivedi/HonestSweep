@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import sweeplab as sl
+import honestsweep as hs
 from tests import strategies as S
 
 optuna = pytest.importorskip("optuna")
@@ -20,7 +20,7 @@ def data():
 
 
 def mk(tmp_path, data, fn):
-    s = sl.Study("t", data=data, root=tmp_path / "t")
+    s = hs.Study("t", data=data, root=tmp_path / "t")
     s.strategy(fn)
     return s
 
@@ -83,8 +83,31 @@ def test_ledger_migration_adds_column(tmp_path):
                 "sweeplab_version TEXT, python_version TEXT, hostname TEXT)")
     con.commit()
     con.close()
-    st = sl.Study("old", root=root)
+    st = hs.Study("old", root=root)
     assert "optuna_trial" in st.trials().columns
+
+
+def test_ledger_with_old_version_column_keeps_data(tmp_path):
+    """Ledgers written under the working name `sweeplab` keep their rows and stay writable."""
+    root = tmp_path / "old"
+    (root / "returns").mkdir(parents=True)
+    con = sqlite3.connect(root / "ledger.sqlite")
+    con.execute("CREATE TABLE trials (trial_id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, "
+                "params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT, status TEXT, "
+                "error TEXT, n_obs INTEGER, sharpe REAL, mean REAL, std REAL, skew REAL, "
+                "kurtosis REAL, started_at TEXT, finished_at TEXT, duration REAL, "
+                "sweeplab_version TEXT, python_version TEXT, hostname TEXT)")
+    con.execute("INSERT INTO trials (study, cache_key, status, sweeplab_version) "
+                "VALUES ('old', 'k1', 'failed', '0.1.0.dev0')")
+    con.commit()
+    con.close()
+    st = hs.Study("old", root=root)
+    t = st.trials()
+    assert "sweeplab_version" not in t.columns
+    assert list(t["honestsweep_version"]) == ["0.1.0.dev0"]
+    st.ledger.add({"study": "old", "cache_key": "k2", "status": "failed",
+                   "honestsweep_version": "0.1.0.dev0"})
+    assert len(st.trials()) == 2
 
 
 def test_bad_arguments(tmp_path, data):
@@ -100,7 +123,7 @@ def test_bad_arguments(tmp_path, data):
 def test_missing_optuna_error(tmp_path, data, monkeypatch):
     monkeypatch.setitem(sys.modules, "optuna", None)
     s = mk(tmp_path, data, S.momentum)
-    with pytest.raises(ImportError, match=r"pip install sweeplab\[optuna\]"):
+    with pytest.raises(ImportError, match=r"pip install honestsweep\[optuna\]"):
         s.run(space, sampler=object(), n_trials=1, progress=False)
 
 
@@ -109,11 +132,11 @@ def test_sampler_rejects_unsupported_backend_and_timeout(tmp_path):
     import pandas as pd
     import pytest
 
-    import sweeplab as sl
+    import honestsweep as hs
 
     data = pd.DataFrame({"ret": np.random.default_rng(0).normal(0, 0.01, 100)},
                         index=pd.bdate_range("2020-01-01", periods=100))
-    s = sl.Study("t", data=data, root=tmp_path / "t")
+    s = hs.Study("t", data=data, root=tmp_path / "t")
     s.strategy(lambda d, a: d["ret"])
     with pytest.raises(ValueError, match="sampler="):
         s.run(lambda t: {"a": 1}, sampler=object(), n_trials=1, backend="ray")

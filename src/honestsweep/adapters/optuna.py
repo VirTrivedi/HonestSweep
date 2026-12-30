@@ -1,4 +1,4 @@
-"""Optuna adapter: Optuna proposes configurations, sweeplab runs, caches and logs them.
+"""Optuna adapter: Optuna proposes configurations, honestsweep runs, caches and logs them.
 
 Usage::
 
@@ -24,7 +24,7 @@ def _import_optuna():
     try:
         import optuna
     except ImportError as e:
-        raise ImportError("the Optuna adapter needs optuna: pip install sweeplab[optuna]") from e
+        raise ImportError("the Optuna adapter needs optuna: pip install honestsweep[optuna]") from e
     return optuna
 
 

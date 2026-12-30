@@ -1,17 +1,17 @@
-# sweeplab
+# honestsweep
 
-Parameter sweeps that count their trials. sweeplab keeps a permanent ledger of every
+Parameter sweeps that count their trials. honestsweep keeps a permanent ledger of every
 configuration you try, caches finished runs, and reports the best result with statistics that
 correct for how many things you tried (deflated Sharpe, PBO, MinTRL).
 
 ```bash
-pip install sweeplab        # extras: sweeplab[optuna], sweeplab[ray]
+pip install honestsweep        # extras: honestsweep[optuna], honestsweep[ray]
 ```
 
 ```python
-import sweeplab as sl
+import honestsweep as hs
 
-study = sl.Study("momentum", data=prices)   # ./.sweeplab/momentum/ (SQLite + Parquet)
+study = hs.Study("momentum", data=prices)   # ./.honestsweep/momentum/ (SQLite + Parquet)
 
 @study.strategy
 def momentum(data, lookback, hold):
@@ -23,9 +23,9 @@ print(res.honest())                         # DSR (raw / effective N), PSR, PBO,
 res.report("report.html")                   # self-contained HTML report
 ```
 
-CLI: `sweeplab ls`, `sweeplab show <study>`, `sweeplab report <study> -o report.html`.
+CLI: `honestsweep ls`, `honestsweep show <study>`, `honestsweep report <study> -o report.html`.
 
-![sweeplab report for momentum on a random walk: best Sharpe 1.47 fails deflation](docs/assets/report.png)
+![honestsweep report for momentum on a random walk: best Sharpe 1.47 fails deflation](docs/assets/report.png)
 
 *The null demo (`examples/null_demo.py`): momentum on a random walk. The best of 200
 configurations has an annualized Sharpe of 1.47 and is flagged as likely overfit.*
@@ -36,7 +36,7 @@ renaming the function do not.
 
 ## Learn more
 
-- Docs: build locally with `pip install "sweeplab[docs]" && mkdocs serve` (user guide, how the
+- Docs: build locally with `pip install "honestsweep[docs]" && mkdocs serve` (user guide, how the
   statistics work, API reference, FAQ and limitations). No hosted site yet.
 - Notebook: [`examples/flagship_null_momentum.ipynb`](examples/flagship_null_momentum.ipynb)
   sweeps 240 momentum configurations on a random walk and shows the winner failing deflation.

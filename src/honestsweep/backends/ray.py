@@ -7,7 +7,7 @@ import pandas as pd
 
 from .local import evaluate
 
-_MISSING = "the 'ray' backend requires Ray: pip install sweeplab[ray]"
+_MISSING = "the 'ray' backend requires Ray: pip install honestsweep[ray]"
 
 
 def _import_ray():

@@ -13,7 +13,7 @@ Sources
          expected_max_sharpe_ratio). Values were produced once and pasted here; skfolio is not
          a runtime or test dependency. skfolio uses ddof=1 Sharpe, biased skew, NON-excess
          kurtosis, T-1 in the PSR numerator, per-period (not annualized) quantities, i.e. the
-         same conventions as sweeplab.stats.
+         same conventions as honestsweep.stats.
 skfolio has no MinTRL; MinTRL is checked against the published tables of [PSR12].
 """
 import math
@@ -21,7 +21,7 @@ import math
 import numpy as np
 import pytest
 
-from sweeplab.stats import cscv, dsr, effective_n_fallback, expected_max_sharpe, mintrl, psr
+from honestsweep.stats import cscv, dsr, effective_n_fallback, expected_max_sharpe, mintrl, psr
 
 # --- [DSR14] "A numerical example" (p. 9-10) ---------------------------------------------
 # Annualized SR 2.5, 250 obs/year, T=1250, skew -3, kurtosis 10, N=100, V[SR_n]=1/2 (annualized

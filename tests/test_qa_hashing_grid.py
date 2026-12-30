@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sweeplab.grid import expand_grid
-from sweeplab.hashing import cache_key, canonical_params, code_hash, data_hash
+from honestsweep.grid import expand_grid
+from honestsweep.hashing import cache_key, canonical_params, code_hash, data_hash
 from tests import qa_fixtures as Q
 
 H = code_hash

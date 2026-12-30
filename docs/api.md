@@ -1,16 +1,16 @@
 # API reference
 
-Hand-written reference for the public API. Everything here is importable from `sweeplab` or
-`sweeplab.stats`.
+Hand-written reference for the public API. Everything here is importable from `honestsweep` or
+`honestsweep.stats`.
 
-## `sweeplab.Study`
+## `honestsweep.Study`
 
 ```python
 Study(name: str, data=None, root: str | Path | None = None)
 ```
 
 A named collection of trials. `data` is the DataFrame, Series or array handed to the strategy.
-`root` overrides the storage folder (default `$SWEEPLAB_HOME/<name>`, else `./.sweeplab/<name>`).
+`root` overrides the storage folder (default `$HONESTSWEEP_HOME/<name>`, else `./.honestsweep/<name>`).
 Without `root`, `name` must be a plain folder name.
 
 ### `Study.open(name, data=None, root=None) -> Study`
@@ -44,7 +44,7 @@ The full ledger, one row per recorded run.
 ### `Study.reset(confirm=False)`
 Wipes the trial history. Requires `confirm=True`; logs the event.
 
-## `sweeplab.results.Results`
+## `honestsweep.results.Results`
 
 Returned by `Study.run`. A view of the study's trials on the current data.
 
@@ -59,7 +59,7 @@ Returned by `Study.run`. A view of the study's trials on the current data.
 | `honest(S=16, seed=0)` | an `Honest` summary (cached until the ledger changes) |
 | `report(path="report.html")` | writes the HTML report and returns its absolute path |
 
-## `sweeplab.results.Honest`
+## `honestsweep.results.Honest`
 
 A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 
@@ -79,7 +79,7 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 | `verdict` | str | one-line summary |
 | `flags` | list[str] | warnings |
 
-## `sweeplab.stats`
+## `honestsweep.stats`
 
 Pure functions, per-period Sharpe throughout. Kurtosis arguments are **not** excess kurtosis.
 
@@ -99,7 +99,7 @@ Pure functions, per-period Sharpe throughout. Kurtosis arguments are **not** exc
 
 ```python
 import numpy as np
-from sweeplab import stats as st
+from honestsweep import stats as st
 
 sr, T = 0.09, 1000
 st.psr(sr, T, skew=0.0, kurt=3.0)                         # vs a zero benchmark
@@ -110,7 +110,7 @@ st.dsr(sr, T, 0.0, 3.0, n_trials=240, var_sharpe=0.0004)  # = psr(..., sr_benchm
 ## Command line
 
 ```text
-sweeplab ls
-sweeplab show <study>
-sweeplab report <study> [-o report.html]
+honestsweep ls
+honestsweep show <study>
+honestsweep report <study> [-o report.html]
 ```
