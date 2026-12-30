@@ -56,10 +56,20 @@ def test_onc_accepts_correlation_matrix_and_is_deterministic():
     X, _ = block_returns(3, 6, seed=4)
     c = np.corrcoef(X, rowvar=False)
     assert onc_clusters(c, n_init=2, seed=7)[0] == 3
-    assert onc_clusters(c, n_init=2, seed=7)[0] == onc_clusters(c, n_init=2, seed=7)[0]
+    a, b = onc_clusters(c, n_init=2, seed=7), onc_clusters(c, n_init=2, seed=7)
+    assert a[0] == b[0] and (a[1] == b[1]).all()
 
 
 def test_onc_tiny_inputs():
     assert onc_clusters(np.random.default_rng(0).standard_normal((50, 2)))[0] == 1
     n, lab = onc_clusters(np.eye(4))
     assert len(lab) == 4 and 1 <= n <= 4
+
+
+def test_onc_singleton_cluster_does_not_break_refinement():
+    # an independent outlier series tends to form a singleton cluster (NaN t-stat); the
+    # recursion must skip it like pandas does rather than propagate NaN, and still find blocks
+    X, _ = block_returns(3, 6, seed=5)
+    X = np.hstack([X, np.random.default_rng(9).standard_normal((X.shape[0], 1))])
+    n, lab = onc_clusters(X, n_init=3, seed=1)
+    assert len(lab) == X.shape[1] and 3 <= n <= 5

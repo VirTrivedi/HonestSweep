@@ -146,14 +146,17 @@ def _onc_top(corr: np.ndarray, n_init: int, seed: int):
     if len(ids) < 2:
         return lab, silh
     tstats = {int(i): _tstat(silh[lab == i]) for i in ids}
-    mean_t = float(np.mean(list(tstats.values())))
+    vals = np.array(list(tstats.values()), dtype=float)
+    if np.isnan(vals).all():
+        return lab, silh
+    mean_t = float(np.nanmean(vals))  # pandas semantics: singleton (NaN) clusters are skipped
     redo = [i for i in tstats if tstats[i] < mean_t]
     if len(redo) <= 1:
         return lab, silh
     keys = np.flatnonzero(np.isin(lab, redo))
     if len(keys) < 3:
         return lab, silh
-    mean_redo = float(np.mean([tstats[i] for i in redo]))
+    mean_redo = float(np.nanmean([tstats[i] for i in redo])) if not np.isnan([tstats[i] for i in redo]).all() else float("nan")
     lab2, _ = _onc_top(corr[np.ix_(keys, keys)], n_init, seed)
     new = lab.copy()
     nxt = int(lab.max()) + 1
@@ -164,10 +167,11 @@ def _onc_top(corr: np.ndarray, n_init: int, seed: int):
     if len(np.unique(new)) < 2:
         return lab, silh
     new_silh = silhouette_samples(_onc_dist(corr), new)
-    new_t = float(np.mean([_tstat(new_silh[new == i]) for i in np.unique(new)]))
-    # the paper's snippet compares the mean over ALL new clusters with the mean over the redone
-    # old ones; kept as published. NaN compares false, which accepts the new clustering.
-    if new_t <= mean_redo:
+    nt = np.array([_tstat(new_silh[new == i]) for i in np.unique(new)], dtype=float)
+    # compares the mean over ALL new clusters with the mean over the redone old ones
+    # (NaN singleton clusters skipped, as pandas does); an undefined comparison keeps the base.
+    new_t = float(np.nanmean(nt)) if not np.isnan(nt).all() else float("nan")
+    if np.isnan(new_t) or np.isnan(mean_redo) or new_t <= mean_redo:
         return lab, silh
     return new, new_silh
 
