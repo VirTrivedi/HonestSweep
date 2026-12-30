@@ -27,6 +27,7 @@ class Honest:
     mintrl_years: float
     verdict: str
     flags: list[str] = field(default_factory=list)
+    n_trials_external: int = 0  # recorded via Study.add_external_trials; already included in n_trials_raw
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
@@ -93,7 +94,8 @@ class Results:
         if self._honest is not None and self._honest_sig == sig:
             return self._honest
         all_t = self.all_trials
-        n_raw = int(all_t.drop_duplicates(["code_hash", "params"]).shape[0])
+        n_ext = self.study.ledger.external_total()
+        n_raw = int(all_t.drop_duplicates(["code_hash", "params"]).shape[0]) + n_ext
         ok = self.ok()
         if ok.empty:
             raise ValueError("no successful trials")
@@ -130,7 +132,8 @@ class Results:
             flags.append(f"probability of backtest overfitting {pbo:.2f} > 0.5")
         if len(sharpes) < 20:
             flags.append("few trials: statistics are rough")
-        verdict = (f"best Sharpe {best['sharpe_annualized']:.2f} (annualized) after {n_raw} trials; "
+        verdict = (f"best Sharpe {best['sharpe_annualized']:.2f} (annualized) after {n_raw} trials"
+                   + (f" ({n_ext} run externally)" if n_ext else "") + "; "
                    f"deflated Sharpe probability {dsr_raw:.2f}"
                    + (f"; probability of backtest overfitting {pbo:.2f}" if pbo is not None else "")
                    + ": " + ("likely overfit" if (dsr_raw < 0.95 or (pbo or 0) > 0.5)
@@ -141,7 +144,7 @@ class Results:
             n_trials_effective_simple=n_eff_simple, var_sharpe=var_all, psr=float(psr0),
             dsr_raw_n=float(dsr_raw), dsr_effective_n=None if dsr_eff is None else float(dsr_eff),
             pbo=pbo, mintrl_periods=float(mt), mintrl_years=float(mt / self.ppy), verdict=verdict,
-            flags=flags)
+            flags=flags, n_trials_external=n_ext)
         self._honest_sig = sig
         return self._honest
 

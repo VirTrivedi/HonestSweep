@@ -25,6 +25,9 @@ def main(argv=None) -> int:
     if a.cmd == "show":
         print(f"{a.study}: {len(t)} ledger rows, {t[['code_hash','params']].drop_duplicates().shape[0]} distinct trials, "
               f"{(t.status == 'failed').sum()} failed, {t.code_hash.nunique()} code version(s)")
+        n_ext = s.ledger.external_total()
+        if n_ext:
+            print(f"{n_ext} external trial(s) recorded; they count toward N")
         print(t.tail(10)[["trial_id", "params", "status", "sharpe"]].to_string(index=False))
         return 0
     # report needs the data hash of the latest ok trial; reopen without data via ledger only

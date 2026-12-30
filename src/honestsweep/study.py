@@ -80,6 +80,69 @@ class Study:
     def trials(self) -> pd.DataFrame:
         return self.ledger.trials()
 
+    def external_trials(self) -> pd.DataFrame:
+        """Trials recorded as run elsewhere (see add_external_trials): id, ts, n, reason."""
+        return self.ledger.external_trials()
+
+    def add_external_trials(self, n: int, reason: str) -> int:
+        """Record that `n` more trials were run outside this study (another notebook, a manual
+        search...). They count toward N when deflating. Entries are cumulative and permanent:
+        there is no way to remove or reduce them, not even by reset(). Returns the new total."""
+        if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
+            raise TypeError(f"n must be a positive int, got {type(n).__name__}")
+        if n <= 0:
+            raise ValueError(f"n must be a positive int, got {n}; external trials can only be added")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("reason is required: say where the extra trials were run")
+        self.ledger.add_external(int(n), reason.strip())
+        self.ledger.log_event(f"external trials added: {int(n)} ({reason.strip()})")
+        return self.ledger.external_total()
+
+    def annotations(self) -> pd.DataFrame:
+        """All notes and tags: id, ts, cache_key, note, tags (list). Append-only."""
+        return self.ledger.annotations()
+
+    def annotate(self, cache_key_or_params, note: str, tags=None) -> str:
+        """Attach a note (and optional tags) to an existing trial, given its cache_key or its
+        params dict. Stored apart from the trial rows, which are never modified. Returns the
+        cache_key annotated."""
+        if not isinstance(note, str) or not note.strip():
+            raise ValueError("note is required and must be a non-empty string")
+        if tags is None:
+            tag_list = []
+        elif isinstance(tags, str):
+            tag_list = [tags]
+        else:
+            try:
+                tag_list = list(tags)
+            except TypeError:
+                raise TypeError("tags must be a string or a list of strings") from None
+        if not all(isinstance(t, str) and t.strip() for t in tag_list):
+            raise ValueError("tags must be non-empty strings")
+        tag_list = [t.strip() for t in tag_list]
+        key = self._resolve_trial(cache_key_or_params)
+        self.ledger.add_annotation(key, note.strip(), tag_list)
+        return key
+
+    def _resolve_trial(self, ref) -> str:
+        if isinstance(ref, str):
+            if not self.ledger.has_key(ref):
+                raise KeyError(f"no trial with cache_key {ref!r} in this study")
+            return ref
+        if isinstance(ref, dict):
+            keys = self.ledger.keys_for_params(canonical_params(ref))
+            if self._code_hash is not None and self._data_hash is not None:
+                own = cache_key(self._code_hash, self._data_hash, ref)
+                if own in keys:
+                    return own
+            if not keys:
+                raise KeyError(f"no trial with params {ref!r} in this study")
+            if len(keys) > 1:
+                raise ValueError(f"params {ref!r} match {len(keys)} trials (different code or data); "
+                                 "pass the cache_key instead")
+            return keys[0]
+        raise TypeError("expected a cache_key string or a params dict, got " + type(ref).__name__)
+
     def reset(self, confirm: bool = False) -> None:
         if not confirm:
             raise ValueError("reset() wipes the study history; pass confirm=True")

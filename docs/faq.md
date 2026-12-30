@@ -66,7 +66,7 @@ function name are normalized away. Changing a constant or any logic does.
 **Why does `honest()` count failed trials?** A configuration that crashed was still something
 you tried and could have fixed and rerun. Dropping failures would let you hide search effort.
 
-**Can I reset the count?** `study.reset(confirm=True)` wipes the history and logs the event.
+**Can I reset the count?** `study.reset(confirm=True)` wipes the history and logs the event. Trials you ran elsewhere can be added to N with `study.add_external_trials(n, reason=...)`; that only ever raises N, and `reset` keeps it.
 Starting a new study with a different name does the same silently, so keep one study per idea.
 
 **Why is my strategy rerun when nothing changed?** The data hash changed (a new row, a different
