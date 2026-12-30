@@ -46,7 +46,6 @@ PARAM_PINS = [
     ({"t": (1, 2)}, '{"t": [1, 2]}'),
     ({"c": Color.RED}, '{"c": "<Color.RED: 1>"}'),
     ({"d": DC()}, '{"d": "DC(a=1)"}'),
-    ({"p": pathlib.Path("a/b")}, '{"p": "PosixPath(\'a/b\')"}'),
     ({"d": datetime.date(2020, 1, 2), "t": datetime.datetime(2020, 1, 2, 3)},
      '{"d": "datetime.date(2020, 1, 2)", "t": "datetime.datetime(2020, 1, 2, 3, 0)"}'),
     ({"d": decimal.Decimal("1.5")}, '{"d": "Decimal(\'1.5\')"}'),
@@ -59,6 +58,17 @@ PARAM_PINS = [
 @pytest.mark.parametrize("params,expected", PARAM_PINS)
 def test_canonical_params_pinned(params, expected):
     assert canonical_params(params) == expected
+
+
+# repr(pathlib.Path) differs per OS, so the Path pin is per platform.
+@pytest.mark.skipif(sys.platform == "win32", reason="PosixPath repr; Windows has its own pin below")
+def test_path_param_pinned_posix():
+    assert canonical_params({"p": pathlib.Path("a/b")}) == '{"p": "PosixPath(\'a/b\')"}'
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="WindowsPath repr only exists on Windows")
+def test_path_param_pinned_windows():
+    assert canonical_params({"p": pathlib.Path("a/b")}) == '{"p": "WindowsPath(\'a/b\')"}'
 
 
 def test_numpy_grid_values_pinned():
