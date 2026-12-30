@@ -21,22 +21,22 @@ Decorator (or plain call) that registers the strategy `fn(data, **params) -> pd.
 computes its code hash. `depends_on` is a list of helper functions whose source is included in
 the hash. Returns the function unchanged.
 
-### `Study.run(grid, backend="local", n_jobs=-1, periods_per_year=None, force=False, progress=True, timeout=None, ray_address=None, sampler=None, n_trials=None) -> Results`
+### `Study.run(grid, backend="local", n_jobs=None, periods_per_year=None, force=False, progress=True, timeout=None, ray_address=None, sampler=None, n_trials=None) -> Results`
 
 | Argument | Meaning |
 |---|---|
 | `grid` | dict of parameter name to values (Cartesian product), or a list of parameter dicts. With `sampler=`, a function `space(trial) -> dict` |
 | `backend` | `"local"` or `"ray"` |
-| `n_jobs` | worker processes (`-1` = all CPUs, `1` = in-process); for Ray, cap on in-flight trials |
+| `n_jobs` | worker processes (`None` or `-1` = all CPUs, `1` = in-process); for Ray, cap on in-flight trials. With `sampler=`, the batch size of parallel ask-and-tell, and `None` means 1 (sequential) |
 | `periods_per_year` | annualization factor; inferred from the index frequency if `None` |
 | `force` | rerun cached configurations (not counted as new trials) |
 | `progress` | show a tqdm bar |
-| `timeout` | per-trial limit in seconds; local backend only |
+| `timeout` | per-trial limit in seconds; local backend only (also with `sampler=`) |
 | `ray_address` | address of an existing Ray cluster |
 | `sampler`, `n_trials` | an Optuna study (direction `maximize`) and the number of ask/tell rounds |
 
 Raises `RuntimeError` if no strategy is registered or the study has no data, and `ValueError` for
-an unknown backend or an unsupported option combination.
+an unknown backend or an unsupported option combination (`sampler=` with `backend="ray"`).
 
 ### `Study.trials() -> pd.DataFrame`
 The full ledger, one row per recorded run.

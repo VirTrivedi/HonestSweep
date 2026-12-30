@@ -152,8 +152,24 @@ res = study.run(space, sampler=ostudy, n_trials=100)
 (`pip install "honestsweep[optuna]"`.) Each proposed configuration goes through the normal path:
 cache check, ledger row, failure isolation. A configuration that was already run is a cache
 hit and its stored Sharpe is told to Optuna again. Failed trials are told to Optuna as failed.
-Optuna's trial number is stored in the ledger's `optuna_trial` column. Trials run one at a
-time on the local backend; `backend=` and `timeout=` are not supported with `sampler=`.
+Optuna's trial number is stored in the ledger's `optuna_trial` column.
+
+By default trials run one at a time, so each proposal sees every earlier result. Two options
+work with `sampler=` on the local backend:
+
+- `n_jobs=N` asks Optuna for N trials at once, runs them in parallel on the local process pool,
+  then tells all N results before the next batch (batch ask-and-tell). The sampler is less
+  adaptive than the sequential default because proposals within a batch do not see each other,
+  which is one more reason to read the effective N. A configuration proposed twice in one batch
+  runs once. `n_jobs=-1` uses all CPUs; leaving it unset means 1. Only the parent process writes
+  the ledger.
+- `timeout=SECONDS` limits each trial. A trial past the limit is killed, recorded as a failed
+  trial (it still counts) and told to Optuna as failed. Each trial then runs in a fresh worker
+  process, which costs process start-up per batch.
+
+`backend="ray"` is not supported with `sampler=` and raises `ValueError`. If a run is
+interrupted, trials that finished are kept in the ledger and told to Optuna; the rest are told
+to Optuna as failed so none stays in the running state (they have no ledger row).
 
 **Why effective N matters here.** In a grid, trials are fixed in advance. With a sampler, each
 proposal depends on earlier results, so later trials concentrate near earlier winners and are
