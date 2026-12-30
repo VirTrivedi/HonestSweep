@@ -119,7 +119,7 @@ def test_cannot_lower_or_hide(study):
 def test_report_and_cli_mention_external(study, tmp_path, monkeypatch, capsys):
     study.add_external_trials(7, "colleague's sweep")
     html = study.run(GRID, n_jobs=1, progress=False).report(str(tmp_path / "r.html"))
-    text = Path(html).read_text()
+    text = Path(html).read_text(encoding="utf-8")
     assert "of which external" in text and "colleague&#x27;s sweep" in text
     monkeypatch.setenv("HONESTSWEEP_HOME", str(study.root.parent))
     assert main(["show", "t"]) == 0
