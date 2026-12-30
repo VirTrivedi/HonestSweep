@@ -40,6 +40,7 @@ renaming the function do not.
   statistics work, API reference, FAQ and limitations). No hosted site yet.
 - Notebook: [`examples/flagship_null_momentum.ipynb`](examples/flagship_null_momentum.ipynb)
   sweeps 240 momentum configurations on a random walk and shows the winner failing deflation.
+- Scripts: [`examples/mean_reversion_demo.py`](examples/mean_reversion_demo.py) (many near-duplicate configs, small N_eff) and [`examples/breakout_demo.py`](examples/breakout_demo.py) (channel length x holding period grid), both on seeded noise.
 
 Optional Ray backend: `backend="ray"` tested on a real single-machine Ray, not yet on a multi-node cluster. Per-trial
 `timeout=` is local-backend only. Optuna adapter:
