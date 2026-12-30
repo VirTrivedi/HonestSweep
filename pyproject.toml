@@ -28,7 +28,7 @@ dependencies = ["pandas", "numpy", "scipy", "scikit-learn", "pyarrow", "tqdm", "
 [project.optional-dependencies]
 optuna = ["optuna"]
 ray = ["ray"]
-dev = ["pytest", "hypothesis", "ruff", "build"]
+dev = ["pytest", "hypothesis", "ruff", "build", "mypy"]
 docs = ["mkdocs-material>=9.5", "pymdown-extensions"]
 
 [project.urls]
@@ -52,3 +52,15 @@ line-length = 100
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S102", "PLW1510", "B017"]
+
+[tool.mypy]
+files = ["src/honestsweep"]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_configs = true
+
+# Known errors in modules that open PRs are still editing. Remove each entry
+# once the PRs touching that module have merged and the errors are fixed.
+[[tool.mypy.overrides]]
+module = ["honestsweep.ledger", "honestsweep.study", "honestsweep.stats.cscv"]
+ignore_errors = true

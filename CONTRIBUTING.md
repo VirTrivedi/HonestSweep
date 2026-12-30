@@ -15,6 +15,7 @@ Python 3.11+ is required.
 
 ```bash
 ruff check src tests examples
+mypy   # lenient; some modules are temporarily excluded, see [tool.mypy] in pyproject.toml
 python -m pytest -q -p no:cacheprovider
 ```
 
