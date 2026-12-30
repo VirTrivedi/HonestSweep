@@ -89,12 +89,13 @@ def data_hash(data) -> str:
         return "none"
     h = hashlib.sha256()
     if isinstance(data, (pd.DataFrame, pd.Series)):
-        h.update(pd.util.hash_pandas_object(data, index=True).values.tobytes())
+        # feed the uint64 buffer directly: same bytes as .tobytes() without a second copy
+        h.update(pd.util.hash_pandas_object(data, index=True).to_numpy().view(np.uint8))
         if isinstance(data, pd.DataFrame):
             h.update(json.dumps([str(c) for c in data.columns]).encode())
     elif isinstance(data, np.ndarray):
         h.update(str(data.shape).encode() + str(data.dtype).encode())
-        h.update(np.ascontiguousarray(data).tobytes()
+        h.update(np.ascontiguousarray(data).reshape(-1).view(np.uint8)
                  if data.dtype != object else repr(data.tolist()).encode())
     else:
         h.update(repr(data).encode())
