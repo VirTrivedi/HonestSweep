@@ -40,3 +40,5 @@ If you change a statistic, add a test of each kind where it makes sense.
 Bump `version` in `pyproject.toml`, move the Unreleased notes in `CHANGELOG.md` under the new
 version, and push a tag `vX.Y.Z`. The release workflow builds and publishes to PyPI via
 trusted publishing (configure a `pypi` environment and a trusted publisher on PyPI first).
+
+The full step-by-step procedure, including verification and recovery, is in [RELEASING.md](RELEASING.md).
