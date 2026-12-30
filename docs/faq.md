@@ -80,7 +80,8 @@ DSR, MinTRL, CSCV and effective N that take plain arrays.
 with a default integer index, but a timestamp-indexed Series is the contract and is required for
 sensible annualization and for aligning trials in PBO.
 
-**Where is the real-data example?** The [flagship notebook][nb] has a clearly marked TODO for a
-real-dataset section; it is not implemented because it needs downloaded data.
+**Where is the real-data example?** Section 9 of the [flagship notebook][nb] runs the same
+240-configuration sweep on daily USD per EUR rates (FRED `DEXUSEU`, public domain), bundled as a
+small CSV in `examples/data/` with its source and terms in `examples/data/README.md`.
 
 [nb]: https://github.com/VirTrivedi/honestsweep/blob/main/examples/flagship_null_momentum.ipynb
