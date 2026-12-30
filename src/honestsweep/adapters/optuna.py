@@ -29,7 +29,7 @@ def _import_optuna():
 
 
 def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
-               periods_per_year: int | None = None, force: bool = False, progress: bool = True):
+               periods_per_year: int | None = None, force: bool = False, progress: bool | None = None):
     """Run ``n_trials`` ask/tell rounds of ``optuna_study`` through ``study``. Returns Results.
 
     The told objective is the per-period Sharpe, so the Optuna study should maximize.

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import platform
 import socket
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,6 +51,25 @@ def _infer_ppy(idx) -> int:
     return 252
 
 
+def _resolve_progress(progress: bool | None) -> bool:
+    """Explicit argument > HONESTSWEEP_PROGRESS env var (0/1) > auto (stderr is a TTY or a notebook)."""
+    if progress is not None:
+        return bool(progress)
+    env = os.environ.get("HONESTSWEEP_PROGRESS", "").strip().lower()
+    if env in ("1", "true", "yes", "on"):
+        return True
+    if env in ("0", "false", "no", "off"):
+        return False
+    ipy = sys.modules.get("IPython")
+    shell = ipy.get_ipython() if ipy is not None and hasattr(ipy, "get_ipython") else None
+    if shell is not None and type(shell).__name__ == "ZMQInteractiveShell":
+        return True
+    try:
+        return bool(sys.stderr.isatty())
+    except (AttributeError, ValueError):
+        return False
+
+
 class Study:
     def __init__(self, name: str, data=None, root: str | Path | None = None):
         if root is None and (not name or name in (".", "..") or any(c in name for c in "/\\\0")):
@@ -91,8 +112,9 @@ class Study:
 
     # -- running ---------------------------------------------------------------
     def run(self, grid, backend: str = "local", n_jobs: int = -1, periods_per_year: int | None = None,
-            force: bool = False, progress: bool = True, timeout: float | None = None,
+            force: bool = False, progress: bool | None = None, timeout: float | None = None,
             ray_address: str | None = None, sampler=None, n_trials: int | None = None) -> Results:
+        progress = _resolve_progress(progress)
         if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
             if backend != "local" or timeout is not None:
                 raise ValueError("sampler= runs trials one at a time on the local backend; "
@@ -120,7 +142,7 @@ class Study:
                 todo.append((i, p))
         failed = done = 0
         run_id = self.ledger.next_run_id()
-        bar = tqdm(total=len(configs), disable=not progress, desc=self.name)
+        bar = tqdm(total=len(configs), disable=not progress, desc=self.name, file=sys.stderr)
         bar.update(cached)
         results = None
         try:

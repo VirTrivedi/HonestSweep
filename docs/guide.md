@@ -130,7 +130,7 @@ has its worker process killed and respawned, and is recorded as failed with
 process start. `timeout` is supported by the local backend only; combining it with
 `backend="ray"` raises `ValueError`.
 
-A progress bar (tqdm) shows done, cached and failed counts; pass `progress=False` to silence it.
+A progress bar (tqdm, on stderr) shows done, cached and failed counts. By default it appears only when stderr is a terminal; pass `progress=True/False` or set `HONESTSWEEP_PROGRESS=0/1` to override.
 
 ## Optuna adapter
 
