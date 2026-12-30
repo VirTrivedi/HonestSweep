@@ -16,7 +16,7 @@ the git history and the one release so far (v0.1.0). Replace `X.Y.Z` with the ne
    approved the deployment to the `pypi` environment.
 6. After approval it downloaded `dist/` and uploaded it to PyPI with `pypa/gh-action-pypi-publish`
    using trusted publishing (OIDC, `id-token: write`). No API token is stored anywhere.
-7. The release was verified by installing from PyPI.
+7. The release was then verified by installing from PyPI. No GitHub Release was created for v0.1.0 (only the tag exists).
 
 What the workflow does not do: it does not run tests or lint, it does not check that the tag
 matches the version in `pyproject.toml`, and it does not create a GitHub Release. Those checks are
