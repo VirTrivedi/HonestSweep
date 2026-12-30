@@ -1,0 +1,68 @@
+name: Minimum dependency versions
+
+# Installs the OLDEST version of each runtime dependency that has a wheel for the
+# Python in question, pinned with ==, and runs the full test suite. This checks that
+# the lower bounds we advertise (or should advertise) in pyproject.toml are real.
+# Pins are per Python because old numpy/scipy/pandas have no wheels for new Pythons.
+# See the PR description for how each pin was chosen.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/min-deps.yml"
+      - "pyproject.toml"
+      - "src/**"
+      - "tests/**"
+  workflow_dispatch:
+
+concurrency:
+  group: min-deps-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  min-deps:
+    name: min deps / py${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.11"
+            pins: "numpy==1.23.2 pandas==1.5.0 scipy==1.9.2 scikit-learn==1.1.3 pyarrow==10.0.1 plotly==5.0.0 cloudpickle==2.1.0 tqdm==4.60.0 jinja2==3.0.0"
+          - python-version: "3.12"
+            pins: "numpy==1.26.0 pandas==2.1.1 scipy==1.11.2 scikit-learn==1.3.1 pyarrow==14.0.0 plotly==5.0.0 cloudpickle==2.1.0 tqdm==4.60.0 jinja2==3.0.0"
+          - python-version: "3.13"
+            pins: "numpy==2.1.0 pandas==2.2.3 scipy==1.14.1 scikit-learn==1.5.2 pyarrow==18.0.0 plotly==5.0.0 cloudpickle==2.1.0 tqdm==4.60.0 jinja2==3.0.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install pinned minimum versions
+        run: |
+          python -m pip install --upgrade pip
+          pip install ${{ matrix.pins }}
+          pip install --no-deps -e .
+          pip install pytest hypothesis
+          pip list
+      - name: Test
+        # These five cases build date ranges with the pandas>=2.2 aliases (ME, QE, YE,
+        # BME, BQE), which pandas 1.5/2.1 reject inside the TEST, not in honestsweep.
+        # They are only deselected on pandas older than 2.2.
+        shell: bash
+        run: |
+          EXTRA=()
+          if python -c "import pandas, sys; from packaging.version import Version as V; sys.exit(0 if V(pandas.__version__) < V('2.2') else 1)"; then
+            EXTRA=(
+              --deselect "tests/test_qa_report_cli.py::test_infer_ppy_regular[ME-12]"
+              --deselect "tests/test_qa_report_cli.py::test_infer_ppy_regular[QE-DEC-4]"
+              --deselect "tests/test_qa_report_cli.py::test_infer_ppy_regular[YE-DEC-1]"
+              --deselect "tests/test_qa_report_cli.py::test_infer_ppy_business_month_quarter_year[BME-12]"
+              --deselect "tests/test_qa_report_cli.py::test_infer_ppy_business_month_quarter_year[BQE-DEC-4]"
+            )
+          fi
+          python -m pytest -q -p no:cacheprovider "${EXTRA[@]}"
