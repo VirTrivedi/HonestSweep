@@ -1,4 +1,7 @@
 """Missing `if __name__ == "__main__":` guard and genuine worker crashes give an actionable RuntimeError."""
+import contextlib
+import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -22,11 +25,33 @@ s = hs.Study("t", data=data, root=tempfile.mkdtemp())
 """
 
 
-def run_script(tmp_path, body, **kw):
+def _kill_tree(proc):
+    """Kill the script and every worker it spawned, on any OS."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    proc.kill()
+
+
+def run_script(tmp_path, body, timeout=120):
     path = tmp_path / "script.py"
     path.write_text(PRELUDE + textwrap.dedent(body))
-    return subprocess.run([sys.executable, str(path)], capture_output=True, text=True, timeout=120,
-                          cwd=tmp_path, **kw)
+    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" \
+        else {"start_new_session": True}
+    proc = subprocess.Popen([sys.executable, str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, cwd=tmp_path, **kw)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        out, err = proc.communicate()
+        pytest.fail(f"script hung for {timeout}s (process tree killed)\nSTDOUT:\n{out}\nSTDERR:\n{err}")
+    finally:
+        if proc.poll() is None:
+            _kill_tree(proc)
+    return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
 
 def test_missing_main_guard_gives_actionable_error(tmp_path):
@@ -117,3 +142,19 @@ def test_timeout_mode_missing_guard_hint(tmp_path):
     assert p.returncode != 0
     assert "timeout worker died during startup" in p.stderr
     assert '__name__ == "__main__"' in p.stderr
+
+
+def test_timeout_worker_dying_is_detected_without_pipe_eof(tmp_path):
+    """A worker that exits abruptly is noticed and reported, never waited on forever."""
+    p = run_script(tmp_path, """
+        @s.strategy
+        def f(data, a):
+            if a == 2:
+                os._exit(3)
+            return data["ret"] * (1 + a / 100)
+        if __name__ == "__main__":
+            res = s.run({"a": [1, 2, 3]}, n_jobs=2, timeout=60, progress=False)
+            print("DONE", sorted(res.table()["a"]) if hasattr(res, "table") else "")
+    """, timeout=90)
+    assert p.returncode == 0, p.stderr
+    assert "DONE" in p.stdout

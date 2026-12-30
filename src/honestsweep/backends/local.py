@@ -124,10 +124,18 @@ def _run_with_timeout(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs:
             now = time.monotonic()
             deadlines = [w["deadline"] for w in workers if w["task"] is not None]
             wait_for = max(0.0, min(deadlines) - now) if deadlines else None
-            ready = wait([w["conn"] for w in workers], wait_for)
+            # Also watch process sentinels: a worker that dies without its pipe signalling EOF
+            # (seen as a hang on Windows when the script has no __main__ guard) must still be noticed.
+            sentinels = {w["proc"].sentinel: w for w in workers}
+            signalled = wait([w["conn"] for w in workers] + list(sentinels), wait_for)
+            ready = [c for c in signalled if c not in sentinels]
+            dead = {id(w) for sent, w in sentinels.items() if sent in signalled}
+            ready += [w["conn"] for w in workers if id(w) in dead and w["conn"] not in ready]
             for w in workers[:]:
                 if w["conn"] in ready:
                     try:
+                        if id(w) in dead and not w["conn"].poll(0):
+                            raise EOFError  # process is gone and left nothing to read
                         msg = w["conn"].recv()
                     except (EOFError, OSError):
                         task = w["task"]
