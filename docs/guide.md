@@ -203,7 +203,8 @@ frequency (252 for business-daily); pass `periods_per_year=` to `run` to overrid
 several megabytes and needs no server). Sections: headline numbers and verdict; the search-aware
 curve; the distribution of trial Sharpes with the best and SR0 marked; CSCV logits and the
 in-sample versus out-of-sample scatter; the trial-correlation heatmap ordered by cluster; a
-parameter heatmap for two-parameter grids; the best configuration's equity curve; and a
+parameter heatmap for two-parameter grids; the best configuration's equity curve; effective N versus N (with the method used);
+MinTRL versus the observed sample length (it says so when the sample is shorter); and a
 sortable table of all trials with code versions seen.
 
 ## CLI
