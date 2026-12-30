@@ -206,6 +206,10 @@ in-sample versus out-of-sample scatter; the trial-correlation heatmap ordered by
 parameter heatmap for two-parameter grids; the best configuration's equity curve; and a
 sortable table of all trials with code versions seen.
 
+If every trial failed, `honest()` still raises (the statistics are undefined) but `report()` writes
+a short page that says so, shows N (failed trials count) and lists the failures with their errors
+(truncated). A study with no trials at all raises `ValueError`.
+
 ## CLI
 
 ```bash
@@ -215,5 +219,7 @@ honestsweep report momentum -o report.html       # write the report from the led
 ```
 
 The CLI reads the ledger and the stored returns, so it works without your data or code. For
-`report`, it uses the data hash of the latest successful trial, so a study that has seen several
-datasets is reported on its most recent one.
+`report`, it uses the data hash of the latest successful trial (the latest trial if none
+succeeded), so a study that has seen several datasets is reported on its most recent one. If no
+trial succeeded, `report` still writes the failure page, prints a warning to stderr and exits 0; an
+empty study exits 1.

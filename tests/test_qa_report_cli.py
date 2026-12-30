@@ -340,9 +340,57 @@ def test_cli_all_failed_report_message(tmp_path):
     home = tmp_path / "h"
     assert populate(home, "always_fails", "af", grid="[1,2]").returncode == 0
     p = cli(["report", "af", "-o", str(tmp_path / "a.html")], home)
-    assert p.returncode == 1 and "no successful trials" in p.stderr
+    assert p.returncode == 0 and "no successful trials" in p.stderr
     assert "Traceback" not in p.stderr
-    assert cli(["show", "af"], home).returncode == 0
+    raw, _ = parse(tmp_path / "a.html")
+    assert "No trial succeeded" in raw and "<script>alert(1)" not in raw.split("</style>")[1].split("<script>")[0]
+    sh = cli(["show", "af"], home)
+    assert sh.returncode == 0 and "2 failed" in sh.stdout and "Traceback" not in sh.stderr
+
+
+def test_cli_report_empty_study_errors(tmp_path):
+    home = tmp_path / "h"
+    hs.Study("empty", data=Q.make_data(), root=home / "empty")
+    p = cli(["report", "empty", "-o", str(tmp_path / "e.html")], home)
+    assert p.returncode == 1 and "no trials" in p.stderr and "Traceback" not in p.stderr
+    assert not (tmp_path / "e.html").exists()
+
+
+# ------------------------------------------------ report when nothing succeeded
+def test_report_all_failed_page(tmp_path):
+    s = mk(tmp_path, Q.make_data(), Q.always_fails)
+    r = run(s, {"a": [1, 2, 3]})
+    with pytest.raises(ValueError, match="no successful"):
+        r.honest()
+    raw, _ = parse(r.report(str(tmp_path / "r.html")))
+    assert "No trial succeeded" in raw and "N = 3" in raw
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in raw and "<b>x</b>" not in raw
+    assert "plotly" not in raw.lower()
+
+
+def test_report_mixed_one_success_is_normal_report(tmp_path):
+    s = mk(tmp_path, Q.make_data(), Q.fails_on_3)
+    r = run(s, {"a": [1, 3]})
+    raw, _ = parse(r.report(str(tmp_path / "r.html")))
+    assert "No trial succeeded" not in raw and "Plotly" in raw
+
+
+def test_report_all_failed_long_error_truncated(tmp_path):
+    def long_fail(data, a):
+        raise ValueError("x" * 50000)
+    s = mk(tmp_path, Q.make_data(), long_fail)
+    r = run(s, {"a": [1]})
+    raw, _ = parse(r.report(str(tmp_path / "r.html")))
+    assert "more characters" in raw and len(raw) < 20000
+
+
+def test_report_empty_study_raises(tmp_path):
+    s = mk(tmp_path, Q.make_data(), Q.good)
+    r = run(s, [])
+    assert r.trials.empty
+    with pytest.raises(ValueError, match="no trials"):
+        r.report(str(tmp_path / "r.html"))
+    assert not (tmp_path / "r.html").exists()
 
 
 def test_cli_ls_multiple_and_ignores_stray_dirs(tmp_path):
