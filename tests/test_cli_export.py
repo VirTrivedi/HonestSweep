@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import subprocess
 import sys
 
@@ -112,7 +113,8 @@ def test_export_stdout_piping(tmp_path):
     pr = cli(["export", "p", "--format", "json"], home)
     assert pr.returncode == 0 and pr.stderr == ""
     assert len(json.loads(pr.stdout)) == 2  # stdout is only the payload
-    env = {"HONESTSWEEP_HOME": str(home), "PYTHONIOENCODING": "ascii", "PATH": ""}
+    # inherit the full environment (Windows needs SYSTEMROOT etc. to initialise winsock)
+    env = {**os.environ, "HONESTSWEEP_HOME": str(home), "PYTHONIOENCODING": "ascii"}
     raw = subprocess.run([sys.executable, "-m", "honestsweep.cli", "export", "p", "--format", "json"],
                          capture_output=True, env=env, timeout=120)
     assert raw.returncode == 0 and "é".encode() in raw.stdout  # UTF-8 regardless of stdout encoding
