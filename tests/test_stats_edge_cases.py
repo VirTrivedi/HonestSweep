@@ -505,3 +505,34 @@ def test_cluster_representatives_keeps_dataframe_index_and_means():
     assert list(reps.columns) == [0, 1]
     np.testing.assert_allclose(reps[1], df.iloc[:, :2].mean(axis=1))
     assert reps.index.equals(df.index)
+
+
+# --------------------------------------------- regression tests for fixed bugs
+@pytest.mark.parametrize("c", [0.1, 0.3, -0.7, 12.7])
+def test_sharpe_constant_nonzero_float_is_zero_not_1e15(c):
+    # np.std of np.full(50, 0.1) is ~1e-17, which used to yield Sharpe ~3.6e15
+    assert st.sharpe(np.full(50, c)) == 0.0
+
+
+@pytest.mark.parametrize("c", [0.1, 0.3, -0.7])
+def test_moments_constant_nonzero_float_is_degenerate_default_without_warning(c):
+    # used to emit 'Precision loss' RuntimeWarnings and return (1.0, 1.0)
+    assert st.moments(np.full(50, c)) == (0.0, 3.0)
+
+
+def test_cscv_constant_nonzero_columns_have_zero_sharpe():
+    r = st.cscv(np.full((64, 4), 0.1), S=8)
+    assert r.pbo == 1.0
+    np.testing.assert_array_equal(r.is_sharpe, 0.0)  # used to be ~5e7 (cancellation noise)
+    np.testing.assert_array_equal(r.oos_sharpe, 0.0)
+
+
+@pytest.mark.parametrize("scale", [1e-12, 1e-13, 1e-14])
+def test_cscv_scale_invariant_at_tiny_scales(scale):
+    # an absolute 1e-12 volatility floor used to zero out every Sharpe (PBO -> 1.0)
+    x = _rng(11).normal(0, 1, (128, 6))
+    x[:, 0] += 0.3
+    base = st.cscv(x, S=8)
+    scaled = st.cscv(x * scale, S=8)
+    assert scaled.pbo == base.pbo
+    np.testing.assert_allclose(scaled.logits, base.logits)

@@ -10,6 +10,16 @@ from scipy import stats as _st
 EULER_GAMMA = 0.5772156649015329
 
 
+# A series whose std is below this fraction of its RMS level is constant up to float
+# round-off (np.std(np.full(50, 0.1)) ~ 1e-17), not a series with a huge Sharpe.
+_CONST_REL_TOL = 1e-12
+
+
+def _is_constant(r: np.ndarray, sd: float) -> bool:
+    rms = float(np.sqrt(np.mean(r * r)))
+    return not sd > _CONST_REL_TOL * rms
+
+
 def sharpe(returns) -> float:
     """Per-period Sharpe: mean / std (ddof=1). NaN if <2 obs; 0.0 if std is 0."""
     r = np.asarray(returns, dtype=float)
@@ -17,7 +27,7 @@ def sharpe(returns) -> float:
     if r.size < 2:
         return float("nan")
     sd = r.std(ddof=1)
-    if sd == 0 or not np.isfinite(sd):
+    if not np.isfinite(sd) or _is_constant(r, sd):
         return 0.0
     return float(r.mean() / sd)
 
@@ -26,7 +36,7 @@ def moments(returns) -> tuple[float, float]:
     """(skewness, kurtosis) with NON-excess kurtosis (normal -> 3). Biased (population) estimators."""
     r = np.asarray(returns, dtype=float)
     r = r[~np.isnan(r)]
-    if r.size < 3 or r.std() == 0:
+    if r.size < 3 or _is_constant(r, r.std()):
         return 0.0, 3.0
     return float(_st.skew(r)), float(_st.kurtosis(r, fisher=False))
 
