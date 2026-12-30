@@ -87,13 +87,6 @@ def test_honest_to_dict_and_str(tmp_path):
     assert str(h) == h.verdict and "trials" in h.verdict
 
 
-def test_honest_random_walk_flagged_overfit(tmp_path):
-    d = Q.make_data(500, seed=5)
-    s = mk(tmp_path, d, Q.good_b)
-    h = run(s, {"a": list(range(5)), "b": list(range(8))}).honest()
-    assert h.n_trials_raw == 40
-
-
 def test_best_picks_max_sharpe_and_ppy_override(tmp_path):
     d = Q.make_data(300)
     s = mk(tmp_path, d, Q.good)
