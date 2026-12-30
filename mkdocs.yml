@@ -35,6 +35,8 @@ nav:
   - How the statistics work: statistics.md
   - API reference: api.md
   - FAQ and limitations: faq.md
+  - Contributing:
+      - Architecture: architecture.md
 
 markdown_extensions:
   - admonition
