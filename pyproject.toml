@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "honestsweep"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Parameter sweep runner that keeps a ledger of every trial and deflates the winner."
 readme = "README.md"
 requires-python = ">=3.11"
