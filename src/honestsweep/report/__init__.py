@@ -181,7 +181,7 @@ def write_report(res, path: str) -> str:
     # 9. effective N and MinTRL panels
     en_rows, en_note = effective_n_summary(h)
     en_vals = [("N raw", h.n_trials_raw), ("N successful", h.n_trials_ok),
-               ("Effective N (clustering)", _num(h.n_trials_effective)),
+               ("Effective N (ONC-style approx.)", _num(h.n_trials_effective)),
                ("Effective N (simple)", _num(h.n_trials_effective_simple))]
     en_vals = [(a, b) for a, b in en_vals if b is not None]
     f = go.Figure(go.Bar(x=[b for _, b in en_vals], y=[a for a, _ in en_vals], orientation="h"))
@@ -200,10 +200,13 @@ def write_report(res, path: str) -> str:
         mt_chart = _fig_html(f)
     mt_panel = _panel("MinTRL vs observed sample length", mt_rows, mt_note, mt_cls, mt_chart)
 
+    ext = res.study.external_trials()
+    ext_reasons = "; ".join(f"{r.n}: {r.reason}" for r in ext.itertuples())
     fmt = lambda v: "n/a" if v is None else (f"{v:.3f}" if isinstance(v, float) else str(v))
     kv = [("Best configuration", json.dumps(h.best_params)),
           ("Sharpe (annualized)", fmt(h.best_sharpe_ann)),
           ("Trials N (raw, ever run)", h.n_trials_raw),
+          *([("  of which external", f"{h.n_trials_external} ({ext_reasons})")] if h.n_trials_external else []),
           ("Effective N (ONC-style approx.)", fmt(h.n_trials_effective)),
           ("Effective N (simple)", fmt(h.n_trials_effective_simple)),
           ("PSR (vs 0)", fmt(h.psr)), ("DSR, raw N", fmt(h.dsr_raw_n)),
