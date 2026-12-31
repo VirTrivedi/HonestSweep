@@ -39,7 +39,7 @@ def _resolve_batch(n_jobs) -> int:
 
 
 def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
-               periods_per_year: int | None = None, force: bool = False, progress: bool = True,
+               periods_per_year: int | None = None, force: bool = False, progress: bool | None = None,
                n_jobs: int | None = None, timeout: float | None = None):
     """Run ``n_trials`` ask/tell rounds of ``optuna_study`` through ``study``. Returns Results.
 
