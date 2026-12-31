@@ -53,9 +53,21 @@ PINS = {
 }
 
 
+# pandas >= 3 builds datetime indexes as datetime64[us]; earlier versions use [ns]. The int64
+# values that get hashed differ, so data_hash of a datetime-indexed frame is pandas-major
+# specific (values below were computed with the pre-change implementation on pandas < 3).
+PINS_NS = {
+    "series_float_dt": "b522cf9a8c567aca",
+    "frame_float": "d7fbab0d395a513c",
+}
+
+
 @pytest.mark.parametrize("name", sorted(PINS))
 def test_data_hash_pinned(name):
-    assert data_hash(_cases()[name]) == PINS[name]
+    data = _cases()[name]
+    unit = getattr(getattr(data, "index", None), "dtype", None)
+    expected = PINS_NS[name] if name in PINS_NS and str(unit) == "datetime64[ns]" else PINS[name]
+    assert data_hash(data) == expected
 
 
 def test_data_hash_does_not_mutate_input():
