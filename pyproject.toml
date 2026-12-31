@@ -32,10 +32,10 @@ dev = ["pytest", "hypothesis", "ruff", "build"]
 docs = ["mkdocs-material>=9.5", "pymdown-extensions"]
 
 [project.urls]
-Homepage = "https://github.com/VirTrivedi/honestsweep"
-Repository = "https://github.com/VirTrivedi/honestsweep"
-Issues = "https://github.com/VirTrivedi/honestsweep/issues"
-Changelog = "https://github.com/VirTrivedi/honestsweep/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/VirTrivedi/HonestSweep"
+Repository = "https://github.com/VirTrivedi/HonestSweep"
+Issues = "https://github.com/VirTrivedi/HonestSweep/issues"
+Changelog = "https://github.com/VirTrivedi/HonestSweep/blob/main/CHANGELOG.md"
 
 [project.scripts]
 honestsweep = "honestsweep.cli:main"
