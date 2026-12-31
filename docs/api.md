@@ -53,6 +53,12 @@ current code and data.
 ### `Study.honest(S=16, seed=0) -> Honest`
 Shortcut for `study.results().honest(S=S, seed=seed)`; same errors as `results()`.
 
+### `Study.add_external_trials(n, reason) -> int`
+Record that `n` more trials were run elsewhere; they count toward N in `honest()` and the report. `n` must be a positive int and `reason` a non-empty string. Cumulative and permanent (not removed by `reset`); returns the new total. `Study.external_trials()` lists the entries.
+
+### `Study.annotate(cache_key_or_params, note, tags=None) -> str`
+Attach a note and optional tags to an existing trial, by `cache_key` or params dict. Stored separately; trial rows are never changed. `Study.annotations()` lists them.
+
 ### `Study.reset(confirm=False)`
 Wipes the trial history. Requires `confirm=True`; logs the event.
 
