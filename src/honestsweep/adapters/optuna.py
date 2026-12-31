@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable
+from typing import Any
 
 
 def _import_optuna():
@@ -63,7 +64,7 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
     res = None
     remaining = n_trials
     while remaining > 0:
-        asked: list[tuple[object, dict]] = []   # (optuna trial, params), not yet told
+        asked: list[tuple[Any, dict]] = []   # (optuna trial, params), not yet told
         try:
             for _ in range(min(batch, remaining)):
                 trial = optuna_study.ask()
