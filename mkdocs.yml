@@ -34,6 +34,7 @@ nav:
   - User guide: guide.md
   - How the statistics work: statistics.md
   - What counts as a trial: concepts.md
+  - Interpreting the verdict: interpreting.md
   - API reference: api.md
   - FAQ and limitations: faq.md
   - Security audit: security-audit.md
