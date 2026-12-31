@@ -5,6 +5,7 @@ import time
 import traceback
 from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 
 import cloudpickle
 import numpy as np
@@ -41,6 +42,24 @@ def evaluate(fn: Callable, data, params: dict):
 def _work(idx: int, params: dict):
     r, err, dur = evaluate(_STATE["fn"], _STATE["data"], params)
     return idx, r, err, dur
+
+
+_POOL_HELP = (
+    "A worker process died before returning a result. Two common causes:\n"
+    "  1. Your script has no `if __name__ == \"__main__\":` guard. On macOS and Windows (and on "
+    "Linux with Python 3.14+) worker processes re-import your script, so the call to Study.run "
+    "must sit under the guard:\n"
+    "         if __name__ == \"__main__\":\n"
+    "             res = study.run(grid)\n"
+    "     (Alternatively pass n_jobs=1 to run in-process.)\n"
+    "  2. The strategy crashed the interpreter (segfault, os._exit, out of memory, killed by the OS). "
+    "Try n_jobs=1 to see the real error.\n"
+    "Original error: {orig}"
+)
+
+
+def _pool_error(orig: BaseException) -> RuntimeError:
+    return RuntimeError(_POOL_HELP.format(orig=f"{type(orig).__name__}: {orig}"))
 
 
 def check_timeout(timeout: float | None) -> None:
@@ -105,16 +124,27 @@ def _run_with_timeout(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs:
             now = time.monotonic()
             deadlines = [w["deadline"] for w in workers if w["task"] is not None]
             wait_for = max(0.0, min(deadlines) - now) if deadlines else None
-            ready = wait([w["conn"] for w in workers], wait_for)
+            # Also watch process sentinels: a worker that dies without its pipe signalling EOF
+            # (seen as a hang on Windows when the script has no __main__ guard) must still be noticed.
+            sentinels = {w["proc"].sentinel: w for w in workers}
+            signalled = wait([w["conn"] for w in workers] + list(sentinels), wait_for)
+            ready = [c for c in signalled if c not in sentinels]
+            dead = {id(w) for sent, w in sentinels.items() if sent in signalled}
+            ready += [w["conn"] for w in workers if id(w) in dead and w["conn"] not in ready]
             for w in workers[:]:
                 if w["conn"] in ready:
                     try:
+                        if id(w) in dead and not w["conn"].poll(0):
+                            raise EOFError  # process is gone and left nothing to read
                         msg = w["conn"].recv()
                     except (EOFError, OSError):
                         task = w["task"]
                         kill(w)
                         if task is None:
-                            raise RuntimeError("timeout worker died during startup") from None
+                            raise RuntimeError(
+                                "timeout worker died during startup. If your script has no "
+                                "`if __name__ == \"__main__\":` guard around Study.run, add one "
+                                "(required on macOS/Windows), or pass n_jobs=1.") from None
                         spawn()
                         yield task[0], None, "worker process died unexpectedly", time.perf_counter() - w["t0"]
                         continue
@@ -157,10 +187,19 @@ def run_local(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs: int = -
         return
     with ProcessPoolExecutor(max_workers=min(n_jobs, len(tasks)), initializer=_init,
                              initargs=(cloudpickle.dumps(fn), cloudpickle.dumps(data))) as ex:
-        futs = [ex.submit(_work, idx, p) for idx, p in tasks]
+        futs = []
         try:
+            try:
+                for idx, p in tasks:
+                    futs.append(ex.submit(_work, idx, p))
+            except BrokenProcessPool as e:  # pool died while still submitting
+                raise _pool_error(e) from e
             for f in as_completed(futs):
-                yield f.result()
+                try:
+                    res = f.result()
+                except BrokenProcessPool as e:
+                    raise _pool_error(e) from e
+                yield res
         finally:
             for f in futs:
                 f.cancel()
