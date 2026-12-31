@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -28,12 +29,32 @@ class Honest:
     verdict: str
     flags: list[str] = field(default_factory=list)
     n_trials_external: int = 0  # recorded via Study.add_external_trials; already included in n_trials_raw
+    n_data_windows: int = 1     # most distinct data hashes seen for any one (code_hash, params)
+    n_trials_multi_window: int = 0  # (code_hash, params) pairs run on more than one data hash
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
 
     def __str__(self) -> str:
         return self.verdict
+
+
+def data_window_stats(trials: pd.DataFrame) -> tuple[int, int]:
+    """(most data hashes seen for one (code_hash, params), number of pairs seen on more than one).
+
+    N does not grow with data windows; this only measures how much of the ledger is the same
+    trials rerun on different data.
+    """
+    if trials.empty:
+        return 1, 0
+    per_pair = trials.groupby(["code_hash", "params"])["data_hash"].nunique()
+    return int(per_pair.max()), int((per_pair > 1).sum())
+
+
+def data_window_message(n_windows: int, n_pairs: int) -> str:
+    return (f"{n_pairs} trial(s) were run on up to {n_windows} different data hashes (windows or universes). "
+            "The multiple-testing count N does not grow with data windows, so it may understate the search; "
+            "make the window a parameter to count it.")
 
 
 class Results:
@@ -96,6 +117,7 @@ class Results:
         all_t = self.all_trials
         n_ext = self.study.ledger.external_total()
         n_raw = int(all_t.drop_duplicates(["code_hash", "params"]).shape[0]) + n_ext
+        n_win, n_multi = data_window_stats(all_t)
         ok = self.ok()
         if ok.empty:
             raise ValueError("no successful trials")
@@ -135,6 +157,10 @@ class Results:
         if n_ext:
             flags.append(f"{n_ext} external trials count toward raw N only; effective N is "
                          "estimated from locally recorded trials")
+        if n_multi:
+            msg = data_window_message(n_win, n_multi)
+            flags.append(msg)
+            warnings.warn(msg, UserWarning, stacklevel=2)
         verdict = (f"best Sharpe {best['sharpe_annualized']:.2f} (annualized) after {n_raw} trials"
                    + (f" ({n_ext} run externally)" if n_ext else "") + "; "
                    f"deflated Sharpe probability {dsr_raw:.2f}"
@@ -147,7 +173,8 @@ class Results:
             n_trials_effective_simple=n_eff_simple, var_sharpe=var_all, psr=float(psr0),
             dsr_raw_n=float(dsr_raw), dsr_effective_n=None if dsr_eff is None else float(dsr_eff),
             pbo=pbo, mintrl_periods=float(mt), mintrl_years=float(mt / self.ppy), verdict=verdict,
-            flags=flags, n_trials_external=n_ext)
+            flags=flags, n_trials_external=n_ext, n_data_windows=n_win,
+            n_trials_multi_window=n_multi)
         self._honest_sig = sig
         return self._honest
 

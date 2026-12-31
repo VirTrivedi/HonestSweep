@@ -90,6 +90,8 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 | `n_trials_raw` | int | distinct (code hash, params) pairs ever run, failures included, plus external trials |
 | `n_trials_ok` | int | successful trials on the current data |
 | `n_trials_external` | int | trials recorded with `Study.add_external_trials`; already included in `n_trials_raw` (default 0) |
+| `n_data_windows` | int | most distinct data hashes seen for any one (code hash, params); 1 if none repeated. N does not grow with it |
+| `n_trials_multi_window` | int | (code hash, params) pairs run on more than one data hash; `honest()` warns and flags when above 0 |
 | `n_trials_effective` | float or None | clusters of similar trials; `None` if fewer than 3 trials or 10 rows |
 | `n_trials_effective_simple` | float or None | simple fallback (Bailey and López de Prado 2014, App. A.3) |
 | `var_sharpe` | float | variance of trial Sharpes (raw-N SR0) |

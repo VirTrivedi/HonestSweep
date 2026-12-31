@@ -118,6 +118,10 @@ def main(argv=None) -> int:
         n_ext = s.ledger.external_total()
         if n_ext:
             print(f"{n_ext} external trial(s) recorded; they count toward N")
+        from .results import data_window_message, data_window_stats
+        n_win, n_multi = data_window_stats(t)
+        if n_multi:
+            print("warning: " + data_window_message(n_win, n_multi))
         print(t.tail(10)[["trial_id", "params", "status", "sharpe"]].to_string(index=False))
         return 0
     # report needs the data hash of the latest ok trial; reopen without data via ledger only
