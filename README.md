@@ -54,10 +54,12 @@ renaming the function do not.
 
 ## Learn more
 
-- Docs: build locally with `pip install "honestsweep[docs]" && mkdocs serve` (user guide, how the
-  statistics work, API reference, FAQ and limitations). No hosted site yet.
+- Docs: <https://virtrivedi.github.io/HonestSweep/> (user guide, how the statistics work, API
+  reference, FAQ and limitations). To build them locally: `pip install "honestsweep[docs]" && mkdocs serve`.
 - Notebook: [`examples/flagship_null_momentum.ipynb`](examples/flagship_null_momentum.ipynb)
   sweeps 240 momentum configurations on a random walk and shows the winner failing deflation.
+  Needs `pip install honestsweep matplotlib` (no extra includes matplotlib). The real-data cell
+  reads `examples/data/`, so run the notebook from a clone of the repository.
 - Scripts: [`examples/optuna_demo.py`](examples/optuna_demo.py) (Optuna adapter) and
   [`examples/ray_demo.py`](examples/ray_demo.py) (Ray backend), modeled on `examples/null_demo.py`.
 - Scripts: [`examples/mean_reversion_demo.py`](examples/mean_reversion_demo.py) (many near-duplicate configs, small N_eff) and [`examples/breakout_demo.py`](examples/breakout_demo.py) (channel length x holding period grid), both on seeded noise.
