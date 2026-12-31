@@ -116,6 +116,39 @@ def test_failed_rows_are_not_deduped(led):
     assert len(led.trials()) == 3
 
 
+def test_next_run_id_unique_and_monotonic(led):
+    ids = [led.next_run_id() for _ in range(5)]
+    assert ids == [1, 2, 3, 4, 5]
+
+
+def test_next_run_id_continues_from_old_ledger_without_counter(tmp_path):
+    lg = Ledger(tmp_path)
+    lg.add(_row(run_id=7), _ret())
+    lg.con.execute("DELETE FROM meta WHERE key='last_run_id'")
+    lg.con.commit()
+    assert lg.next_run_id() == 8
+    lg.close()
+
+
+def test_next_run_id_threads_get_distinct_ids(tmp_path):
+    Ledger(tmp_path).close()
+    out, errs = [], []
+
+    def work():
+        lg = Ledger(tmp_path)
+        try:
+            for _ in range(10):
+                out.append(lg.next_run_id())
+        except Exception as e:  # noqa: BLE001
+            errs.append(e)
+        finally:
+            lg.close()
+    ts = [threading.Thread(target=work) for _ in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errs and len(out) == 40 and len(set(out)) == 40
+
+
 def test_old_ledger_with_duplicate_ok_rows_still_opens(tmp_path):
     lg = Ledger(tmp_path)
     cols = "study,cache_key,status"

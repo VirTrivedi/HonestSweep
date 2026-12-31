@@ -14,8 +14,8 @@ drops ``ready.<name>``, then spins until the parent creates ``go``.  The strateg
 little so that the race window (check-cache -> compute -> insert) is wide.  Every wait is
 bounded; on a hang the workers are killed and the test fails with their captured output.
 
-Known-bug tests are ``xfail(strict=True)``: they fail today because of a real race, and
-turn into a hard failure (XPASS) the moment the race is fixed, so the marker gets removed.
+Races found by this suite (non-atomic Parquet writes, duplicate ok rows, shared run_id) are
+fixed; their tests are plain tests now.
 """
 from __future__ import annotations
 
@@ -358,13 +358,6 @@ def test_e_new_study_race_consistent(scen_e):
     assert len(rows) == 16 and _dup_ok_keys(rows) == {}  # disjoint grids: no overlap possible
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Ledger.next_run_id() is SELECT MAX(run_id)+1 with no lock and is read at the start of "
-    "Study.run, long before any row is inserted. Two processes starting at once both read "
-    "MAX=0 and both get run_id=1, so rows from two different sweeps share a run_id. run_id is "
-    "the primary sort key of Results.trials (then grid_pos, then trial_id), so the trials of the "
-    "two sweeps interleave by grid_pos instead of being ordered sweep-by-sweep, which changes "
-    "the 'run order' used for the running-best / SR0 curve and the order of Results.ok()."))
 def test_e_run_ids_are_unique_per_sweep(scen_e):
     by_proc = {}
     for r in _rows(scen_e["home"]):

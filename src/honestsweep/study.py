@@ -227,7 +227,8 @@ class Study:
     # -- running ---------------------------------------------------------------
     def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
             force: bool = False, progress: bool | None = None, timeout: float | None = None,
-            ray_address: str | None = None, sampler=None, n_trials: int | None = None) -> Results:
+            ray_address: str | None = None, sampler=None, n_trials: int | None = None,
+            _run_id: int | None = None) -> Results:
         progress = _resolve_progress(progress)
         if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
             if backend != "local":
@@ -259,7 +260,7 @@ class Study:
             else:
                 todo.append((i, p))
         failed = done = 0
-        run_id = self.ledger.next_run_id()
+        run_id = _run_id if _run_id is not None else self.ledger.next_run_id()
         bar = tqdm(total=len(configs), disable=not progress, desc=self.name, file=sys.stderr)
         bar.update(cached)
         results = None

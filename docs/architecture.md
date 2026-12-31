@@ -75,8 +75,10 @@ Step by step, with the code that does it:
    A config is skipped when `Ledger.has_ok(key)` is true: an `ok` row exists *and* the Parquet
    file for that key exists. Failed rows never count as cached, so a failing config is retried on
    every run. `force=True` bypasses the check.
-4. **Run id.** `next_run_id()` is `MAX(run_id) + 1`. It is assigned even if every config was
-   cached (no rows are then written under it).
+4. **Run id.** `next_run_id()` reserves the next id under `BEGIN IMMEDIATE` from a
+   `last_run_id` counter in `meta` (floored at the highest `run_id` in `trials`), so two
+   processes never get the same one. It is reserved even if every config was cached (no rows are
+   then written under it), which leaves a gap.
 5. **Backend dispatch.** `backend="local"` calls `run_local(fn, data, todo, n_jobs, timeout)`;
    `"ray"` calls `run_ray`. Both are generators of `(index, returns | None, error | None,
    duration)` in completion order. See [Backends](#backends). Passing `sampler=` diverts to the
@@ -119,7 +121,7 @@ returns/<cache_key>.parquet   one column, "returns", per ok trial
 
 Tables: `trials` (one row per recorded run of a config; columns listed in `ledger.COLUMNS`
 plus the autoincrement `trial_id`), `events` (free-text log; only `reset()` writes to it), and
-`meta` (key/value; currently `periods_per_year`).
+`meta` (key/value; `periods_per_year` and `last_run_id`).
 
 Invariants, and where each is enforced:
 

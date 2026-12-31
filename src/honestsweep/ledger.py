@@ -181,8 +181,23 @@ class Ledger:
         return r[0]
 
     def next_run_id(self) -> int:
-        r = self.con.execute("SELECT COALESCE(MAX(run_id), 0) FROM trials").fetchone()
-        return int(r[0]) + 1
+        """Reserve a run_id no other process can be handed.
+
+        The id is allocated under BEGIN IMMEDIATE from a counter in ``meta`` (``last_run_id``),
+        floored at the highest run_id already in ``trials`` so older ledgers carry on from
+        where they were. Reserving is permanent: a sweep that records no rows leaves a gap.
+        """
+        with self._write_txn():
+            r = self.con.execute("SELECT value FROM meta WHERE key='last_run_id'").fetchone()
+            top = self.con.execute("SELECT COALESCE(MAX(run_id), 0) FROM trials").fetchone()[0]
+            try:
+                last = int(r[0]) if r else 0
+            except ValueError:
+                last = 0
+            rid = max(last, int(top)) + 1
+            self.con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_run_id', ?)",
+                             (str(rid),))
+        return rid
 
     def signature(self) -> tuple:
         """Cheap fingerprint of the ledger, to invalidate cached statistics."""
