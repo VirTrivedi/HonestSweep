@@ -11,9 +11,11 @@ mean off-diagonal correlation. The implementation matches the paper; the only di
 honestsweep clips the result to \([1, N]\). It is reported alongside the clustering estimate and no
 DSR, flag or verdict uses it. Both are estimates; say so when you quote them.
 
-The clustering estimate itself is a simplified, ONC-style procedure (k-means with silhouette
-selection), not the full algorithm of López de Prado and Lewis (2019), and it has not been
-validated against their results.
+The clustering estimate itself is an ONC-style approximation (k-means with mean-silhouette
+selection), not the published algorithm of López de Prado and Lewis (2019): it uses the mean
+silhouette rather than the silhouette t-value, fewer restarts, a capped range of k, and no
+recursive refinement. See [Effective number of trials](statistics.md#effective-number-of-trials)
+for the full list. It has not been validated against their Monte Carlo results.
 
 ## Ray backend
 
