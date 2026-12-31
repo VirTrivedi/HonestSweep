@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -73,23 +74,39 @@ def _ledger_ppy(s):
 
 
 def main(argv=None) -> int:
+    try:
+        return _main(argv)
+    except BrokenPipeError:
+        # reader went away (`... | head`): not an error. Point stdout at devnull so the
+        # interpreter's final flush cannot raise again (see the Python docs on SIGPIPE).
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError, AttributeError):
+            pass
+        return 0
+
+
+def _main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="honestsweep")
     ap.add_argument("--version", action="version", version=f"honestsweep {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("ls")
-    sh = sub.add_parser("show"); sh.add_argument("study")
+    sub.add_parser("ls", help="list studies under the honestsweep home")
+    sh = sub.add_parser("show", help="summarize a study's ledger (or --json for the honest() statistics)"); sh.add_argument("study")
     sh.add_argument("--json", action="store_true", help="print the honest() statistics as JSON")
     ex = sub.add_parser("export", help="dump every ledger row (failed trials included) as CSV or JSON")
     ex.add_argument("study")
     ex.add_argument("--format", choices=["csv", "json"], default="csv")
     ex.add_argument("--out", default=None, help="write to this file (parent dirs are created); default stdout")
-    rp = sub.add_parser("report"); rp.add_argument("study"); rp.add_argument("-o", "--output", default="report.html")
+    rp = sub.add_parser("report", help="write the self-contained HTML report for a study"); rp.add_argument("study"); rp.add_argument("-o", "--output", default="report.html")
     a = ap.parse_args(argv)
     if a.cmd == "ls":
         root = home()
-        for p in sorted(root.glob("*/ledger.sqlite")) if root.exists() else []:
+        found = sorted(root.glob("*/ledger.sqlite")) if root.exists() else []
+        for p in found:
             s = Study.open(p.parent.name)
             print(f"{p.parent.name}\t{len(s.trials())} trials")
+        if not found:
+            print(f"honestsweep: no studies under {root}", file=sys.stderr)
         return 0
     try:
         _check_name(a.study)
