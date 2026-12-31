@@ -119,6 +119,8 @@ each trial is a Ray task. `ray_address` connects to an existing cluster; with `N
 starts a local Ray, and shuts it down afterwards if it started it. `n_jobs > 0` caps the number
 of in-flight trials.
 
+A runnable version is [`examples/ray_demo.py`](https://github.com/VirTrivedi/honestsweep/blob/main/examples/ray_demo.py).
+
 !!! note "Ray status"
     The Ray backend is tested against an in-process stand-in for Ray's API and, when Ray is
     installed, a real single-machine Ray. It **has not been run against a multi-node cluster**.
@@ -170,6 +172,8 @@ work with `sampler=` on the local backend:
 `backend="ray"` is not supported with `sampler=` and raises `ValueError`. If a run is
 interrupted, trials that finished are kept in the ledger and told to Optuna; the rest are told
 to Optuna as failed so none stays in the running state (they have no ledger row).
+
+A runnable version is [`examples/optuna_demo.py`](https://github.com/VirTrivedi/honestsweep/blob/main/examples/optuna_demo.py).
 
 **Why effective N matters here.** In a grid, trials are fixed in advance. With a sampler, each
 proposal depends on earlier results, so later trials concentrate near earlier winners and are
