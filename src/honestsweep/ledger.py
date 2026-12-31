@@ -1,10 +1,13 @@
 """Append-only SQLite ledger plus one Parquet file of returns per trial."""
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import sqlite3
 import time
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import pandas as pd
@@ -55,6 +58,7 @@ COLUMNS = ["study", "params", "code_hash", "data_hash", "cache_key", "status", "
            "honestsweep_version", "python_version", "hostname", "run_id", "grid_pos",
            "optuna_trial"]
 
+_IS_WINDOWS = os.name == "nt"
 _SAFE_KEY = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
@@ -105,20 +109,95 @@ class Ledger:
             raise ValueError(f"invalid cache_key {cache_key!r}: expected a short [A-Za-z0-9_-] token")
         return self.root / "returns" / f"{cache_key}.parquet"
 
+    @contextmanager
+    def _write_txn(self):
+        """BEGIN IMMEDIATE: take SQLite's write lock up front, so the checks made inside the
+        block (and the insert that follows) cannot interleave with another process's."""
+        self.con.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.con.rollback()
+            raise
+        else:
+            self.con.commit()
+
+    def _write_returns(self, cache_key: str, returns: pd.Series) -> None:
+        """Write the Parquet atomically: temp file in the same folder, fsync, os.replace.
+
+        A reader (or a crash) never sees a half-written ``<cache_key>.parquet``. The temp name
+        ends in ``.tmp``, so the ``*.parquet`` globs ignore it; it is removed on any error.
+        """
+        final = self._returns_path(cache_key)
+        tmp = final.with_name(f".{cache_key}.{os.getpid()}-{uuid.uuid4().hex}.tmp")
+        try:
+            returns.rename("returns").to_frame().to_parquet(tmp)
+            with open(tmp, "rb+") as f:  # flush the data to disk before the rename publishes it
+                os.fsync(f.fileno())
+            for attempt in range(20):
+                try:
+                    os.replace(tmp, final)
+                    break
+                except PermissionError:
+                    # Windows: the target is briefly open in another process. Bounded retry.
+                    if not _IS_WINDOWS or attempt == 19:
+                        raise
+                    time.sleep(0.01 * (attempt + 1))
+        finally:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+
     def add(self, row: dict, returns: pd.Series | None = None) -> int:
-        """Write returns first, then the ledger row, so an ok row always has its Parquet."""
+        """Write returns first, then the ledger row, so an ok row always has its Parquet.
+
+        At most one ``ok`` row is kept per cache_key: if another process already recorded one
+        (two sweeps of the same grid raced), nothing is inserted and that row's id is returned.
+        """
+        key = row["cache_key"]
+        is_ok = row.get("status") == "ok"
+        seen = 0  # newest ok row for this key at the time we looked
+        if is_ok and returns is not None:
+            if self.has_ok(key):
+                return self._ok_trial_id(key)  # already recorded: don't rewrite its Parquet
+            seen = self._ok_trial_id(key, newest=True) or 0  # ok row whose Parquet is gone: re-add
         if returns is not None:
-            returns.rename("returns").to_frame().to_parquet(self._returns_path(row["cache_key"]))
+            self._write_returns(key, returns)
         cols = ",".join(COLUMNS)
         qs = ",".join("?" * len(COLUMNS))
-        with self.con:
+        with self._write_txn():
+            if is_ok:  # an ok row that appeared since we looked: another process won the race
+                r = self.con.execute("SELECT MIN(trial_id) FROM trials WHERE cache_key=? "
+                                     "AND status='ok' AND trial_id>?", (key, seen)).fetchone()
+                if r[0] is not None:
+                    return r[0]
             cur = self.con.execute(f"INSERT INTO trials ({cols}) VALUES ({qs})",
                                    [row.get(c) for c in COLUMNS])
         return cur.lastrowid
 
+    def _ok_trial_id(self, cache_key: str, newest: bool = False):
+        agg = "MAX" if newest else "MIN"
+        r = self.con.execute(f"SELECT {agg}(trial_id) FROM trials WHERE cache_key=? AND status='ok'",
+                             (cache_key,)).fetchone()
+        return r[0]
+
     def next_run_id(self) -> int:
-        r = self.con.execute("SELECT COALESCE(MAX(run_id), 0) FROM trials").fetchone()
-        return int(r[0]) + 1
+        """Reserve a run_id no other process can be handed.
+
+        The id is allocated under BEGIN IMMEDIATE from a counter in ``meta`` (``last_run_id``),
+        floored at the highest run_id already in ``trials`` so older ledgers carry on from
+        where they were. Reserving is permanent: a sweep that records no rows leaves a gap.
+        """
+        with self._write_txn():
+            r = self.con.execute("SELECT value FROM meta WHERE key='last_run_id'").fetchone()
+            top = self.con.execute("SELECT COALESCE(MAX(run_id), 0) FROM trials").fetchone()[0]
+            try:
+                last = int(r[0]) if r else 0
+            except ValueError:
+                last = 0
+            rid = max(last, int(top)) + 1
+            self.con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_run_id', ?)",
+                             (str(rid),))
+        return rid
 
     def signature(self) -> tuple:
         """Cheap fingerprint of the ledger, to invalidate cached statistics."""
