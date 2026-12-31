@@ -228,33 +228,40 @@ def _corrupt(path: Path, how: str) -> None:
 
 @pytest.mark.parametrize("how", ["truncated", "zero", "non_returns"])
 def test_unreadable_returns_file_is_loud_in_statistics(root, how):
-    """Stats never return a number computed from a broken file (error is raised, albeit late)."""
+    """Without a rerun, stats never return a number computed from a broken file."""
     _corrupt(root / "returns" / f"{first_ok_key(root)}.parquet", how)
-    s = open_study(root)
-    res = s.run(GRID, n_jobs=1, progress=False)  # silently a cache hit today (see xfail below)
     with pytest.raises((OSError, ValueError, KeyError)):
-        res.honest()
+        Results(open_study(root), 252).honest()
 
 
-@pytest.mark.xfail(strict=True, reason="has_ok() only checks that the file exists, so a truncated, "
-                   "zero-byte, schema-less or wrong-length returns file is reported as a cache hit "
-                   "and the next statistics call dies with a pyarrow error or KeyError('returns'). "
-                   "Want: treat an unusable file as a cache miss and recompute it.")
 @pytest.mark.parametrize("how", ["truncated", "zero", "non_returns", "other_length"])
 def test_unusable_returns_file_is_recomputed_on_rerun(root, how):
-    _corrupt(root / "returns" / f"{first_ok_key(root)}.parquet", how)
-    s = rerun_and_check(root)
-    assert not problems(s)
-    s.run(GRID, n_jobs=1, progress=False).honest()
-
-
-def test_valid_but_wrong_length_returns_file_silently_changes_statistics(root):
-    """Documents a SILENT WRONG RESULT: no error, but PBO / N_eff are computed on the wrong sample."""
+    """has_ok() checks the file exists, parses, has a 'returns' column and n_obs rows."""
     key = first_ok_key(root)
     before = open_study(root).run(GRID, n_jobs=1, progress=False).honest()
+    _corrupt(root / "returns" / f"{key}.parquet", how)
+    s = rerun_and_check(root)
+    assert not problems(s)
+    after = s.run(GRID, n_jobs=1, progress=False).honest()
+    assert (after.n_trials_raw, after.n_trials_ok) == (before.n_trials_raw, before.n_trials_ok)
+    assert after.pbo == before.pbo and after.best_sharpe == before.best_sharpe
+    assert len(s.trials()) == N_CFG + 1       # append-only: the recovery adds one row
+
+
+@pytest.mark.xfail(strict=True, reason="SILENT WRONG RESULT: Results reads returns files without "
+                   "checking their length against n_obs, so a valid Parquet file with the wrong number "
+                   "of rows shrinks the inner join and PBO / N_eff are computed on the wrong sample "
+                   "(only a Study.run, which recomputes such files, repairs it).  Want: an error, or "
+                   "the same statistics as before.")
+def test_valid_but_wrong_length_returns_file_silently_changes_statistics_without_rerun(root):
+    key = first_ok_key(root)
+    before = Results(open_study(root), 252).honest()
     _corrupt(root / "returns" / f"{key}.parquet", "other_length")
-    after = open_study(root).run(GRID, n_jobs=1, progress=False).honest()  # no exception
-    assert before.pbo is not None and after.pbo is None   # inner join shrank to 3 rows -> PBO vanished
+    try:
+        after = Results(open_study(root), 252).honest()
+    except (OSError, ValueError, KeyError):
+        return
+    assert after.pbo == before.pbo
 
 
 def test_deleted_returns_file_for_ok_row_is_recomputed(root):

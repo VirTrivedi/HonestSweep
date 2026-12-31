@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS trials (
@@ -186,10 +188,24 @@ class Ledger:
         return self.con.execute("SELECT 1 FROM trials WHERE cache_key=? LIMIT 1", (cache_key,)).fetchone() is not None
 
     def has_ok(self, cache_key: str) -> bool:
-        r = self.con.execute("SELECT 1 FROM trials WHERE cache_key=? AND status='ok' LIMIT 1",
-                             (cache_key,)).fetchone()
-        return r is not None and _SAFE_KEY.fullmatch(cache_key) is not None \
-            and self._returns_path(cache_key).exists()
+        """True if an ok row exists and its returns file is usable (see returns_file_ok)."""
+        if not isinstance(cache_key, str) or not _SAFE_KEY.fullmatch(cache_key):
+            return False
+        rows = self.con.execute("SELECT n_obs FROM trials WHERE cache_key=? AND status='ok'",
+                                (cache_key,)).fetchall()
+        return bool(rows) and self.returns_file_ok(cache_key, {r[0] for r in rows})
+
+    def returns_file_ok(self, cache_key: str, n_obs: set) -> bool:
+        """The Parquet file exists, parses, has a 'returns' column and as many rows as the ledger says.
+
+        Only the Parquet footer is read, so this is cheap. A file that fails is treated as a cache
+        miss by Study.run, which recomputes it.
+        """
+        try:
+            md = pq.read_metadata(self._returns_path(cache_key))
+            return "returns" in md.schema.names and md.num_rows in n_obs
+        except (OSError, ValueError, pa.ArrowException):
+            return False
 
     def seen_pair(self, code_hash: str, params: str) -> bool:
         return self.con.execute("SELECT 1 FROM trials WHERE code_hash=? AND params=? LIMIT 1",
