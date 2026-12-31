@@ -68,7 +68,14 @@ def test_honest_matches_recorded_values(home):
     _, res = opened(home)
     assert res.ppy == EXP["periods_per_year"]
     h = res.honest().to_dict()
+    # effective N comes from KMeans clustering, whose result can differ between scikit-learn
+    # versions (seen on the oldest supported one); check it is sane instead of exact
+    loose = {"n_trials_effective", "dsr_effective_n"}
+    assert 1 <= h["n_trials_effective"] <= EXP["honest"]["n_trials_ok"]
+    assert 0 <= h["dsr_effective_n"] <= 1
     for k, want in EXP["honest"].items():
+        if k in loose:
+            continue
         got = h[k]
         if isinstance(want, float) or want in ("Infinity", "-Infinity", "NaN"):
             assert got == pytest.approx(float(want), rel=REL), k
