@@ -14,7 +14,7 @@ from .. import stats as st
 
 CSS = """body{font-family:system-ui,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1rem;color:#222}
 h1{margin-bottom:.2rem}.verdict{padding:.8rem 1rem;border-radius:6px;margin:1rem 0;font-weight:600}
-.bad{background:#fde8e8;color:#8a1c1c}.good{background:#e6f4ea;color:#1e5c2e}
+.info{background:#eef2f7;color:#223}.warn{background:#fff4d6;color:#6b4e00}.bad{background:#fde8e8;color:#8a1c1c}.good{background:#e6f4ea;color:#1e5c2e}
 table.kv td{padding:.15rem 1rem .15rem 0}table.t{border-collapse:collapse;font-size:.85rem;width:100%}
 table.t th,table.t td{border-bottom:1px solid #ddd;padding:.25rem .5rem;text-align:left}
 table.t th{cursor:pointer;background:#f5f5f5}.fail{color:#a00}.muted{color:#777;font-size:.85rem}"""
@@ -25,7 +25,81 @@ rows.sort((a,b)=>{const x=a.cells[i].innerText,y=b.cells[i].innerText,nx=parseFl
 return (isNaN(nx)||isNaN(ny)?x.localeCompare(y):nx-ny)*d});rows.forEach(r=>tb.appendChild(r))}))"""
 
 
+def _num(v) -> float | None:
+    """float(v) or None for None/NaN/non-numeric (inf is kept)."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if np.isnan(v) else v
+
+
+def _periods(v, ppy: int) -> str:
+    v = _num(v)
+    if v is None:
+        return "undefined"
+    if np.isinf(v):
+        return "infinite" if v > 0 else "-inf"
+    return f"{v:.0f} periods ({v / ppy:.1f} years)"
+
+
+def effective_n_summary(h) -> tuple[list[tuple[str, str]], str]:
+    """Rows and a plain-language note for the effective-N panel (pure function of Honest)."""
+    n_raw, n_ok = h.n_trials_raw, h.n_trials_ok
+    eff, simple = _num(h.n_trials_effective), _num(h.n_trials_effective_simple)
+    rows = [("N (raw, every distinct trial ever run)", str(n_raw)),
+            ("N (successful, on current data)", str(n_ok))]
+    if eff is None:
+        rows.append(("Effective N (used for DSR)", "not computed"))
+        note = ("Method: none. Effective N needs at least 3 successful trials and 10 shared "
+                "observations, so the deflated Sharpe uses only the raw N.")
+    else:
+        rows.append(("Effective N (used for DSR)", f"{eff:.0f} (clustering)"))
+        note = (f"Method: correlation clustering (ONC-style KMeans, silhouette-selected k) found "
+                f"{eff:.0f} effectively independent trial(s) among {n_ok} successful.")
+        if n_ok and eff >= n_ok:
+            note += " The trials are close to uncorrelated, so deflation is barely reduced."
+        elif eff <= 1:
+            note += " The trials are nearly identical, so they count as one."
+    if simple is not None:
+        rows.append(("Effective N, simple fallback (mean correlation)", f"{simple:.1f}"))
+    return rows, note
+
+
+def mintrl_summary(h, n_obs, ppy: int) -> tuple[list[tuple[str, str]], str, str]:
+    """Rows, plain-language note and css class ('good'/'bad'/'warn') for the MinTRL panel.
+
+    n_obs is the observed sample length (periods) of the best configuration; may be None.
+    """
+    mt = _num(getattr(h, "mintrl_periods", None))
+    T = _num(n_obs)
+    rows = [("MinTRL (best config vs SR = 0, 95% confidence)", _periods(mt, ppy)),
+            ("Observed sample length", "unknown" if T is None else _periods(T, ppy))]
+    if mt is None:
+        return rows, ("MinTRL is undefined for this configuration (non-finite moments or a "
+                      "non-positive variance term), so sample adequacy cannot be judged."), "warn"
+    if np.isinf(mt):
+        return rows, ("MinTRL is infinite: the best Sharpe is not above 0, so no sample length "
+                      "would make it significant."), "bad"
+    if T is None:
+        return rows, "The observed sample length is unavailable, so it cannot be compared with MinTRL.", "warn"
+    if T < mt:
+        return rows, (f"The sample is shorter than MinTRL: {T:.0f} observed vs {mt:.0f} needed "
+                      f"({mt - T:.0f} periods short). At this Sharpe the track record is too short "
+                      "to say the true Sharpe exceeds 0 at 95% confidence, before any deflation."), "bad"
+    return rows, (f"The sample ({T:.0f} periods) is at least MinTRL ({mt:.0f}). "
+                  "This says nothing about selection bias; see the deflated Sharpe above."), "good"
+
+
+def _panel(title: str, rows, note: str, cls: str, chart: str) -> str:
+    kv = "".join(f"<tr><td>{html.escape(a)}</td><td><b>{html.escape(b)}</b></td></tr>" for a, b in rows)
+    return (f"<h2>{html.escape(title)}</h2><table class=\"kv\">{kv}</table>"
+            f"<div class=\"verdict {cls}\">{html.escape(note)}</div>{chart}")
+
+
 def write_report(res, path: str) -> str:
+    if res.ok().empty:
+        return _write_no_success_report(res, path)
     h = res.honest()
     ok = res.ok()
     trials = res.trials
@@ -106,18 +180,44 @@ def write_report(res, path: str) -> str:
     table = ("<table class='t'><thead><tr>" + "".join(f"<th>{c}</th>" for c in cols) +
              f"</tr></thead><tbody>{rows}</tbody></table>")
 
+    # 9. effective N and MinTRL panels
+    en_rows, en_note = effective_n_summary(h)
+    en_vals = [("N raw", h.n_trials_raw), ("N successful", h.n_trials_ok),
+               ("Effective N (ONC-style approx.)", _num(h.n_trials_effective)),
+               ("Effective N (simple)", _num(h.n_trials_effective_simple))]
+    en_vals = [(a, b) for a, b in en_vals if b is not None]
+    f = go.Figure(go.Bar(x=[b for _, b in en_vals], y=[a for a, _ in en_vals], orientation="h"))
+    f.update_layout(xaxis_title="number of trials", yaxis={"autorange": "reversed"})
+    en_panel = _panel("Effective N vs N", en_rows, en_note,
+                      "warn" if _num(h.n_trials_effective) is None else "info", _fig_html(f))
+    best_n = ok.loc[ok["trial_id"] == res.best()["trial_id"], "n_obs"]
+    n_obs = _num(best_n.iloc[0]) if len(best_n) else None
+    mt_rows, mt_note, mt_cls = mintrl_summary(h, n_obs, ppy)
+    mt_v = _num(getattr(h, "mintrl_periods", None))
+    mt_chart = ""
+    if mt_v is not None and np.isfinite(mt_v) and n_obs is not None:
+        f = go.Figure(go.Bar(x=[n_obs, mt_v], y=["observed sample", "MinTRL"], orientation="h",
+                             marker_color=["#2a6fdb", "#a00" if n_obs < mt_v else "#1e5c2e"]))
+        f.update_layout(xaxis_title="periods", yaxis={"autorange": "reversed"})
+        mt_chart = _fig_html(f)
+    mt_panel = _panel("MinTRL vs observed sample length", mt_rows, mt_note, mt_cls, mt_chart)
+
+    ext = res.study.external_trials()
+    ext_reasons = "; ".join(f"{r.n}: {r.reason}" for r in ext.itertuples())
     fmt = lambda v: "n/a" if v is None else (f"{v:.3f}" if isinstance(v, float) else str(v))
     kv = [("Best configuration", json.dumps(h.best_params)),
           ("Sharpe (annualized)", fmt(h.best_sharpe_ann)),
           ("Trials N (raw, ever run)", h.n_trials_raw),
-          ("Effective N (clustering)", fmt(h.n_trials_effective)),
+          *([("  of which external", f"{h.n_trials_external} ({ext_reasons})")] if h.n_trials_external else []),
+          ("Effective N (ONC-style approx.)", fmt(h.n_trials_effective)),
           ("Effective N (simple)", fmt(h.n_trials_effective_simple)),
           ("PSR (vs 0)", fmt(h.psr)), ("DSR, raw N", fmt(h.dsr_raw_n)),
           ("DSR, effective N", fmt(h.dsr_effective_n)), ("PBO", fmt(h.pbo)),
-          ("MinTRL", f"{h.mintrl_periods:.0f} periods ({h.mintrl_years:.1f} years)")]
+          ("MinTRL", _periods(h.mintrl_periods, ppy))]
     kvh = "".join(f"<tr><td>{html.escape(str(a))}</td><td><b>{html.escape(str(b))}</b></td></tr>" for a, b in kv)
     bad = bool(h.flags) and "overfit" in h.verdict
     body = "".join(f"<h2>{html.escape(t)}</h2>{g}" for t, g in figs)
+    body += en_panel + mt_panel
     versions = trials["code_hash"].nunique()
     page = f"""<!doctype html><html><head><meta charset="utf-8"><title>honestsweep report: {html.escape(res.study.name)}</title>
 <style>{CSS}</style></head><body><h1>{html.escape(res.study.name)}</h1>
@@ -125,5 +225,49 @@ def write_report(res, path: str) -> str:
 <div class="verdict {'bad' if bad else 'good'}">{html.escape(h.verdict)}</div>
 <table class="kv">{kvh}</table>{''.join(f'<p class="muted">• {html.escape(x)}</p>' for x in h.flags)}
 {body}<h2>All trials</h2>{table}<script>{SORT_JS}</script></body></html>"""
+    Path(path).write_text(page, encoding="utf-8")
+    return str(Path(path).resolve())
+
+
+_MAX_ERR = 300      # characters of an error message / params shown per failure row
+_MAX_FAIL_ROWS = 500
+
+
+def _clip(text, n: int = _MAX_ERR) -> str:
+    text = "" if text is None or (isinstance(text, float) and pd.isna(text)) else str(text)
+    return text if len(text) <= n else text[:n] + f"... [{len(text) - n} more characters]"
+
+
+def _write_no_success_report(res, path: str) -> str:
+    """Report for a study in which no trial succeeded. honest() stays undefined (and raises);
+    this page says so, shows N, and lists the failures. A study with no trials at all raises."""
+    trials = res.trials
+    if trials.empty:
+        raise ValueError("no trials recorded for the current data; nothing to report")
+    all_t = res.all_trials
+    n_raw = int(all_t.drop_duplicates(["code_hash", "params"]).shape[0]) + res.study.ledger.external_total()
+    failed = trials[trials["status"] != "ok"]
+    shown = failed.head(_MAX_FAIL_ROWS)
+    rows = "".join(
+        "<tr class='fail'>" + "".join(f"<td>{html.escape(_clip(v))}</td>" for v in
+                                      (r.trial_id, r.params, r.status, r.code_hash, r.error)) + "</tr>"
+        for r in shown.itertuples())
+    more = (f"<p class='muted'>Showing the first {len(shown)} of {len(failed)} failed trials.</p>"
+            if len(failed) > len(shown) else "")
+    head = ["trial_id", "params", "status", "code_hash", "error"]
+    table = ("<table class='t'><thead><tr>" + "".join(f"<th>{c}</th>" for c in head) +
+             f"</tr></thead><tbody>{rows}</tbody></table>{more}")
+    kv = [("Trials N (raw, ever run)", n_raw), ("Trials on current data", len(trials)),
+          ("Failed", len(failed)), ("Successful", 0),
+          ("Code versions seen", trials["code_hash"].nunique()),
+          ("Periods per year", res.ppy)]
+    kvh = "".join(f"<tr><td>{html.escape(str(a))}</td><td><b>{html.escape(str(b))}</b></td></tr>"
+                  for a, b in kv)
+    name = html.escape(res.study.name)
+    page = f"""<!doctype html><html><head><meta charset="utf-8"><title>honestsweep report: {name}</title>
+<style>{CSS}</style></head><body><h1>{name}</h1>
+<p class="muted">honestsweep {__version__} · {trials["code_hash"].nunique()} code version(s) seen · {len(trials)} trials on current data</p>
+<div class="verdict bad">No trial succeeded: all {len(failed)} trials failed, so no Sharpe, deflated Sharpe or overfitting statistics can be computed. N = {n_raw} still counts every failed trial.</div>
+<table class="kv">{kvh}</table><h2>Failed trials</h2>{table}<script>{SORT_JS}</script></body></html>"""
     Path(path).write_text(page, encoding="utf-8")
     return str(Path(path).resolve())

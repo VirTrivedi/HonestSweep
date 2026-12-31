@@ -20,7 +20,23 @@ logs that it did); it refuses to run without `confirm=True`.
 
 `study.trials()` returns the full ledger as a DataFrame: one row per run, with the parameters
 as canonical JSON, code and data hashes, status, error text, number of observations, Sharpe,
-mean, standard deviation, skewness, kurtosis, timing, versions and hostname.
+mean, standard deviation, skewness, kurtosis, timing, versions and hostname. It includes failed
+trials and trials of earlier versions of your code (a different `code_hash`), in the order they
+were recorded. `params` is a JSON string; `pd.json_normalize(t["params"].map(json.loads))`
+flattens it into columns.
+
+To get the statistics back in a later session without re-running anything, reopen the study,
+register the same strategy and ask for the results:
+
+```python
+study = hs.Study.open("momentum", data=prices)
+study.strategy(momentum)
+study.honest()          # same as study.results().honest()
+study.results().report("report.html")
+```
+
+`study.results()` reads the cache only. It raises `RuntimeError` if no strategy or no data is
+set, and `ValueError` if nothing successful is cached for the current code and data.
 
 ## The strategy contract
 
@@ -92,6 +108,12 @@ Each configuration has a cache key, the SHA-256 of the code hash, the data hash 
 canonical parameters. Before running, honestsweep skips any configuration that already has an
 `ok` trial and loads its stored returns.
 
+Parameter values must have a stable canonical form. A value whose repr embeds a memory address
+(`<Foo object at 0x7f...>`, a function, a lambda) would give a different cache key in every
+process and add phantom trials, so `study.run` raises a `ValueError` naming the parameter.
+Pass a string, number or enum member instead (or give the class a stable `__repr__`). Sets of
+strings are sorted before hashing.
+
 - **Resume.** If a sweep is interrupted (Ctrl-C, crash, closed laptop), run `study.run` again
   with the same grid. Only the unfinished configurations execute. Results are written by the
   parent process only, one trial at a time, so an interruption loses at most the trials in
@@ -114,10 +136,35 @@ res = study.run(grid, backend="ray", ray_address=None)  # needs honestsweep[ray]
 initializer, not once per task. `n_jobs=-1` uses all CPUs and `n_jobs=1` runs in-process.
 Workers only compute; the parent writes the ledger.
 
+!!! warning "Scripts need an `if __name__ == \"__main__\":` guard"
+    On macOS and Windows (and Linux with Python 3.14+), worker processes start by re-importing
+    your script. Without a guard they re-run `Study.run` themselves and die, and honestsweep
+    raises `RuntimeError: A worker process died before returning a result...` (chained to the
+    original `BrokenProcessPool`). Keep the run under the guard:
+
+    ```python
+    import honestsweep as hs
+
+    study = hs.Study("momentum", data=prices)
+
+    @study.strategy
+    def momentum(data, lookback): ...
+
+    if __name__ == "__main__":
+        res = study.run({"lookback": range(5, 100, 5)})
+        print(res.honest())
+    ```
+
+    Notebooks and the REPL do not need it. `n_jobs=1` runs in-process and never needs it. The
+    same error appears if a strategy kills its interpreter (segfault, `os._exit`, out of memory);
+    use `n_jobs=1` to see the real traceback.
+
 **ray.** An optional backend (`pip install "honestsweep[ray]"`). The data is `ray.put` once and
 each trial is a Ray task. `ray_address` connects to an existing cluster; with `None`, honestsweep
 starts a local Ray, and shuts it down afterwards if it started it. `n_jobs > 0` caps the number
 of in-flight trials.
+
+A runnable version is [`examples/ray_demo.py`](https://github.com/VirTrivedi/honestsweep/blob/main/examples/ray_demo.py).
 
 !!! note "Ray status"
     The Ray backend is tested against an in-process stand-in for Ray's API and, when Ray is
@@ -130,7 +177,7 @@ has its worker process killed and respawned, and is recorded as failed with
 process start. `timeout` is supported by the local backend only; combining it with
 `backend="ray"` raises `ValueError`.
 
-A progress bar (tqdm) shows done, cached and failed counts; pass `progress=False` to silence it.
+A progress bar (tqdm, on stderr) shows done, cached and failed counts. By default it appears only when stderr is a terminal; pass `progress=True/False` or set `HONESTSWEEP_PROGRESS=0/1` to override.
 
 ## Optuna adapter
 
@@ -152,8 +199,26 @@ res = study.run(space, sampler=ostudy, n_trials=100)
 (`pip install "honestsweep[optuna]"`.) Each proposed configuration goes through the normal path:
 cache check, ledger row, failure isolation. A configuration that was already run is a cache
 hit and its stored Sharpe is told to Optuna again. Failed trials are told to Optuna as failed.
-Optuna's trial number is stored in the ledger's `optuna_trial` column. Trials run one at a
-time on the local backend; `backend=` and `timeout=` are not supported with `sampler=`.
+Optuna's trial number is stored in the ledger's `optuna_trial` column.
+
+By default trials run one at a time, so each proposal sees every earlier result. Two options
+work with `sampler=` on the local backend:
+
+- `n_jobs=N` asks Optuna for N trials at once, runs them in parallel on the local process pool,
+  then tells all N results before the next batch (batch ask-and-tell). The sampler is less
+  adaptive than the sequential default because proposals within a batch do not see each other,
+  which is one more reason to read the effective N. A configuration proposed twice in one batch
+  runs once. `n_jobs=-1` uses all CPUs; leaving it unset means 1. Only the parent process writes
+  the ledger.
+- `timeout=SECONDS` limits each trial. A trial past the limit is killed, recorded as a failed
+  trial (it still counts) and told to Optuna as failed. Each trial then runs in a fresh worker
+  process, which costs process start-up per batch.
+
+`backend="ray"` is not supported with `sampler=` and raises `ValueError`. If a run is
+interrupted, trials that finished are kept in the ledger and told to Optuna; the rest are told
+to Optuna as failed so none stays in the running state (they have no ledger row).
+
+A runnable version is [`examples/optuna_demo.py`](https://github.com/VirTrivedi/honestsweep/blob/main/examples/optuna_demo.py).
 
 **Why effective N matters here.** In a grid, trials are fixed in advance. With a sampler, each
 proposal depends on earlier results, so later trials concentrate near earlier winners and are
@@ -203,17 +268,31 @@ frequency (252 for business-daily); pass `periods_per_year=` to `run` to overrid
 several megabytes and needs no server). Sections: headline numbers and verdict; the search-aware
 curve; the distribution of trial Sharpes with the best and SR0 marked; CSCV logits and the
 in-sample versus out-of-sample scatter; the trial-correlation heatmap ordered by cluster; a
-parameter heatmap for two-parameter grids; the best configuration's equity curve; and a
+parameter heatmap for two-parameter grids; the best configuration's equity curve; effective N versus N (with the method used);
+MinTRL versus the observed sample length (it says so when the sample is shorter); and a
 sortable table of all trials with code versions seen.
+
+If every trial failed, `honest()` still raises (the statistics are undefined) but `report()` writes
+a short page that says so, shows N (failed trials count) and lists the failures with their errors
+(truncated). A study with no trials at all raises `ValueError`.
 
 ## CLI
 
 ```bash
 honestsweep ls                                   # studies under $HONESTSWEEP_HOME (or ./.honestsweep), with trial counts
 honestsweep show momentum                        # ledger rows, distinct trials, failures, code versions, last 10 rows
+honestsweep show momentum --json                 # the honest() statistics as JSON
+honestsweep export momentum --format csv --out runs/momentum.csv   # every ledger row, failed trials included
 honestsweep report momentum -o report.html       # write the report from the ledger alone
 ```
 
 The CLI reads the ledger and the stored returns, so it works without your data or code. For
-`report`, it uses the data hash of the latest successful trial, so a study that has seen several
-datasets is reported on its most recent one.
+`report`, it uses the data hash of the latest successful trial (the latest trial if none
+succeeded), so a study that has seen several datasets is reported on its most recent one. If no
+trial succeeded, `report` still writes the failure page, prints a warning to stderr and exits 0; an
+empty study exits 1.
+
+`export` writes every ledger row (failed trials too) as CSV or JSON, to stdout by default or to
+`--out PATH` (missing parent folders are created). Output is always UTF-8. In JSON, `params` is
+a JSON object and missing values are `null`; in CSV, `params` is the ledger's JSON text. `show
+--json` uses the same data hash as `report` and exits 1 if there are no successful trials.
