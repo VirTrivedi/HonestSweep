@@ -37,6 +37,14 @@ If you copy a ledger while a process is writing, copy the `-wal` and `-shm` file
 database, or use `sqlite3 ledger.sqlite ".backup copy.sqlite"`. A copy of `ledger.sqlite` alone
 can miss recent rows.
 
+**Lost history is detected.** If `ledger.sqlite` has no trial rows but `returns/` holds Parquet
+files, opening the study raises `LedgerError` instead of starting an empty study with N = 0. The
+usual causes are a zero-byte or replaced `ledger.sqlite`, a dropped `trials` table, or a `-wal`
+file deleted after a crash (the newest rows lived only in the WAL). Restore the database (with its
+`-wal`) from a backup, or delete `returns/*.parquet` to start over on purpose. `Study.reset()`
+leaves a state that opens fine. The check cannot see a *partial* loss: if some rows survive,
+orphan Parquet files are indistinguishable from the harmless ones left by a crash.
+
 ## SQLite database
 
 `ledger.sqlite` has three tables and one index.

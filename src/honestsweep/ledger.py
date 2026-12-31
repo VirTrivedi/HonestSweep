@@ -62,6 +62,10 @@ def home() -> Path:
     return Path(os.environ.get("HONESTSWEEP_HOME", ".honestsweep"))
 
 
+class LedgerError(RuntimeError):
+    """The ledger on disk is missing history it should have, or cannot be used as it is."""
+
+
 class Ledger:
     def __init__(self, root: Path):
         self.root = Path(root)
@@ -88,6 +92,30 @@ class Ledger:
                 if "locked" not in str(e) or attempt == 49:
                     raise
                 time.sleep(0.1 + 0.05 * attempt)
+        self._check_not_emptied()
+
+    def _check_not_emptied(self) -> None:
+        """Returns files with no trial rows at all mean the history was lost, not that the study is new.
+
+        A zero-byte or damaged-then-recreated ledger.sqlite, a dropped trials table, or a deleted
+        -wal file after a crash all come back as a valid empty database; starting from N = 0 would
+        silently un-deflate every later result.
+        """
+        try:
+            n = self.con.execute("SELECT COUNT(*) FROM trials").fetchone()[0]
+        except sqlite3.OperationalError:  # no trials table (read-only open of a foreign file)
+            n = 0
+        if n:
+            return
+        orphans = list((self.root / "returns").glob("*.parquet"))
+        if orphans:
+            self.con.close()
+            raise LedgerError(
+                f"ledger {self.db_path} has no trials, but {len(orphans)} returns file(s) exist in "
+                f"{self.root / 'returns'}: the trial history appears to have been lost (empty or "
+                "replaced ledger.sqlite, dropped table, deleted -wal file). Restore ledger.sqlite "
+                "(with its -wal file) from a backup, or delete returns/*.parquet to start the "
+                "study from scratch.")
 
     def set_meta(self, key: str, value) -> None:
         with self.con:

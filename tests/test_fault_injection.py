@@ -29,7 +29,7 @@ import pytest
 import honestsweep as hs
 from honestsweep import cli as hs_cli
 from honestsweep import ledger as ledger_mod
-from honestsweep.ledger import Ledger
+from honestsweep.ledger import Ledger, LedgerError
 from honestsweep.results import Results
 from tests import strategies as S
 
@@ -289,10 +289,9 @@ def _drop_wal(root: Path) -> None:
 
 
 def relevant(ws) -> list:
-    """Warnings about the ledger itself (ignore pandas/numpy deprecation noise)."""
-    keys = ("ledger", "returns", "orphan", "version", "trial")
-    return [w for w in ws if any(k in str(w.message).lower() for k in keys)
-            and "infer_freq" not in str(w.message)]
+    """Warnings that mention the ledger, excluding deprecation noise from pandas/numpy/pyarrow."""
+    return [w for w in ws if "ledger" in str(w.message).lower()
+            and not issubclass(w.category, (DeprecationWarning, FutureWarning, PendingDeprecationWarning))]
 
 
 def _opened_or_error(root: Path):
@@ -329,26 +328,39 @@ def test_garbage_database_is_a_clean_error_and_untouched(root):
     assert db_of(root).read_bytes() == junk
 
 
-@pytest.mark.xfail(strict=True, reason="A zero-byte ledger.sqlite is a valid empty SQLite file, so the "
-                   "whole trial history silently disappears (N resets to 0, DSR is no longer deflated) "
-                   "while the returns files stay behind as orphans.  Want: an error or warning when "
-                   "returns/*.parquet exist but the trials table is empty.")
 def test_zero_byte_database_is_not_silent(root):
+    """A zero-byte file is a valid empty SQLite database; opening it must not start an empty study."""
     _drop_wal(root)
     db_of(root).write_bytes(b"")
-    exc, warns, _n = _opened_or_error(root)
-    assert exc is not None or relevant(warns)
+    exc, _warns, _n = _opened_or_error(root)
+    assert isinstance(exc, LedgerError) and "trial history" in str(exc) and str(root) in str(exc)
+    assert len(parquets(root)) == N_CFG
 
 
-@pytest.mark.xfail(strict=True, reason="Same as zero-byte database: a dropped trials table is recreated "
-                   "empty with no notice while its returns files remain.")
 def test_dropped_trials_table_is_not_silent(root):
     c = sqlite3.connect(db_of(root))
     c.execute("DROP TABLE trials")
     c.commit()
     c.close()
-    exc, warns, _n = _opened_or_error(root)
-    assert exc is not None or relevant(warns)
+    exc, _warns, _n = _opened_or_error(root)
+    assert isinstance(exc, LedgerError)
+    assert len(parquets(root)) == N_CFG
+
+
+def test_deliberate_fresh_start_is_still_possible(root):
+    """The documented way out: reset() (or deleting returns/*.parquet) gives an empty, usable study."""
+    s = open_study(root)
+    s.reset(confirm=True)
+    s.ledger.close()
+    s = open_study(root)
+    assert len(s.trials()) == 0
+    s.run(GRID, n_jobs=1, progress=False)
+    assert len(s.trials()) == N_CFG
+
+
+def test_new_study_and_empty_returns_dir_are_fine(tmp_path):
+    s = hs.Study("t", data=make_data(), root=tmp_path / "t")
+    assert len(s.trials()) == 0
 
 
 # ---------------------------------------------------------------------------------------------
@@ -643,11 +655,7 @@ def test_wal_and_shm_removed_after_clean_close_loses_nothing(root):
 
 
 @posix_only
-@pytest.mark.xfail(strict=True, reason="After a crash the newest committed rows live only in the -wal "
-                   "file; deleting it (e.g. by a cleanup script or a copy that skipped it) silently "
-                   "drops them while their returns files remain.  SQLite cannot prevent this, but the "
-                   "ledger could notice returns/*.parquet files that have no row.  Want: warning/error.")
-def test_wal_deleted_after_crash_loses_committed_rows_silently(tmp_path, crashed):
+def test_wal_deleted_after_crash_loses_committed_rows_loudly(tmp_path, crashed):
     src, rc, err = crashed["after_commit"]
     assert rc == -signal.SIGKILL, err[-600:]
     root = tmp_path / "t"
@@ -655,6 +663,6 @@ def test_wal_deleted_after_crash_loses_committed_rows_silently(tmp_path, crashed
     wal = Path(str(db_of(root)) + "-wal")
     assert wal.exists() and wal.stat().st_size > 0   # the committed rows are only in here
     _drop_wal(root)
-    exc, warns, n = _opened_or_error(root)
-    assert n == 0 and len(parquets(root)) == 3        # confirms the loss ...
-    assert exc is not None or relevant(warns)                   # ... which should not be silent
+    exc, _warns, _n = _opened_or_error(root)
+    assert len(parquets(root)) == 3                   # the returns files are still there ...
+    assert isinstance(exc, LedgerError)               # ... so the lost rows are noticed, not silent
