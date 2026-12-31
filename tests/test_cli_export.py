@@ -140,3 +140,19 @@ def test_show_json_no_ok_trials_and_unknown(home, capsys):
     assert code == 1 and out == "" and "no successful trials" in err
     code, out, err = run_cli(capsys, "show", "nope", "--json")
     assert code == 1 and out == "" and "no study" in err
+
+
+def test_version_flag(capsys):
+    import honestsweep
+    with pytest.raises(SystemExit) as e:
+        main(["--version"])
+    assert e.value.code == 0
+    assert capsys.readouterr().out == f"honestsweep {honestsweep.__version__}\n"
+
+
+def test_version_flag_subprocess():
+    import honestsweep
+    r = subprocess.run([sys.executable, "-m", "honestsweep.cli", "--version"],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0
+    assert r.stdout.strip() == f"honestsweep {honestsweep.__version__}"
