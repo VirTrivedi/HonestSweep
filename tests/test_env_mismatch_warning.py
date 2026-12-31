@@ -92,8 +92,8 @@ def test_python_mismatch_warns_once_and_flags(tmp_path):
 def test_pandas_major_mismatch(tmp_path):
     root = tmp_path / "s"
     _run(root)
-    _set(root, "env_pandas", "1")
-    with pytest.warns(UserWarning, match=r"pandas 1 -> "):
+    _set(root, "env_pandas", "0")  # never a real major, so it differs on every pandas
+    with pytest.warns(UserWarning, match=r"pandas 0 -> "):
         hs.Study("s", data=_data(), root=root)
 
 
