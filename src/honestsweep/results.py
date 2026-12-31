@@ -132,6 +132,9 @@ class Results:
             flags.append(f"probability of backtest overfitting {pbo:.2f} > 0.5")
         if len(sharpes) < 20:
             flags.append("few trials: statistics are rough")
+        env_msg = self.study.ledger.env_warning()
+        if env_msg:
+            flags.append(env_msg)
         if n_ext:
             flags.append(f"{n_ext} external trials count toward raw N only; effective N is "
                          "estimated from locally recorded trials")

@@ -129,7 +129,7 @@ A free-text log. `ts` defaults to `CURRENT_TIMESTAMP` (UTC, `YYYY-MM-DD HH:MM:SS
 | `ts` | TEXT | When the event was logged. |
 | `message` | TEXT | Event text. |
 
-Events written today: `study reset: history wiped`, logged by `Study.reset(confirm=True)`, and
+Events written today: `study reset: history wiped`, logged by `Study.reset(confirm=True)`; `run N: this ledger was written under a different environment ...`, logged by a run under a changed Python or pandas (see `meta`); and
 `external trials added: N (reason)`, logged by `Study.add_external_trials`. A ledger that was never reset and had no external trials added has an empty `events` table. Because
 `reset()` empties `trials` but keeps `events`, this table is how you can tell that a history was
 wiped.
@@ -148,6 +148,26 @@ annualize Sharpe ratios. It is set at the end of every `Study.run` (to the `peri
 argument, or inferred from the data's index, falling back to 252), so it reflects the latest run.
 The `honestsweep report` command reads it. The ledger does not store the annualized Sharpe;
 annualize with `sharpe * sqrt(periods_per_year)`.
+
+Written only when the ledger gets its first trial, and never overwritten (`INSERT OR IGNORE`),
+are the environment keys. They say which software created the study:
+
+| Key | Example | Meaning |
+| --- | --- | --- |
+| `env_python` | `3.12` | Python major.minor. |
+| `env_honestsweep` | `0.2.0` | honestsweep version. |
+| `env_pandas` | `2` | pandas major version. |
+| `env_numpy` | `2` | numpy major version. |
+
+When a `Study` is opened under a different Python minor or pandas major than `env_python` /
+`env_pandas`, honestsweep emits a `UserWarning`, adds a line to `honest().flags` and the report,
+and prints a `warning:` line in `honestsweep show`; a run under the mismatch also logs an event.
+`env_honestsweep` and `env_numpy` are recorded for reference and never compared. A ledger
+created before these keys existed has none of them, and no warning: its history cannot be
+attributed to one environment, and nothing is added to it afterwards. `Study.reset(confirm=True)`
+deletes them, so the next run records a new baseline. The `trials` table also keeps the exact
+`python_version` and `honestsweep_version` of each row. A read-only ledger is never written to.
+See [Python or pandas version changed](troubleshooting.md#python-or-pandas-version-changed).
 
 ### Table `external_trials`
 
