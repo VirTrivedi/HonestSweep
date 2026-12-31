@@ -20,7 +20,23 @@ logs that it did); it refuses to run without `confirm=True`.
 
 `study.trials()` returns the full ledger as a DataFrame: one row per run, with the parameters
 as canonical JSON, code and data hashes, status, error text, number of observations, Sharpe,
-mean, standard deviation, skewness, kurtosis, timing, versions and hostname.
+mean, standard deviation, skewness, kurtosis, timing, versions and hostname. It includes failed
+trials and trials of earlier versions of your code (a different `code_hash`), in the order they
+were recorded. `params` is a JSON string; `pd.json_normalize(t["params"].map(json.loads))`
+flattens it into columns.
+
+To get the statistics back in a later session without re-running anything, reopen the study,
+register the same strategy and ask for the results:
+
+```python
+study = hs.Study.open("momentum", data=prices)
+study.strategy(momentum)
+study.honest()          # same as study.results().honest()
+study.results().report("report.html")
+```
+
+`study.results()` reads the cache only. It raises `RuntimeError` if no strategy or no data is
+set, and `ValueError` if nothing successful is cached for the current code and data.
 
 ## The strategy contract
 
@@ -113,6 +129,29 @@ res = study.run(grid, backend="ray", ray_address=None)  # needs honestsweep[ray]
 **local.** A `ProcessPoolExecutor`; the function and data are sent once per worker by an
 initializer, not once per task. `n_jobs=-1` uses all CPUs and `n_jobs=1` runs in-process.
 Workers only compute; the parent writes the ledger.
+
+!!! warning "Scripts need an `if __name__ == \"__main__\":` guard"
+    On macOS and Windows (and Linux with Python 3.14+), worker processes start by re-importing
+    your script. Without a guard they re-run `Study.run` themselves and die, and honestsweep
+    raises `RuntimeError: A worker process died before returning a result...` (chained to the
+    original `BrokenProcessPool`). Keep the run under the guard:
+
+    ```python
+    import honestsweep as hs
+
+    study = hs.Study("momentum", data=prices)
+
+    @study.strategy
+    def momentum(data, lookback): ...
+
+    if __name__ == "__main__":
+        res = study.run({"lookback": range(5, 100, 5)})
+        print(res.honest())
+    ```
+
+    Notebooks and the REPL do not need it. `n_jobs=1` runs in-process and never needs it. The
+    same error appears if a strategy kills its interpreter (segfault, `os._exit`, out of memory);
+    use `n_jobs=1` to see the real traceback.
 
 **ray.** An optional backend (`pip install "honestsweep[ray]"`). The data is `ray.put` once and
 each trial is a Ray task. `ray_address` connects to an existing cluster; with `None`, honestsweep
@@ -215,9 +254,16 @@ sortable table of all trials with code versions seen.
 ```bash
 honestsweep ls                                   # studies under $HONESTSWEEP_HOME (or ./.honestsweep), with trial counts
 honestsweep show momentum                        # ledger rows, distinct trials, failures, code versions, last 10 rows
+honestsweep show momentum --json                 # the honest() statistics as JSON
+honestsweep export momentum --format csv --out runs/momentum.csv   # every ledger row, failed trials included
 honestsweep report momentum -o report.html       # write the report from the ledger alone
 ```
 
 The CLI reads the ledger and the stored returns, so it works without your data or code. For
 `report`, it uses the data hash of the latest successful trial, so a study that has seen several
 datasets is reported on its most recent one.
+
+`export` writes every ledger row (failed trials too) as CSV or JSON, to stdout by default or to
+`--out PATH` (missing parent folders are created). Output is always UTF-8. In JSON, `params` is
+a JSON object and missing values are `null`; in CSV, `params` is the ledger's JSON text. `show
+--json` uses the same data hash as `report` and exits 1 if there are no successful trials.
