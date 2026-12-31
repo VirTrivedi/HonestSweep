@@ -106,10 +106,13 @@ def write_report(res, path: str) -> str:
     table = ("<table class='t'><thead><tr>" + "".join(f"<th>{c}</th>" for c in cols) +
              f"</tr></thead><tbody>{rows}</tbody></table>")
 
+    ext = res.study.external_trials()
+    ext_reasons = "; ".join(f"{r.n}: {r.reason}" for r in ext.itertuples())
     fmt = lambda v: "n/a" if v is None else (f"{v:.3f}" if isinstance(v, float) else str(v))
     kv = [("Best configuration", json.dumps(h.best_params)),
           ("Sharpe (annualized)", fmt(h.best_sharpe_ann)),
           ("Trials N (raw, ever run)", h.n_trials_raw),
+          *([("  of which external", f"{h.n_trials_external} ({ext_reasons})")] if h.n_trials_external else []),
           ("Effective N (ONC-style approx.)", fmt(h.n_trials_effective)),
           ("Effective N (simple)", fmt(h.n_trials_effective_simple)),
           ("PSR (vs 0)", fmt(h.psr)), ("DSR, raw N", fmt(h.dsr_raw_n)),

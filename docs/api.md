@@ -21,22 +21,22 @@ Decorator (or plain call) that registers the strategy `fn(data, **params) -> pd.
 computes its code hash. `depends_on` is a list of helper functions whose source is included in
 the hash. Returns the function unchanged.
 
-### `Study.run(grid, backend="local", n_jobs=-1, periods_per_year=None, force=False, progress=True, timeout=None, ray_address=None, sampler=None, n_trials=None) -> Results`
+### `Study.run(grid, backend="local", n_jobs=None, periods_per_year=None, force=False, progress=True, timeout=None, ray_address=None, sampler=None, n_trials=None) -> Results`
 
 | Argument | Meaning |
 |---|---|
 | `grid` | dict of parameter name to values (Cartesian product), or a list of parameter dicts. With `sampler=`, a function `space(trial) -> dict` |
 | `backend` | `"local"` or `"ray"` |
-| `n_jobs` | worker processes (`-1` = all CPUs, `1` = in-process); for Ray, cap on in-flight trials |
+| `n_jobs` | worker processes (`None` or `-1` = all CPUs, `1` = in-process); for Ray, cap on in-flight trials. With `sampler=`, the batch size of parallel ask-and-tell, and `None` means 1 (sequential) |
 | `periods_per_year` | annualization factor; inferred from the index frequency if `None` |
 | `force` | rerun cached configurations (not counted as new trials) |
 | `progress` | `None` (default): show the tqdm bar only when stderr is a TTY or notebook; `True`/`False` force it. `HONESTSWEEP_PROGRESS=0/1` applies when `None`. The bar goes to stderr |
-| `timeout` | per-trial limit in seconds; local backend only |
+| `timeout` | per-trial limit in seconds; local backend only (also with `sampler=`) |
 | `ray_address` | address of an existing Ray cluster |
 | `sampler`, `n_trials` | an Optuna study (direction `maximize`) and the number of ask/tell rounds |
 
 Raises `RuntimeError` if no strategy is registered or the study has no data, and `ValueError` for
-an unknown backend or an unsupported option combination.
+an unknown backend or an unsupported option combination (`sampler=` with `backend="ray"`).
 
 ### `Study.trials() -> pd.DataFrame`
 The full ledger, one row per recorded run, in recorded order: failed trials and trials of earlier
@@ -52,6 +52,12 @@ current code and data.
 
 ### `Study.honest(S=16, seed=0) -> Honest`
 Shortcut for `study.results().honest(S=S, seed=seed)`; same errors as `results()`.
+
+### `Study.add_external_trials(n, reason) -> int`
+Record that `n` more trials were run elsewhere; they count toward N in `honest()` and the report. `n` must be a positive int and `reason` a non-empty string. Cumulative and permanent (not removed by `reset`); returns the new total. `Study.external_trials()` lists the entries.
+
+### `Study.annotate(cache_key_or_params, note, tags=None) -> str`
+Attach a note and optional tags to an existing trial, by `cache_key` or params dict. Stored separately; trial rows are never changed. `Study.annotations()` lists them.
 
 ### `Study.reset(confirm=False)`
 Wipes the trial history. Requires `confirm=True`; logs the event.

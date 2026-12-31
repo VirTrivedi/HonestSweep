@@ -78,6 +78,8 @@ you tried and could have fixed and rerun. Dropping failures would let you hide s
 **Can I reset the count?** `study.reset(confirm=True)` wipes the history and logs the event.
 Starting a new study with a different name does the same silently, so keep one study per idea.
 
+Trials you ran elsewhere can be added to N with `study.add_external_trials(n, reason=...)`; that only ever raises N, and `reset` keeps it. External trials count toward the raw N (and `DSR, raw N`) only: they have no return series, so the effective-N estimate cannot include them, and `honest()` adds a flag saying so.
+
 **Why is my strategy rerun when nothing changed?** The data hash changed (a new row, a different
 dtype or index), or the strategy has a closure or default argument whose value changed. Both
 are part of the cache key.
