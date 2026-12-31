@@ -111,3 +111,42 @@ def running_curve(
             v = float(var_sharpe_fn_or_value)
         sr0[i] = expected_max_sharpe(N, v)
     return best, sr0
+
+
+AUTOCORR_LAGS = 20
+AUTOCORR_VIF_FLAG = 2.0
+
+
+def lag1_autocorr(returns) -> float:
+    """Lag-1 sample autocorrelation (mean-centred); NaN for fewer than 3 observations or zero variance."""
+    x = np.asarray(returns, dtype=float)
+    x = x[np.isfinite(x)]
+    if x.size < 3:
+        return float("nan")
+    xc = x - x.mean()
+    d = float(xc @ xc)
+    return float(xc[:-1] @ xc[1:]) / d if d > 0 else float("nan")
+
+
+def autocorr_vif(returns, lags: int = AUTOCORR_LAGS) -> float:
+    """Variance-inflation factor of the mean of a serially correlated series (Bartlett weights):
+
+    VIF = 1 + 2 sum_{k=1..q} (1 - k/(q+1)) rho_k, clipped to >= 1.
+
+    1 for independent returns; the PSR/DSR standard error assumes 1. Positive autocorrelation
+    (smoothed P&L, overlapping holdings, stale prices) gives VIF > 1 and a Sharpe that looks more
+    significant than it is. Same definition as ``benchmarks/correlated_grid_fp.py`` (q = 20).
+    NaN for fewer than ``lags + 2`` finite observations.
+    """
+    x = np.asarray(returns, dtype=float)
+    x = x[np.isfinite(x)]
+    if x.size < lags + 2:
+        return float("nan")
+    xc = x - x.mean()
+    d = float(xc @ xc)
+    if d == 0:
+        return 1.0
+    v = 1.0
+    for k in range(1, lags + 1):
+        v += 2.0 * (1 - k / (lags + 1)) * float(xc[:-k] @ xc[k:]) / d
+    return max(v, 1.0)

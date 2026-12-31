@@ -52,6 +52,9 @@ dsr_effective_n
 pbo
 mintrl_periods
 mintrl_years
+best_autocorr_lag1
+best_autocorr_vif
+autocorr_warning
 ```
 
 ## The statistics in practice
@@ -191,6 +194,18 @@ detect lookahead, survivorship, costs, or selection done outside the study.
   checking that. Serial correlation, volatility clustering or changing regimes make the true
   sampling error of the Sharpe different from what the formula says, in a direction that depends
   on the data. Estimated skewness and kurtosis are themselves noisy in short samples.
+- **Autocorrelation caution.** As implemented here, PSR, DSR and MinTRL assume independent
+  returns (see [serial correlation](statistics.md#serial-correlation-the-independent-returns-assumption)).
+  When the best trial's returns are autocorrelated, the Sharpe standard error is too small and
+  the deflated Sharpe probability is too high. honestsweep measures the lag-1 autocorrelation
+  and a 20-lag variance-inflation factor (VIF) of the best trial, and when VIF is above 2 it
+  adds a `caution: ... autocorrelated ...` entry to `flags`, a caution line under the verdict in
+  the report, and the same line in `honestsweep show`. This warning does not change the
+  verdict. Typical causes are a rolling mean of the P&L, overlapping holding periods, stale or
+  illiquid prices and smoothed marks. On a simulated null grid whose P&L was smoothed with a
+  rolling mean, 20 percent of sweeps said `survives deflation`
+  (`benchmarks/results/correlated_grid_fp_reps200.md`); treat a flagged `survives deflation` as
+  unreliable.
 - **DSR's SR0.** It uses the variance of the trial Sharpes and an approximation to the expected
   maximum of N normal draws. It assumes that the trials' Sharpes behave like draws from one
   distribution, which correlated grids violate (hence the effective N).

@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from . import stats as st
+from .stats.core import AUTOCORR_VIF_FLAG
 
 
 @dataclass
@@ -28,12 +29,25 @@ class Honest:
     verdict: str
     flags: list[str] = field(default_factory=list)
     n_trials_external: int = 0  # recorded via Study.add_external_trials; already included in n_trials_raw
+    best_autocorr_lag1: float | None = None   # lag-1 autocorrelation of the best trial's returns
+    best_autocorr_vif: float | None = None    # 20-lag variance-inflation factor of the best trial's returns
+    autocorr_warning: bool = False            # True when the VIF exceeds AUTOCORR_VIF_FLAG; informational only
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
 
     def __str__(self) -> str:
         return self.verdict
+
+
+def autocorr_message(ac1, vif) -> str:
+    """Caution text shown in flags, the report and `honestsweep show` when the best trial's returns
+    are serially correlated. Does not change any statistic or the verdict."""
+    lag = "n/a" if ac1 is None else f"{ac1:.2f}"
+    return (f"caution: the best trial's returns are autocorrelated (lag-1 {lag}, variance inflation "
+            f"factor {vif:.1f} > {AUTOCORR_VIF_FLAG:g}); PSR and DSR as implemented here assume "
+            "independent returns, so the deflated Sharpe probability is probably overconfident "
+            "(verdict unchanged)")
 
 
 class Results:
@@ -88,6 +102,12 @@ class Results:
     def best_returns(self) -> pd.Series:
         return self.study.ledger.load_returns(self.best()["cache_key"])
 
+    def _autocorrelation(self) -> tuple[float | None, float | None]:
+        """(lag-1 autocorrelation, 20-lag VIF) of the best trial's returns; None where undefined."""
+        r = self.best_returns().to_numpy(dtype=float)
+        ac1, vif = st.lag1_autocorr(r), st.autocorr_vif(r)
+        return (None if np.isnan(ac1) else float(ac1)), (None if np.isnan(vif) else float(vif))
+
     # -- statistics ------------------------------------------------------------
     def honest(self, S: int = 16, seed: int = 0) -> Honest:
         sig = (self.study.ledger.signature(), S, seed)
@@ -125,6 +145,7 @@ class Results:
         dsr_eff = st.dsr(sr, T, skew, kurt, n_eff, var_eff) if n_eff else None
         mt = st.mintrl(sr, skew, kurt)
 
+        ac1, vif = self._autocorrelation()
         flags = []
         if dsr_raw < 0.95:
             flags.append(f"deflated Sharpe probability {dsr_raw:.2f} < 0.95 at N={n_raw}")
@@ -135,6 +156,9 @@ class Results:
         if n_ext:
             flags.append(f"{n_ext} external trials count toward raw N only; effective N is "
                          "estimated from locally recorded trials")
+        ac_warn = vif is not None and vif > AUTOCORR_VIF_FLAG
+        if ac_warn:
+            flags.append(autocorr_message(ac1, vif))
         verdict = (f"best Sharpe {best['sharpe_annualized']:.2f} (annualized) after {n_raw} trials"
                    + (f" ({n_ext} run externally)" if n_ext else "") + "; "
                    f"deflated Sharpe probability {dsr_raw:.2f}"
@@ -147,7 +171,8 @@ class Results:
             n_trials_effective_simple=n_eff_simple, var_sharpe=var_all, psr=float(psr0),
             dsr_raw_n=float(dsr_raw), dsr_effective_n=None if dsr_eff is None else float(dsr_eff),
             pbo=pbo, mintrl_periods=float(mt), mintrl_years=float(mt / self.ppy), verdict=verdict,
-            flags=flags, n_trials_external=n_ext)
+            flags=flags, n_trials_external=n_ext,
+            best_autocorr_lag1=ac1, best_autocorr_vif=vif, autocorr_warning=ac_warn)
         self._honest_sig = sig
         return self._honest
 

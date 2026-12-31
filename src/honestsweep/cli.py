@@ -119,6 +119,14 @@ def main(argv=None) -> int:
         if n_ext:
             print(f"{n_ext} external trial(s) recorded; they count toward N")
         print(t.tail(10)[["trial_id", "params", "status", "sharpe"]].to_string(index=False))
+        ok = t[t.status == "ok"]
+        if not ok.empty:
+            from .results import Results, autocorr_message
+            from .stats.core import AUTOCORR_VIF_FLAG
+            s._data_hash = ok.iloc[-1]["data_hash"]
+            ac1, vif = Results(s, int(s.ledger.get_meta("periods_per_year", 252)))._autocorrelation()
+            if vif is not None and vif > AUTOCORR_VIF_FLAG:
+                print(autocorr_message(ac1, vif))
         return 0
     # report needs the data hash of the latest ok trial; reopen without data via ledger only
     from .results import Results

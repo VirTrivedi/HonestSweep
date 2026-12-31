@@ -255,6 +255,7 @@ fields):
 | `dsr_raw_n`, `dsr_effective_n` | deflated Sharpe ratio under each N |
 | `pbo` | probability of backtest overfitting (CSCV, `S` blocks) |
 | `mintrl_periods`, `mintrl_years` | minimum track record length |
+| `best_autocorr_lag1`, `best_autocorr_vif`, `autocorr_warning` | serial-correlation caution for the best trial (VIF above 2); informational, see [statistics](statistics.md#serial-correlation-the-independent-returns-assumption) |
 | `verdict`, `flags` | plain-language summary and warnings |
 
 The verdict says "likely overfit" if DSR (raw N) is below 0.95 **or** PBO is above 0.5, otherwise

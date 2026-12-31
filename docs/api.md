@@ -97,6 +97,8 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 | `dsr_raw_n`, `dsr_effective_n` | float, float or None | deflated Sharpe ratio |
 | `pbo` | float or None | probability of backtest overfitting; `None` if fewer than 2 trials |
 | `mintrl_periods`, `mintrl_years` | float | minimum track record length |
+| `best_autocorr_lag1`, `best_autocorr_vif` | float or None | lag-1 autocorrelation and 20-lag variance-inflation factor of the best trial's returns (`None` where undefined, e.g. too few observations) |
+| `autocorr_warning` | bool | true when the VIF is above 2; adds a `caution` entry to `flags`; does not change the verdict (default `False`) |
 | `verdict` | str | one-line summary |
 | `flags` | list[str] | warnings |
 
@@ -112,6 +114,8 @@ Pure functions, per-period Sharpe throughout. Kurtosis arguments are **not** exc
 | `expected_max_sharpe(n_trials, var_sharpe)` | SR0, the expected maximum Sharpe of `n_trials` unskilled trials |
 | `dsr(sr, T, skew, kurt, n_trials, var_sharpe)` | deflated Sharpe ratio, `psr(..., sr_benchmark=SR0)` |
 | `mintrl(sr, skew, kurt, sr_benchmark=0.0, alpha=0.05)` | minimum track record length in periods |
+| `autocorr_vif(returns, lags=20)` | variance-inflation factor of the mean from serial correlation (Bartlett weights, clipped to at least 1; NaN if fewer than `lags + 2` finite values) |
+| `lag1_autocorr(returns)` | lag-1 sample autocorrelation (NaN for fewer than 3 values or zero variance) |
 | `running_curve(sharpes_in_order, var_sharpe_fn_or_value=None)` | `(running_best, running_SR0)` arrays; `None` uses the expanding variance |
 | `cscv(returns_df, S=16, max_combinations=5000, seed=0)` | returns a `CSCVResult` (also exported) with `pbo`, `logits`, `is_sharpe`, `oos_sharpe`, `n_combinations`, `S` |
 | `effective_n_clustering(returns_df, max_trials=2000, seed=0)` | `(n_clusters, labels, order)` |
