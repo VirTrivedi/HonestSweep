@@ -11,9 +11,11 @@ mean off-diagonal correlation. The implementation matches the paper; the only di
 honestsweep clips the result to \([1, N]\). It is reported alongside the clustering estimate and no
 DSR, flag or verdict uses it. Both are estimates; say so when you quote them.
 
-The clustering estimate itself is a simplified, ONC-style procedure (k-means with silhouette
-selection), not the full algorithm of López de Prado and Lewis (2019), and it has not been
-validated against their results.
+The clustering estimate itself is an ONC-style approximation (k-means with mean-silhouette
+selection), not the published algorithm of López de Prado and Lewis (2019): it uses the mean
+silhouette rather than the silhouette t-value, fewer restarts, a capped range of k, and no
+recursive refinement. See [Effective number of trials](statistics.md#effective-number-of-trials)
+for the full list. It has not been validated against their Monte Carlo results.
 
 ## Ray backend
 
@@ -57,6 +59,13 @@ are not supported with Ray.
 
 ## FAQ
 
+**`RuntimeError: A worker process died before returning a result`, what do I do?** Almost always
+a script that calls `study.run(...)` at top level. On macOS and Windows the worker processes
+re-import the script, so wrap the call in `if __name__ == "__main__":`. Notebooks and `n_jobs=1`
+do not need this. If the guard is already there, the strategy is killing its process (segfault,
+`os._exit`, out of memory); run with `n_jobs=1` to see why. The original `BrokenProcessPool` is
+attached as the exception's cause.
+
 **Does editing a comment add trials?** No. Comments, docstrings, whitespace, decorators and the
 function name are normalized away. Changing a constant or any logic does.
 
@@ -68,6 +77,8 @@ you tried and could have fixed and rerun. Dropping failures would let you hide s
 
 **Can I reset the count?** `study.reset(confirm=True)` wipes the history and logs the event.
 Starting a new study with a different name does the same silently, so keep one study per idea.
+
+Trials you ran elsewhere can be added to N with `study.add_external_trials(n, reason=...)`; that only ever raises N, and `reset` keeps it. External trials count toward the raw N (and `DSR, raw N`) only: they have no return series, so the effective-N estimate cannot include them, and `honest()` adds a flag saying so.
 
 **Why is my strategy rerun when nothing changed?** The data hash changed (a new row, a different
 dtype or index), or the strategy has a closure or default argument whose value changed. Both
@@ -83,4 +94,4 @@ sensible annualization and for aligning trials in PBO.
 **Where is the real-data example?** The [flagship notebook][nb] has a clearly marked TODO for a
 real-dataset section; it is not implemented because it needs downloaded data.
 
-[nb]: https://github.com/VirTrivedi/honestsweep/blob/main/examples/flagship_null_momentum.ipynb
+[nb]: https://github.com/VirTrivedi/HonestSweep/blob/main/examples/flagship_null_momentum.ipynb

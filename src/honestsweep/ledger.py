@@ -23,6 +23,33 @@ CREATE TABLE IF NOT EXISTS events (ts TEXT DEFAULT CURRENT_TIMESTAMP, message TE
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
+# Added in 0.2.0. Both tables are append-only (enforced by triggers): external trials can
+# only ever raise N, and annotations live apart from the trial rows, which they never alter.
+SCHEMA_ANNOTATIONS = """
+CREATE TABLE IF NOT EXISTS external_trials (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT DEFAULT CURRENT_TIMESTAMP,
+  n INTEGER NOT NULL CHECK (n > 0),
+  reason TEXT NOT NULL CHECK (length(trim(reason)) > 0)
+);
+CREATE TABLE IF NOT EXISTS annotations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT DEFAULT CURRENT_TIMESTAMP,
+  cache_key TEXT NOT NULL,
+  note TEXT NOT NULL,
+  tags TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS ix_annotations_key ON annotations(cache_key);
+CREATE TRIGGER IF NOT EXISTS external_trials_no_update BEFORE UPDATE ON external_trials
+  BEGIN SELECT RAISE(ABORT, 'external_trials is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS external_trials_no_delete BEFORE DELETE ON external_trials
+  BEGIN SELECT RAISE(ABORT, 'external_trials is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS annotations_no_update BEFORE UPDATE ON annotations
+  BEGIN SELECT RAISE(ABORT, 'annotations is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS annotations_no_delete BEFORE DELETE ON annotations
+  BEGIN SELECT RAISE(ABORT, 'annotations is append-only'); END;
+"""
+
 COLUMNS = ["study", "params", "code_hash", "data_hash", "cache_key", "status", "error", "n_obs",
            "sharpe", "mean", "std", "skew", "kurtosis", "started_at", "finished_at", "duration",
            "honestsweep_version", "python_version", "hostname", "run_id", "grid_pos",
@@ -47,6 +74,7 @@ class Ledger:
             try:
                 self.con.execute("PRAGMA journal_mode=WAL")
                 self.con.executescript(SCHEMA)
+                self.con.executescript(SCHEMA_ANNOTATIONS)  # no-op on ledgers that have it
                 have = {r[1] for r in self.con.execute("PRAGMA table_info(trials)")}
                 if "sweeplab_version" in have and "honestsweep_version" not in have:
                     # ledgers written under the project's working name (sweeplab)
@@ -94,7 +122,40 @@ class Ledger:
 
     def signature(self) -> tuple:
         """Cheap fingerprint of the ledger, to invalidate cached statistics."""
-        return tuple(self.con.execute("SELECT COUNT(*), COALESCE(MAX(trial_id), 0) FROM trials").fetchone())
+        return tuple(self.con.execute(
+            "SELECT COUNT(*), COALESCE(MAX(trial_id), 0), "
+            "(SELECT COALESCE(SUM(n), 0) FROM external_trials) FROM trials").fetchone())
+
+    def add_external(self, n: int, reason: str) -> int:
+        with self.con:
+            cur = self.con.execute("INSERT INTO external_trials (n, reason) VALUES (?, ?)", (n, reason))
+        return cur.lastrowid
+
+    def external_total(self) -> int:
+        return int(self.con.execute("SELECT COALESCE(SUM(n), 0) FROM external_trials").fetchone()[0])
+
+    def external_trials(self) -> pd.DataFrame:
+        return pd.read_sql_query("SELECT id, ts, n, reason FROM external_trials ORDER BY id", self.con)
+
+    def add_annotation(self, cache_key: str, note: str, tags: list[str]) -> int:
+        import json
+        with self.con:
+            cur = self.con.execute("INSERT INTO annotations (cache_key, note, tags) VALUES (?, ?, ?)",
+                                   (cache_key, note, json.dumps(tags)))
+        return cur.lastrowid
+
+    def annotations(self) -> pd.DataFrame:
+        df = pd.read_sql_query("SELECT id, ts, cache_key, note, tags FROM annotations ORDER BY id", self.con)
+        import json
+        df["tags"] = df["tags"].map(json.loads)
+        return df
+
+    def keys_for_params(self, params: str) -> list[str]:
+        return [r[0] for r in self.con.execute(
+            "SELECT DISTINCT cache_key FROM trials WHERE params=? ORDER BY cache_key", (params,))]
+
+    def has_key(self, cache_key: str) -> bool:
+        return self.con.execute("SELECT 1 FROM trials WHERE cache_key=? LIMIT 1", (cache_key,)).fetchone() is not None
 
     def has_ok(self, cache_key: str) -> bool:
         r = self.con.execute("SELECT 1 FROM trials WHERE cache_key=? AND status='ok' LIMIT 1",
