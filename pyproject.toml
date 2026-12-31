@@ -23,19 +23,29 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Typing :: Typed",
 ]
-dependencies = ["pandas", "numpy", "scipy", "scikit-learn", "pyarrow", "tqdm", "jinja2", "plotly", "cloudpickle"]
+dependencies = [
+    "pandas>=1.5.0",
+    "numpy>=1.23.2",
+    "scipy>=1.9.2",
+    "scikit-learn>=1.1.3",
+    "pyarrow>=14.0.1",
+    "tqdm>=4.60.0",
+    "jinja2>=3.0.0",
+    "plotly>=5.15.0",
+    "cloudpickle>=2.1.0",
+]
 
 [project.optional-dependencies]
-optuna = ["optuna"]
-ray = ["ray"]
-dev = ["pytest", "hypothesis", "ruff", "build"]
+optuna = ["optuna>=2.5.0"]
+ray = ["ray>=2.6.0"]
+dev = ["pytest", "pytest-cov", "hypothesis", "ruff", "build", "mypy"]
 docs = ["mkdocs-material>=9.5", "pymdown-extensions"]
 
 [project.urls]
-Homepage = "https://github.com/VirTrivedi/honestsweep"
-Repository = "https://github.com/VirTrivedi/honestsweep"
-Issues = "https://github.com/VirTrivedi/honestsweep/issues"
-Changelog = "https://github.com/VirTrivedi/honestsweep/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/VirTrivedi/HonestSweep"
+Repository = "https://github.com/VirTrivedi/HonestSweep"
+Issues = "https://github.com/VirTrivedi/HonestSweep/issues"
+Changelog = "https://github.com/VirTrivedi/HonestSweep/blob/main/CHANGELOG.md"
 
 [project.scripts]
 honestsweep = "honestsweep.cli:main"
@@ -52,3 +62,34 @@ line-length = 100
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S102", "PLW1510", "B017"]
+
+[tool.mypy]
+files = ["src/honestsweep"]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_configs = true
+
+# Known errors in modules that open PRs are still editing. Remove each entry
+# once the PRs touching that module have merged and the errors are fixed.
+[[tool.mypy.overrides]]
+module = ["honestsweep.ledger", "honestsweep.study", "honestsweep.stats.cscv"]
+ignore_errors = true
+
+[tool.coverage.run]
+source = ["honestsweep"]
+branch = true
+# Tests spawn Python subprocesses (CLI, concurrent writers); patch = subprocess measures
+# them via parallel data files, which pytest-cov combines at the end. Measured: adding
+# concurrency = ["multiprocessing"] changes nothing, because the spawned timeout workers
+# are SIGKILLed by the parent and never flush data (local.py _timeout_worker stays unmeasured).
+parallel = true
+sigterm = true
+patch = ["subprocess"]
+
+[tool.coverage.paths]
+source = ["src/honestsweep", "*/site-packages/honestsweep"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
