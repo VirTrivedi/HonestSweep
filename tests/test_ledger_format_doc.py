@@ -77,6 +77,7 @@ def test_documented_column_order_matches(study):
 def test_documented_index_pragmas_and_files(study):
     con = study.ledger.con
     assert [r[1] for r in con.execute("PRAGMA index_list(trials)")] == ["ix_cache"]
+    assert [r[1] for r in con.execute("PRAGMA index_list(annotations)")] == ["ix_annotations_key"]
     assert [r[2] for r in con.execute("PRAGMA index_info(ix_cache)")] == ["cache_key"]
     assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert con.execute("PRAGMA user_version").fetchone()[0] == 0
@@ -111,6 +112,16 @@ def test_documented_n_query_matches_n_trials_raw(study):
     assert len(study.trials()) == 4 and n_sql == 3
     res = study.run({"n": [1, 2]}, n_jobs=1, progress=False)
     assert res.honest().n_trials_raw == n_sql
+
+
+def test_documented_n_query_with_external_trials(study):
+    study.add_external_trials(7, "cluster sweep")
+    sql = ("SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT code_hash, params FROM trials)) "
+           "+ (SELECT COALESCE(SUM(n), 0) FROM external_trials)")
+    n_sql = study.ledger.con.execute(sql).fetchone()[0]
+    assert n_sql == 10
+    assert study.run({"n": [1, 2, 3]}, n_jobs=1, progress=False).honest().n_trials_raw == n_sql
+    assert "SELECT COALESCE(SUM(n), 0) FROM external_trials" in doc_text()
 
 
 def test_documented_migrations(tmp_path):

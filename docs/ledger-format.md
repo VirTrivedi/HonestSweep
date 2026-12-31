@@ -129,8 +129,8 @@ A free-text log. `ts` defaults to `CURRENT_TIMESTAMP` (UTC, `YYYY-MM-DD HH:MM:SS
 | `ts` | TEXT | When the event was logged. |
 | `message` | TEXT | Event text. |
 
-The only event written today is `study reset: history wiped`, logged by
-`Study.reset(confirm=True)`. A ledger that was never reset has an empty `events` table. Because
+Events written today: `study reset: history wiped`, logged by `Study.reset(confirm=True)`, and
+`external trials added: N (reason)`, logged by `Study.add_external_trials`. A ledger that was never reset and had no external trials added has an empty `events` table. Because
 `reset()` empties `trials` but keeps `events`, this table is how you can tell that a history was
 wiped.
 
@@ -149,11 +149,40 @@ argument, or inferred from the data's index, falling back to 252), so it reflect
 The `honestsweep report` command reads it. The ledger does not store the annualized Sharpe;
 annualize with `sharpe * sqrt(periods_per_year)`.
 
+### Table `external_trials`
+
+Trials you ran elsewhere and declared with `Study.add_external_trials(n, reason)`. They count
+toward N. The table is append-only: triggers abort every `UPDATE` and `DELETE`, a `CHECK`
+requires `n > 0` and a non-blank `reason`, and `Study.reset()` leaves it alone. (Anyone with
+write access to the file can still drop the triggers; they guard against accidents, not
+against tampering.)
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `id` | INTEGER | Primary key, `AUTOINCREMENT`. |
+| `ts` | TEXT | When the entry was added (`CURRENT_TIMESTAMP`, UTC). |
+| `n` | INTEGER | Number of extra trials. Always positive. |
+| `reason` | TEXT | Where they were run. Never blank. |
+
+### Table `annotations`
+
+Notes and tags attached to a trial with `Study.annotate()`. They live apart from `trials`, whose
+rows are never modified. Also append-only (update and delete are aborted by triggers).
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `id` | INTEGER | Primary key, `AUTOINCREMENT`. |
+| `ts` | TEXT | When the note was added (`CURRENT_TIMESTAMP`, UTC). |
+| `cache_key` | TEXT | The `cache_key` of the annotated trial. Not enforced as a foreign key: a note survives `reset()` and can point at a key that no longer exists in `trials`. |
+| `note` | TEXT | The note text. |
+| `tags` | TEXT | A JSON list of tag strings, `[]` by default. |
+
 ### Index
 
 | Index | On | Used for |
 | --- | --- | --- |
 | `ix_cache` | `trials(cache_key)` | Cache lookups before every sweep (`has_ok`). |
+| `ix_annotations_key` | `annotations(cache_key)` | Looking up the notes of a trial. |
 
 The ledger also has SQLite's own `sqlite_sequence` table, created by `AUTOINCREMENT`. There is
 no index on `(code_hash, params)`, which is what the trial count is based on, so counting trials
@@ -199,6 +228,7 @@ inspects `PRAGMA table_info(trials)` and upgrades older tables in place.
 | --- | --- | --- |
 | Initial schema, with `run_id` and `grid_pos` columns in the `CREATE TABLE` and an `ALTER TABLE ... ADD COLUMN` for ledgers that lacked them | `127076e` (MVP) | Adds any of `run_id`, `grid_pos` that are missing, as `INTEGER`. Old rows keep `NULL`. |
 | `optuna_trial` | `2e13d53` (Optuna adapter) | Adds `optuna_trial INTEGER` the same way. |
+| `external_trials` and `annotations` tables, indexes and triggers | trial annotations PR (#20) | Created with `CREATE ... IF NOT EXISTS` every time the ledger is opened, so an older ledger gains them (empty) on first open by a newer honestsweep. |
 | `sweeplab_version` renamed to `honestsweep_version` | `076b083` (project rename, in 0.1.0) | If `sweeplab_version` exists and `honestsweep_version` does not, runs `ALTER TABLE trials RENAME COLUMN sweeplab_version TO honestsweep_version`. |
 
 Practical consequences:
@@ -257,12 +287,14 @@ Not guaranteed:
 N, the trial count used for deflation, is computed from `trials` by `Results.honest()` as
 `n_trials_raw`:
 
-> the number of distinct `(code_hash, params)` pairs in the whole table.
+> the number of distinct `(code_hash, params)` pairs in the whole table, plus the sum of `n` over
+> `external_trials`.
 
 In SQL:
 
 ```sql
-SELECT COUNT(*) FROM (SELECT DISTINCT code_hash, params FROM trials);
+SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT code_hash, params FROM trials))
+     + (SELECT COALESCE(SUM(n), 0) FROM external_trials);
 ```
 
 It counts failed rows, every `data_hash` and every sweep. It does not count repeated rows for the
