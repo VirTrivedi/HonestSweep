@@ -177,3 +177,46 @@ def test_ok_row_whose_parquet_vanished_is_re_added(led):
     (led.root / "returns" / f"{KEY}.parquet").unlink()
     led.add(_row(), _ret())
     assert len(led.trials()) == 2 and led.has_ok(KEY)
+
+
+def test_row_inserted_between_seen_read_and_has_ok_is_not_duplicated(led, monkeypatch):
+    """Another process records the key after our first look but before has_ok() returns False."""
+    other = Ledger(led.root)
+    real_has_ok = led.has_ok
+    done = []
+
+    def has_ok(key):
+        if not done:
+            done.append(other.add(_row(), _ret()))
+            return False  # a stale answer, as if has_ok had looked just before the insert
+        return real_has_ok(key)
+
+    monkeypatch.setattr(led, "has_ok", has_ok)
+    rid = led.add(_row(), _ret())
+    other.close()
+    assert rid == done[0]
+    assert len(led.trials()) == 1
+
+
+def test_fresh_returns_file_waits_for_its_first_row(tmp_path):
+    """A second process opening a new study while the first is between Parquet write and row insert."""
+    Ledger(tmp_path).close()
+    (tmp_path / "returns").mkdir(exist_ok=True)
+    _ret().rename("returns").to_frame().to_parquet(tmp_path / "returns" / f"{KEY}.parquet")
+
+    def insert_later():
+        import time
+        time.sleep(0.4)
+        con = sqlite3.connect(tmp_path / "ledger.sqlite", timeout=30)
+        cols = ",".join(ledger_mod.COLUMNS)
+        row = _row()
+        con.execute(f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(ledger_mod.COLUMNS))})",
+                    [row.get(c) for c in ledger_mod.COLUMNS])
+        con.commit()
+        con.close()
+
+    t = threading.Thread(target=insert_later)
+    t.start()
+    lg = Ledger(tmp_path)  # must not raise LedgerError
+    t.join()
+    lg.close()

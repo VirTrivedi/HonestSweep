@@ -70,6 +70,20 @@ def home() -> Path:
     return Path(os.environ.get("HONESTSWEEP_HOME", ".honestsweep"))
 
 
+_FIRST_WRITE_GRACE = 3.0  # seconds a fresh returns file may exist before its first ledger row
+
+
+def _newest_age(files) -> float:
+    """Seconds since the most recently modified file changed (inf if none can be stat'ed)."""
+    ages = []
+    for f in files:
+        try:
+            ages.append(time.time() - f.stat().st_mtime)
+        except OSError:
+            pass
+    return min(ages) if ages else float("inf")
+
+
 class LedgerError(RuntimeError):
     """The ledger on disk is missing history it should have, or cannot be used as it is."""
 
@@ -143,6 +157,15 @@ class Ledger:
         if n:
             return
         orphans = list((self.root / "returns").glob("*.parquet"))
+        if orphans and not self.readonly:
+            # Another process may be recording the study's very first trial: Ledger.add writes
+            # the Parquet before the row. Give a returns file written moments ago time to get its row.
+            deadline = time.monotonic() + _FIRST_WRITE_GRACE
+            while time.monotonic() < deadline and _newest_age(orphans) < _FIRST_WRITE_GRACE:
+                time.sleep(0.05)
+                if self.con.execute("SELECT COUNT(*) FROM trials").fetchone()[0]:
+                    return
+                orphans = list((self.root / "returns").glob("*.parquet"))
         if orphans:
             self.con.close()
             raise LedgerError(
@@ -224,9 +247,12 @@ class Ledger:
         is_ok = row.get("status") == "ok" and not replace
         seen = 0  # newest ok row for this key at the time we looked
         if is_ok and returns is not None:
+            # Read `seen` BEFORE has_ok: a row another process inserts between the two reads must
+            # stay newer than `seen`, or the check inside the transaction would not notice it.
+            seen = self._ok_trial_id(key, newest=True) or 0
             if self.has_ok(key):
                 return self._ok_trial_id(key)  # already recorded: don't rewrite its Parquet
-            seen = self._ok_trial_id(key, newest=True) or 0  # ok row whose Parquet is gone: re-add
+            # else: an ok row whose Parquet is gone or unusable (or none at all): add a new one
         if returns is not None:
             self._write_returns(key, returns)
         cols = ",".join(COLUMNS)

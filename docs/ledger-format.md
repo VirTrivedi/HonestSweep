@@ -42,7 +42,7 @@ files, opening the study raises `LedgerError` instead of starting an empty study
 usual causes are a zero-byte or replaced `ledger.sqlite`, a dropped `trials` table, or a `-wal`
 file deleted after a crash (the newest rows lived only in the WAL). Restore the database (with its
 `-wal`) from a backup, or delete `returns/*.parquet` to start over on purpose. `Study.reset()`
-leaves a state that opens fine. The check cannot see a *partial* loss: if some rows survive,
+leaves a state that opens fine. One exception avoids a false alarm: `Ledger.add` writes the Parquet before the row, so a second process opening a brand-new study in that gap would see a returns file and no rows. If the newest returns file is under 3 seconds old, the check waits up to 3 seconds for the first row to appear before raising; a file that old with no row is treated as lost history. The check cannot see a *partial* loss: if some rows survive,
 orphan Parquet files are indistinguishable from the harmless ones left by a crash.
 
 **Rows with an unsafe `cache_key` are skipped, not fatal.** A row whose `cache_key` is not a
