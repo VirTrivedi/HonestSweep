@@ -10,6 +10,8 @@ Daily U.S. dollars per one euro spot exchange rate (noon buying rates in New Yor
 - Exact URL: <https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXUSEU>
   (series page: <https://fred.stlouisfed.org/series/DEXUSEU>)
 - Retrieved: 2026-12-29.
+- Citation: FRED asks that this series be cited when used; please keep the citation below with any copy
+  of the data.
 - Terms: FRED labels this series "Public Domain: Citation Requested". Suggested citation:
   Board of Governors of the Federal Reserve System (US), U.S. Dollars to Euro Spot Exchange
   Rate [DEXUSEU], retrieved from FRED, Federal Reserve Bank of St. Louis;

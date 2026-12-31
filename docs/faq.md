@@ -81,7 +81,7 @@ with a default integer index, but a timestamp-indexed Series is the contract and
 sensible annualization and for aligning trials in PBO.
 
 **Where is the real-data example?** Section 9 of the [flagship notebook][nb] runs the same
-240-configuration sweep on daily USD per EUR rates (FRED `DEXUSEU`, public domain), bundled as a
+240-configuration sweep on daily USD per EUR rates (FRED `DEXUSEU`, public domain, citation requested), bundled as a
 small CSV in `examples/data/` with its source and terms in `examples/data/README.md`.
 
 [nb]: https://github.com/VirTrivedi/honestsweep/blob/main/examples/flagship_null_momentum.ipynb
