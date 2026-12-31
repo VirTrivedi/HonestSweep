@@ -214,6 +214,15 @@ new study), honestsweep retries up to 50 times with a growing sleep of 0.1 s upw
 giving up. Each write is its own transaction. Readers do not block writers in WAL mode, so
 reading a ledger while a sweep runs is safe.
 
+**Read-only storage.** If the study folder or `ledger.sqlite` is not writable (an archive, a
+read-only mount), honestsweep opens the database with SQLite's `immutable=1`, so `ls`, `show`,
+`export`, `report` and `Results` work. `mode=ro` is not enough: a WAL database needs to create
+its `-shm` file. Because `immutable=1` skips locking and ignores the WAL, the open is refused
+(`LedgerError`) when a non-empty `-wal` file exists; open the study once on writable storage, or
+copy it there, to merge the log. Anything that writes (`run` on uncached configs, annotations,
+external trials) raises `PermissionError` naming the ledger. Do not mount a ledger read-only
+while another process is still writing to it.
+
 ## Parquet returns files
 
 Each `ok` trial has one file, `returns/<cache_key>.parquet`, where `<cache_key>` is the full

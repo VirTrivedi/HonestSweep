@@ -493,26 +493,35 @@ def test_new_study_in_read_only_home_is_a_clean_error(tmp_path, monkeypatch):
 
 @posix_only
 @not_root
-@pytest.mark.xfail(strict=True, reason=(
-    "Opening an existing ledger on read-only storage fails inside Ledger.__init__ (PRAGMA "
-    "journal_mode / CREATE IF NOT EXISTS need a write) with sqlite's bare 'attempt to write a "
-    "readonly database': no path, no hint, and ls/show/report cannot be used on an archived study."))
-def test_existing_ledger_in_read_only_directory_gives_actionable_error_or_reads(root):
-    """Want: reading a read-only ledger works, or the error names the path / says read-only."""
+def test_existing_ledger_in_read_only_directory_can_be_read(root):
+    """An archived study on read-only storage opens (immutable) for ls/show/report; writes fail clearly."""
     for p in (root, root / "returns"):
         p.chmod(0o500)
     db_of(root).chmod(0o400)
     try:
-        try:
-            s = hs.Study.open("t", data=make_data(), root=root)
-            assert len(s.trials()) == N_CFG
-        except Exception as e:  # noqa: BLE001
-            msg = str(e).lower()
-            assert str(root).lower() in msg or "read-only" in msg or "read only" in msg, \
-                f"{type(e).__name__}: {e}"
+        s = open_study(root)
+        assert s.ledger.readonly and len(s.trials()) == N_CFG
+        assert Results(s, 252).honest().n_trials_raw == N_CFG
+        with pytest.raises(PermissionError, match="read-only"):
+            s.run({"lookback": [7], "hold": [1]}, n_jobs=1, progress=False)
+        with pytest.raises(PermissionError, match="read-only"):
+            s.add_external_trials(3, "elsewhere")
+        s.ledger.close()
     finally:
         for p in (root, root / "returns"):
             p.chmod(0o700)
+        db_of(root).chmod(0o600)
+
+
+@posix_only
+@not_root
+def test_read_only_ledger_with_unmerged_wal_is_refused(root):
+    Path(str(db_of(root)) + "-wal").write_bytes(b"x" * 64)   # rows could be hiding in here
+    db_of(root).chmod(0o400)
+    try:
+        with pytest.raises(LedgerError, match="write-ahead log"):
+            hs.Study.open("t", data=make_data(), root=root)
+    finally:
         db_of(root).chmod(0o600)
 
 

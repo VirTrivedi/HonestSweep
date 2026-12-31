@@ -6,6 +6,7 @@ import re
 import sqlite3
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pandas as pd
 import pyarrow as pa
@@ -68,11 +69,21 @@ class LedgerError(RuntimeError):
     """The ledger on disk is missing history it should have, or cannot be used as it is."""
 
 
+def _can_write(root: Path) -> bool:
+    db = root / "ledger.sqlite"
+    return os.access(root, os.W_OK) and (not db.exists() or os.access(db, os.W_OK))
+
+
 class Ledger:
     def __init__(self, root: Path):
         self.root = Path(root)
-        (self.root / "returns").mkdir(parents=True, exist_ok=True)
         self.db_path = self.root / "ledger.sqlite"
+        self.readonly = self.db_path.exists() and not _can_write(self.root)
+        if self.readonly:
+            self._open_readonly()
+            self._check_not_emptied()
+            return
+        (self.root / "returns").mkdir(parents=True, exist_ok=True)
         self.con = sqlite3.connect(self.db_path, timeout=30)
         # Several processes may create a brand-new study at once; first-time setup can
         # raise "database is locked" despite the timeout, so retry it.
@@ -95,6 +106,23 @@ class Ledger:
                     raise
                 time.sleep(0.1 + 0.05 * attempt)
         self._check_not_emptied()
+
+    def _open_readonly(self) -> None:
+        """Open an existing ledger on read-only storage (an archive, a read-only mount).
+
+        SQLite cannot open a WAL database with mode=ro unless it can create the -shm file, so
+        use immutable=1. That is only safe when nothing can still be in the WAL, hence the
+        check below: a non-empty -wal file means unmerged rows, and we refuse rather than
+        silently read a stale snapshot.
+        """
+        wal = Path(str(self.db_path) + "-wal")
+        if wal.exists() and wal.stat().st_size > 0:
+            raise LedgerError(
+                f"ledger {self.db_path} is read-only but has an unmerged write-ahead log "
+                f"({wal.name}); open it once on writable storage (or copy the folder somewhere "
+                "writable) so the log is merged into ledger.sqlite")
+        uri = f"file:{quote(self.db_path.resolve().as_posix())}?immutable=1"
+        self.con = sqlite3.connect(uri, uri=True)
 
     def _check_not_emptied(self) -> None:
         """Returns files with no trial rows at all mean the history was lost, not that the study is new.
@@ -119,7 +147,12 @@ class Ledger:
                 "(with its -wal file) from a backup, or delete returns/*.parquet to start the "
                 "study from scratch.")
 
+    def _writable(self) -> None:
+        if self.readonly:
+            raise PermissionError(f"ledger {self.db_path} is on read-only storage; it cannot be written")
+
     def set_meta(self, key: str, value) -> None:
+        self._writable()
         with self.con:
             self.con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                              (key, str(value)))
@@ -137,6 +170,7 @@ class Ledger:
 
     def add(self, row: dict, returns: pd.Series | None = None) -> int:
         """Write returns first, then the ledger row, so an ok row always has its Parquet."""
+        self._writable()
         if returns is not None:
             returns.rename("returns").to_frame().to_parquet(self._returns_path(row["cache_key"]))
         cols = ",".join(COLUMNS)
@@ -157,6 +191,7 @@ class Ledger:
             "(SELECT COALESCE(SUM(n), 0) FROM external_trials) FROM trials").fetchone())
 
     def add_external(self, n: int, reason: str) -> int:
+        self._writable()
         with self.con:
             cur = self.con.execute("INSERT INTO external_trials (n, reason) VALUES (?, ?)", (n, reason))
         return cur.lastrowid
@@ -169,6 +204,7 @@ class Ledger:
 
     def add_annotation(self, cache_key: str, note: str, tags: list[str]) -> int:
         import json
+        self._writable()
         with self.con:
             cur = self.con.execute("INSERT INTO annotations (cache_key, note, tags) VALUES (?, ?, ?)",
                                    (cache_key, note, json.dumps(tags)))
@@ -218,6 +254,7 @@ class Ledger:
         return pd.read_sql_query("SELECT * FROM trials ORDER BY trial_id", self.con)
 
     def log_event(self, message: str) -> None:
+        self._writable()
         with self.con:
             self.con.execute("INSERT INTO events (message) VALUES (?)", (message,))
 
