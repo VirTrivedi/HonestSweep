@@ -53,6 +53,9 @@ pip install -e ".[docs]"
 mkdocs build --strict
 ```
 
+Optionally, install [pre-commit](https://pre-commit.com) yourself (it is not a project
+dependency) and run `pre-commit install` to run the same `ruff check` before each commit.
+
 ## How the stats are tested
 
 `honestsweep.stats` is checked in three ways:
