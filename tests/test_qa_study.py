@@ -16,7 +16,7 @@ from tests.helpers import store
 from tests.helpers.study import mk, run
 
 REPO = Path(__file__).resolve().parents[1]
-ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO / "src"), str(REPO)]), "LOKY_MAX_CPU_COUNT": "2"}
+ENV = {**os.environ, "PYTHONPATH": str(REPO), "LOKY_MAX_CPU_COUNT": "2"}
 
 
 def run_py(code, tmp_path, env=None, timeout=120, name="script.py"):

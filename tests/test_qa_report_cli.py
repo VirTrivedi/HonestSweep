@@ -14,7 +14,7 @@ from tests.helpers.study import mk, run
 from tests.helpers.subprocess import run_cli, run_py
 
 REPO = Path(__file__).resolve().parents[1]
-ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO / "src"), str(REPO)]), "LOKY_MAX_CPU_COUNT": "2"}
+ENV = {**os.environ, "PYTHONPATH": str(REPO), "LOKY_MAX_CPU_COUNT": "2"}
 
 
 class Tags(HTMLParser):
