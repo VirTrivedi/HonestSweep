@@ -285,6 +285,40 @@ def test_deleted_returns_file_fails_loudly_without_rerun(root):
         Results(s, 252).honest()
 
 
+def _insert_foreign_row(root: Path, key) -> None:
+    """Copy the first ok row under another cache_key and params, like a row merged from another ledger."""
+    c = sqlite3.connect(db_of(root))
+    cols = ",".join(ledger_mod.COLUMNS)
+    row = dict(zip(ledger_mod.COLUMNS, c.execute(f"SELECT {cols} FROM trials WHERE status='ok'").fetchone()))
+    row.update(cache_key=key, params='{"lookback": 99, "hold": 99}')
+    c.execute(f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(row))})", list(row.values()))
+    c.commit()
+    c.close()
+
+
+@pytest.mark.parametrize("key", ["../../etc/passwd", "a/b", "x" * 200, ""])
+def test_unsafe_cache_key_row_is_skipped_with_a_warning_not_fatal(root, key, tmp_path):
+    _insert_foreign_row(root, key)
+    res = Results(open_study(root), 252)
+    with pytest.warns(UserWarning, match="invalid cache_key"):
+        h = res.honest()
+    assert h.n_trials_ok == N_CFG and h.n_trials_raw == N_CFG + 1   # skipped for results, still in N
+    assert any("invalid cache_key" in f for f in h.flags)
+    assert len(res.returns_matrix().columns) == N_CFG
+    assert len(res.trials) == N_CFG
+    assert res.report(str(tmp_path / "r.html"))
+
+
+def test_unsafe_cache_key_warns_once_per_key(root):
+    _insert_foreign_row(root, "../x")
+    res = Results(open_study(root), 252)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        res.trials, res.trials  # noqa: B018
+        res.ok()
+    assert len([x for x in w if "invalid cache_key" in str(x.message)]) == 1
+
+
 # ---------------------------------------------------------------------------------------------
 # 3. SQLite file damage
 # ---------------------------------------------------------------------------------------------

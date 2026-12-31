@@ -45,6 +45,11 @@ file deleted after a crash (the newest rows lived only in the WAL). Restore the 
 leaves a state that opens fine. The check cannot see a *partial* loss: if some rows survive,
 orphan Parquet files are indistinguishable from the harmless ones left by a crash.
 
+**Rows with an unsafe `cache_key` are skipped, not fatal.** A row whose `cache_key` is not a
+short `[A-Za-z0-9_-]` token (possible in a merged or shared ledger) cannot name a returns file.
+`Results` ignores such a row with a `UserWarning` and a flag in `honest().flags`; the row still
+counts toward raw N, so the skip can only make the verdict more conservative.
+
 ## SQLite database
 
 `ledger.sqlite` has three tables and one index.
