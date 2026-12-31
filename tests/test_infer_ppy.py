@@ -36,7 +36,11 @@ def test_known_frequencies(freq, expected):
 
 @pytest.mark.parametrize("freq", ["ME", "QE", "YE"])
 def test_period_end_aliases(freq):
-    assert _infer_ppy(_range(freq)) == {"ME": 12, "QE": 4, "YE": 1}[freq]
+    try:
+        idx = pd.date_range("2020-01-03", periods=40, freq=freq)
+    except ValueError:  # ME/QE/YE need pandas >= 2.2 (the test builds the index, not honestsweep)
+        pytest.skip(f"pandas {pd.__version__} has no {freq!r} alias")
+    assert _infer_ppy(idx) == {"ME": 12, "QE": 4, "YE": 1}[freq]
 
 
 def test_irregular_falls_back_to_density():
