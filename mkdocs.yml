@@ -38,6 +38,7 @@ nav:
   - API reference: api.md
   - FAQ and limitations: faq.md
   - Security audit: security-audit.md
+  - Recipes: recipes.md
 
 markdown_extensions:
   - admonition
