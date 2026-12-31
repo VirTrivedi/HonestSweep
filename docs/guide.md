@@ -108,6 +108,12 @@ Each configuration has a cache key, the SHA-256 of the code hash, the data hash 
 canonical parameters. Before running, honestsweep skips any configuration that already has an
 `ok` trial and loads its stored returns.
 
+Parameter values must have a stable canonical form. A value whose repr embeds a memory address
+(`<Foo object at 0x7f...>`, a function, a lambda) would give a different cache key in every
+process and add phantom trials, so `study.run` raises a `ValueError` naming the parameter.
+Pass a string, number or enum member instead (or give the class a stable `__repr__`). Sets of
+strings are sorted before hashing.
+
 - **Resume.** If a sweep is interrupted (Ctrl-C, crash, closed laptop), run `study.run` again
   with the same grid. Only the unfinished configurations execute. Results are written by the
   parent process only, one trial at a time, so an interruption loses at most the trials in
