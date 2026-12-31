@@ -8,6 +8,7 @@ import math
 import sys
 from pathlib import Path
 
+from . import __version__
 from .ledger import home
 from .study import Study
 
@@ -68,6 +69,7 @@ def _write_bytes_stdout(data: bytes) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="honestsweep")
+    ap.add_argument("--version", action="version", version=f"honestsweep {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ls")
     sh = sub.add_parser("show"); sh.add_argument("study")
