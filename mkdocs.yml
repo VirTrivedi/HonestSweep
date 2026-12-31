@@ -31,6 +31,7 @@ theme:
 
 nav:
   - Home: index.md
+  - Tutorial: tutorial.md
   - User guide: guide.md
   - How the statistics work: statistics.md
   - What counts as a trial: concepts.md
@@ -39,7 +40,10 @@ nav:
   - FAQ and limitations: faq.md
   - Security audit: security-audit.md
   - Recipes: recipes.md
+  - Ledger format: ledger-format.md
   - Troubleshooting: troubleshooting.md
+  - Contributing:
+      - Architecture: architecture.md
 
 markdown_extensions:
   - admonition
