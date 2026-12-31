@@ -151,6 +151,10 @@ class Results:
         mt = st.mintrl(sr, skew, kurt)
 
         flags = []
+        undefined = not np.isfinite(dsr_raw) or (pbo is not None and not np.isfinite(pbo))
+        if undefined:
+            flags.append("deflated Sharpe probability or PBO is undefined (NaN): "
+                         "returns contain non-finite values or degenerate statistics")
         if dsr_raw < 0.95:
             flags.append(f"deflated Sharpe probability {dsr_raw:.2f} < 0.95 at N={n_raw}")
         if pbo is not None and pbo > 0.5:
@@ -164,7 +168,8 @@ class Results:
                    + (f" ({n_ext} run externally)" if n_ext else "") + "; "
                    f"deflated Sharpe probability {dsr_raw:.2f}"
                    + (f"; probability of backtest overfitting {pbo:.2f}" if pbo is not None else "")
-                   + ": " + ("likely overfit" if (dsr_raw < 0.95 or (pbo or 0) > 0.5)
+                   + ": " + ("undefined (non-finite statistics)" if undefined
+                             else "likely overfit" if (dsr_raw < 0.95 or (pbo or 0) > 0.5)
                              else "survives deflation"))
         self._honest = Honest(
             best_params=best["params"], best_sharpe=sr, best_sharpe_ann=best["sharpe_annualized"],
