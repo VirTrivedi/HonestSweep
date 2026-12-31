@@ -29,6 +29,8 @@ ruff check src tests examples
 python -m pytest -q -p no:cacheprovider
 ```
 
+To see test coverage locally, run `python -m pytest -q --cov --cov-report=term-missing`.
+
 The full suite takes a couple of minutes: it includes concurrency tests (several writer
 processes on one ledger) and a kill-mid-sweep resume test, which is skipped on Windows.
 CI runs both commands on Linux, macOS and Windows for Python 3.11, 3.12 and 3.13.
