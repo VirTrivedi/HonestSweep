@@ -195,16 +195,20 @@ class Study:
             p.unlink()
 
     # -- running ---------------------------------------------------------------
-    def run(self, grid, backend: str = "local", n_jobs: int = -1, periods_per_year: int | None = None,
+    def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
             force: bool = False, progress: bool = True, timeout: float | None = None,
             ray_address: str | None = None, sampler=None, n_trials: int | None = None) -> Results:
         if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
-            if backend != "local" or timeout is not None:
-                raise ValueError("sampler= runs trials one at a time on the local backend; "
-                                 "backend/timeout options are not supported with it yet")
+            if backend != "local":
+                raise ValueError(
+                    f"sampler= only supports backend='local' (got {backend!r}): the Optuna adapter "
+                    "asks and tells trials from this process. For parallelism use n_jobs=N with "
+                    "the local backend; for a time limit use timeout=SECONDS.")
             from .adapters.optuna import run_optuna
             return run_optuna(self, sampler, grid, n_trials, periods_per_year=periods_per_year,
-                              force=force, progress=progress)
+                              force=force, progress=progress, n_jobs=n_jobs, timeout=timeout)
+        if n_jobs is None:
+            n_jobs = -1
         if self._fn is None:
             raise RuntimeError("register a strategy with @study.strategy first")
         if self.data is None:
