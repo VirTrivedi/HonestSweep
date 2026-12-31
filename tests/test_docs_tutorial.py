@@ -68,7 +68,8 @@ def norm(text: str) -> list[str]:
 
 def _env(tmp_path: Path) -> dict:
     return {**os.environ, "HONESTSWEEP_HOME": str(tmp_path / "home"), "PYTHONHASHSEED": "0",
-            "LOKY_MAX_CPU_COUNT": "2"}
+            "LOKY_MAX_CPU_COUNT": "2",
+            "HONESTSWEEP_PROGRESS": "1"}  # a terminal shows the bar; subprocess stderr is a pipe
 
 
 def _workdir(tmp_path: Path) -> Path:
