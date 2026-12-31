@@ -68,7 +68,8 @@ Trials are not independent: neighbouring parameter values trade almost the same 
 adaptive searches concentrate near earlier winners. Counting 240 correlated configurations as 240
 independent bets over-penalizes the winner. honestsweep estimates the effective \(N\) two ways.
 
-**Clustering (main method).** Following the approach of López de Prado and Lewis (2019), the
+**Clustering (main method, an ONC-style approximation).** Inspired by the optimal number of
+clusters (ONC) algorithm of López de Prado and Lewis (2019), the
 correlation matrix \(\rho\) of the trial return series is turned into a distance
 \(d_{ij} = \sqrt{(1-\rho_{ij})/2}\). K-means is run on the rows of the distance matrix for each
 \(k\) from 2 up to \(\min(N-1, \max(2, N/2), 50)\), and \(k\) is chosen by the silhouette score.
@@ -79,9 +80,38 @@ members' return series, and \(V\) is the variance of the representatives' Sharpe
 assigned to the cluster whose mean series they correlate with most.
 
 !!! note "How close is this to the paper?"
-    This is a simplified, ONC-style procedure (k-means with silhouette selection), not a
-    line-by-line implementation of the full optimal number of clusters algorithm in the paper
-    (which includes a recursive refinement step). Treat it as an estimate.
+    This is an **ONC-style approximation, not the published ONC algorithm.** It was compared
+    against the working-paper version of López de Prado and Lewis (SSRN 3167017, Nov 2018,
+    Section 8.1 and Appendix A.1-A.2); the journal version was not available for comparison.
+
+    What matches: the distance \(d_{ij}=\sqrt{(1-\rho_{ij})/2}\); k-means run on the rows of
+    that matrix (the paper's "distance of distances"); a search over \(k\) with a silhouette-based
+    score; the number of clusters is the count of effectively independent trials.
+
+    What differs:
+
+    - **Quality score.** The paper picks \(k\) by the silhouette *t-value* (mean divided by
+      standard deviation of the per-item silhouettes). honestsweep uses the mean silhouette.
+    - **Restarts.** The paper repeats k-means 10 times per \(k\) with a single initialization
+      each; honestsweep uses `n_init=3` and one seed.
+    - **Range of k.** The paper searches \(k = 2 \ldots N-1\). honestsweep stops at
+      \(\min(N-1, \max(2, N/2), 50)\), so it can never report more than 50 clusters.
+    - **No recursive refinement.** The paper re-clusters below-average-quality clusters and keeps
+      the result only if quality improves. honestsweep does not.
+    - **Single-cluster rule.** honestsweep treats all-pairwise-correlation above 0.95 as one
+      cluster and the paper has no such rule (the silhouette search starts at \(k=2\)).
+    - **Large N.** Above 2000 trials honestsweep clusters a sample and assigns the rest; the
+      paper does not.
+    - **Cluster series and variance.** The paper aggregates each cluster with minimum-variance
+      weights and annualizes each cluster's Sharpe using its trading frequency before taking
+      the variance (Section 8.2). honestsweep uses equal weights and per-period Sharpes.
+
+    The paper reports Monte Carlo recovery of the true block count on random block-correlation
+    matrices (Section 9). honestsweep has **not** reproduced those experiments or their numbers.
+    A reference port of the paper's Appendix algorithm, `honestsweep.stats.effective_n.onc_clusters`,
+    is included for comparison only; `honest()` does not use it. On clean synthetic blocks both
+    recover the true count in the tests; on very noisy blocks they can disagree and neither is
+    reliable. Treat the effective N as an estimate.
 
 **Simple fallback (also reported).**
 
@@ -94,6 +124,8 @@ with \(\bar\rho\) the mean off-diagonal correlation, clipped to \([1, N]\). This
 the [FAQ](faq.md#effective-n-fallback-formula). It is not used for any DSR number.
 
 `honestsweep.stats.effective_n_clustering`, `cluster_representatives`, `effective_n_fallback`.
+The comparison helper `onc_clusters` lives in `honestsweep.stats.effective_n` and is not part of
+the public `honestsweep.stats` namespace.
 
 ## Probability of backtest overfitting (CSCV)
 
@@ -159,6 +191,6 @@ listed below is cited as the motivation for logging every trial so that search e
 - Bailey, D., Borwein, J., López de Prado, M. and Zhu, Q. (2017). The Probability of Backtest
   Overfitting. *Journal of Computational Finance*. (CSCV, PBO)
 - López de Prado, M. and Lewis, M. (2019). Detection of false investment strategies using
-  unsupervised learning methods. *Quantitative Finance* 19(9). (effective number of trials)
+  unsupervised learning methods. *Quantitative Finance* 19(9). (effective number of trials; the clustering here is an approximation of their ONC algorithm)
 - arXiv 2608.27734 (2026). Search-aware evaluation of strategy discovery. (motivation for logging
   every trial)
