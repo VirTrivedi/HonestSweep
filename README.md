@@ -36,7 +36,7 @@ if __name__ == "__main__":                  # required in scripts on macOS/Windo
     res.report("report.html")               # self-contained HTML report
 ```
 
-Save this as a script (strategies are hashed from their source, so `python -c` will not work). Put `study.run(...)` under an `if __name__ == "__main__":` guard when you run a script. The
+Put `study.run(...)` under an `if __name__ == "__main__":` guard when you run a script. The
 default local backend uses worker processes, which on macOS and Windows re-import your script;
 without the guard you get a `RuntimeError` ("A worker process died...") instead of results. In a
 notebook or REPL no guard is needed.
