@@ -254,9 +254,16 @@ sortable table of all trials with code versions seen.
 ```bash
 honestsweep ls                                   # studies under $HONESTSWEEP_HOME (or ./.honestsweep), with trial counts
 honestsweep show momentum                        # ledger rows, distinct trials, failures, code versions, last 10 rows
+honestsweep show momentum --json                 # the honest() statistics as JSON
+honestsweep export momentum --format csv --out runs/momentum.csv   # every ledger row, failed trials included
 honestsweep report momentum -o report.html       # write the report from the ledger alone
 ```
 
 The CLI reads the ledger and the stored returns, so it works without your data or code. For
 `report`, it uses the data hash of the latest successful trial, so a study that has seen several
 datasets is reported on its most recent one.
+
+`export` writes every ledger row (failed trials too) as CSV or JSON, to stdout by default or to
+`--out PATH` (missing parent folders are created). Output is always UTF-8. In JSON, `params` is
+a JSON object and missing values are `null`; in CSV, `params` is the ledger's JSON text. `show
+--json` uses the same data hash as `report` and exits 1 if there are no successful trials.
