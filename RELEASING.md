@@ -27,7 +27,7 @@ GitHub Release whose notes are the tag's `CHANGELOG.md` section (`.github/script
 
 - [ ] `CI` is green on the `main` commit you will tag (Actions tab, or
       `gh run list --branch main --workflow CI --limit 3`). CI runs ruff and pytest on
-      Linux/macOS/Windows with Python 3.11, 3.12 and 3.13, plus a real-Ray job.
+      Linux (3.11 to 3.14), macOS and Windows (3.11 and 3.14) on pull requests, a reduced matrix on `main` pushes, the full OS x Python matrix weekly, plus a real-Ray job.
 - [ ] The `Docs` workflow is green on `main`, or locally: `pip install ".[docs]" && mkdocs build --strict`.
 - [ ] `CHANGELOG.md`: move the Unreleased notes under a new `## [X.Y.Z] - YYYY-MM-DD` heading
       with the real release date. The section must exist and be non-empty: it becomes the GitHub
