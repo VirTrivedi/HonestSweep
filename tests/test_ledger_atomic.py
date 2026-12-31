@@ -94,6 +94,16 @@ def test_second_ok_row_for_same_key_is_not_inserted(led):
     assert len(led.trials()) == 1
 
 
+def test_replace_appends_ok_row_and_overwrites_parquet(led):
+    """A forced rerun (replace=True) bypasses the one-ok-row guard: new row, new Parquet."""
+    a = led.add(_row(sharpe=1.0), pd.Series([0.1, 0.2, 0.3]))
+    b = led.add(_row(sharpe=2.0), pd.Series([0.5, 0.6, 0.7]), replace=True)
+    assert b > a
+    assert len(led.trials()) == 2
+    assert led.load_returns(KEY).tolist() == [0.5, 0.6, 0.7]
+    assert led.has_ok(KEY)
+
+
 def test_guard_inside_transaction_blocks_stale_precheck(led, monkeypatch):
     """Another process inserts after our has_ok() pre-check but before our transaction."""
     other = Ledger(led.root)

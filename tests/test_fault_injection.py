@@ -129,12 +129,12 @@ CHILD = textwrap.dedent("""
         local.evaluate = evaluate
     else:                                        # killed inside the ledger write path
         real_add = L.Ledger.add
-        def add(self, row, returns=None):
+        def add(self, row, returns=None, **kw):
             if returns is None:
-                return real_add(self, row, returns)
+                return real_add(self, row, returns, **kw)
             calls["i"] += 1
             if calls["i"] != n:
-                return real_add(self, row, returns)
+                return real_add(self, row, returns, **kw)
             path = self._returns_path(row["cache_key"])
             frame = returns.rename("returns").to_frame()
             if mode == "mid_parquet":            # half of the file reaches disk

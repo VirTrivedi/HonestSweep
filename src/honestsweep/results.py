@@ -149,7 +149,9 @@ class Results:
         return pd.concat(cols, axis=1, join="inner").dropna()
 
     def best(self) -> dict:
-        ok = self.ok()
+        return self._best_of(self.ok())
+
+    def _best_of(self, ok: pd.DataFrame) -> dict:
         if ok.empty:
             raise ValueError("no successful trials")
         row = ok.loc[ok["sharpe"].idxmax()]
@@ -160,9 +162,11 @@ class Results:
     def best_returns(self) -> pd.Series:
         return self.study.ledger.load_returns(self.best()["cache_key"])
 
-    def _autocorrelation(self) -> tuple[float | None, float | None]:
-        """(lag-1 autocorrelation, 20-lag VIF) of the best trial's returns; None where undefined."""
-        r = self.best_returns().to_numpy(dtype=float)
+    def _autocorrelation(self, cache_key: str | None = None) -> tuple[float | None, float | None]:
+        """(lag-1 autocorrelation, 20-lag VIF) of the given trial's returns; None where undefined."""
+        if cache_key is None:
+            cache_key = self.best()["cache_key"]
+        r = self.study.ledger.load_returns(cache_key).to_numpy(dtype=float)
         ac1, vif = st.lag1_autocorr(r), st.autocorr_vif(r)
         return (None if np.isnan(ac1) else float(ac1)), (None if np.isnan(vif) else float(vif))
 
@@ -178,7 +182,7 @@ class Results:
         ok = self.ok()
         if ok.empty:
             raise ValueError("no successful trials")
-        best = self.best()
+        best = self._best_of(ok)  # same snapshot as `ok`: a concurrent writer cannot split them
         brow = ok[ok["cache_key"] == best["cache_key"]].iloc[0]
         sr, T = best["sharpe"], int(brow["n_obs"])
         skew, kurt = float(brow["skew"]), float(brow["kurtosis"])
@@ -204,7 +208,7 @@ class Results:
         dsr_eff = st.dsr(sr, T, skew, kurt, n_eff, var_eff) if n_eff else None
         mt = st.mintrl(sr, skew, kurt)
 
-        ac1, vif = self._autocorrelation()
+        ac1, vif = self._autocorrelation(best["cache_key"])
         flags = []
         undefined = not np.isfinite(dsr_raw) or (pbo is not None and not np.isfinite(pbo))
         if undefined:

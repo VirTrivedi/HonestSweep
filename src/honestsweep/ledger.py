@@ -211,15 +211,17 @@ class Ledger:
             with contextlib.suppress(OSError):
                 tmp.unlink()
 
-    def add(self, row: dict, returns: pd.Series | None = None) -> int:
+    def add(self, row: dict, returns: pd.Series | None = None, replace: bool = False) -> int:
         """Write returns first, then the ledger row, so an ok row always has its Parquet.
 
         At most one ``ok`` row is kept per cache_key: if another process already recorded one
         (two sweeps of the same grid raced), nothing is inserted and that row's id is returned.
+        ``replace=True`` (a forced rerun) skips that guard: a new ok row is appended and the
+        Parquet is overwritten, and the latest ok row wins on read.
         """
         self._writable()
         key = row["cache_key"]
-        is_ok = row.get("status") == "ok"
+        is_ok = row.get("status") == "ok" and not replace
         seen = 0  # newest ok row for this key at the time we looked
         if is_ok and returns is not None:
             if self.has_ok(key):
@@ -252,6 +254,7 @@ class Ledger:
         floored at the highest run_id already in ``trials`` so older ledgers carry on from
         where they were. Reserving is permanent: a sweep that records no rows leaves a gap.
         """
+        self._writable()
         with self._write_txn():
             r = self.con.execute("SELECT value FROM meta WHERE key='last_run_id'").fetchone()
             top = self.con.execute("SELECT COALESCE(MAX(run_id), 0) FROM trials").fetchone()[0]

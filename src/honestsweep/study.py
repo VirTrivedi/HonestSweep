@@ -312,7 +312,7 @@ class Study:
                         # a forced rerun of an ok config appends a new ok row and overwrites
                         # the Parquet: the latest ok row wins on read. N is unchanged, it
                         # counts distinct (code_hash, params).
-                        self.ledger.add(row, ret)
+                        self.ledger.add(row, ret, replace=force)
                         done += 1
                 bar.set_postfix(done=done, cached=cached, failed=failed)
                 bar.update(1)
