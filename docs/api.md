@@ -3,7 +3,7 @@
 Hand-written reference for the public API. Everything here is importable from `honestsweep` or
 `honestsweep.stats`.
 
-`honestsweep.__version__` is the installed version string (`"0.2.0"`).
+`honestsweep.__version__` is the installed version string (`"0.2.1"`).
 
 ## `honestsweep.Study`
 

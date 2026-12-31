@@ -160,7 +160,7 @@ def _main(argv=None) -> int:
             from .results import Results, autocorr_message
             from .stats.core import AUTOCORR_VIF_FLAG
             s._data_hash = ok.iloc[-1]["data_hash"]
-            ac1, vif = Results(s, int(s.ledger.get_meta("periods_per_year", 252)))._autocorrelation()
+            ac1, vif = Results(s, _ledger_ppy(s))._autocorrelation()
             if vif is not None and vif > AUTOCORR_VIF_FLAG:
                 print(autocorr_message(ac1, vif))
         return 0
