@@ -53,8 +53,8 @@ ones included. Editing strategy logic creates new trials; comments, docstrings, 
 renaming the function do not.
 The `code_hash` depends on the Python minor version (it is built from `ast.dump`), so running
 an existing study under a different minor re-runs trials and inflates N. Keep a study on the
-interpreter that created it; details in
-[`design/code-hash-versioning.md`](design/code-hash-versioning.md).
+interpreter that created it; see
+[Python or pandas version changed](docs/troubleshooting.md#python-or-pandas-version-changed).
 
 ## Learn more
 
