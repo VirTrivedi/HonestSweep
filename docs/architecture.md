@@ -120,8 +120,8 @@ returns/<cache_key>.parquet   one column, "returns", per ok trial
 ```
 
 Tables: `trials` (one row per recorded run of a config; columns listed in `ledger.COLUMNS`
-plus the autoincrement `trial_id`), `events` (free-text log; only `reset()` writes to it), and
-`meta` (key/value; `periods_per_year` and `last_run_id`).
+plus the autoincrement `trial_id`), `events` (free-text log; written by `reset()`, external trials and runs under a changed environment), and
+`meta` (key/value; `periods_per_year`, `last_run_id` and the `env_*` keys recording the Python, pandas, numpy and honestsweep versions that created the study).
 
 Invariants, and where each is enforced:
 

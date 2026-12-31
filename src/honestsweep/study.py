@@ -5,6 +5,7 @@ import os
 import platform
 import socket
 import sys
+import warnings
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -94,6 +95,9 @@ def _resolve_progress(progress: bool | None) -> bool:
         return False
 
 
+_WARNED: set = set()  # (ledger folder, message) pairs already warned about in this process
+
+
 class Study:
     def __init__(self, name: str, data=None, root: str | Path | None = None):
         if root is None:
@@ -102,6 +106,11 @@ class Study:
         self.data = data
         self.root = Path(root) if root else home() / name
         self.ledger = Ledger(self.root)
+        msg = self.ledger.env_warning()
+        if msg and (str(self.root.resolve()), msg) not in _WARNED:
+            _WARNED.add((str(self.root.resolve()), msg))
+            warnings.warn(f"study {name!r}: {msg} (see docs/troubleshooting.md, 'Python or pandas "
+                          "version changed')", UserWarning, stacklevel=2)
         self._fn: Callable | None = None
         self._code_hash: str | None = None
         self._data_hash = data_hash(data) if data is not None else None
@@ -219,6 +228,7 @@ class Study:
         self.ledger.log_event("study reset: history wiped")
         with self.ledger.con:
             self.ledger.con.execute("DELETE FROM trials")
+        self.ledger.forget_env()  # the next run records a fresh baseline
         for p in (self.root / "returns").glob("*.parquet"):
             p.unlink()
         for p in (self.root / "returns").glob(".*.tmp"):  # leftovers of an interrupted write
@@ -263,6 +273,9 @@ class Study:
                 todo.append((i, p))
         failed = done = 0
         run_id = _run_id if _run_id is not None else self.ledger.next_run_id()
+        self.ledger.record_env()
+        if (msg := self.ledger.env_warning()) and todo:
+            self.ledger.log_event(f"run {run_id}: {msg}")
         bar = tqdm(total=len(configs), disable=not progress, desc=self.name, file=sys.stderr)
         bar.update(cached)
         results = None

@@ -5,6 +5,7 @@ import contextlib
 import os
 import re
 import sqlite3
+import sys
 import time
 import uuid
 from contextlib import contextmanager
@@ -339,3 +340,58 @@ class Ledger:
 
     def close(self):
         self.con.close()
+
+    # -- environment record (append-only: written once, when the ledger gets its first trial) --
+    def record_env(self) -> None:
+        """Remember which Python / pandas / numpy / honestsweep wrote this study.
+
+        Only a ledger with no trials yet records anything, and a key is never overwritten, so
+        ledgers from before this existed stay without it (no baseline, hence no warning).
+        Skipped on a read-only ledger.
+        """
+        if getattr(self, "readonly", False):
+            return
+        try:
+            with self.con:
+                if self.con.execute("SELECT 1 FROM trials LIMIT 1").fetchone() is not None:
+                    return
+                self.con.executemany("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
+                                     list(current_env().items()))
+        except sqlite3.OperationalError:  # read-only storage that Ledger did not detect
+            return
+
+    def env_mismatches(self) -> list[str]:
+        """What differs between the recorded environment and this process, in words.
+
+        Only Python's minor version and pandas' major version are compared: those change
+        code_hash and data_hash. Empty when nothing was recorded.
+        """
+        out = []
+        now = current_env()
+        for key, label in (("env_python", "Python"), ("env_pandas", "pandas")):
+            was = self.get_meta(key)
+            if was is not None and was != now[key]:
+                out.append(f"{label} {was} -> {now[key]}")
+        return out
+
+    def env_warning(self) -> str | None:
+        diff = self.env_mismatches()
+        if not diff:
+            return None
+        return ("this ledger was written under a different environment (" + ", ".join(diff) + "): "
+                "code_hash, data_hash and cache_key may differ, so earlier cached trials can run "
+                "again and N can inflate")
+
+    def forget_env(self) -> None:
+        with self.con:
+            self.con.execute("DELETE FROM meta WHERE key LIKE 'env!_%' ESCAPE '!'")
+
+
+def current_env() -> dict:
+    import numpy as np
+
+    from . import __version__
+    return {"env_python": f"{sys.version_info.major}.{sys.version_info.minor}",
+            "env_honestsweep": __version__,
+            "env_pandas": pd.__version__.split(".")[0],
+            "env_numpy": np.__version__.split(".")[0]}

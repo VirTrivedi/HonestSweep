@@ -212,6 +212,33 @@ N is the number of distinct (code hash, parameters) pairs ever run, failures inc
 `honestsweep show <study>` prints the number of code versions seen, which tells you whether
 edits are the reason.
 
+### Python or pandas version changed
+
+```text
+UserWarning: study 'demo': this ledger was written under a different environment
+(Python 3.12 -> 3.13): code_hash, data_hash and cache_key may differ, so earlier cached trials
+can run again and N can inflate
+```
+
+`code_hash` is built from `ast.dump`, whose text changes between Python minor versions
+(3.11, 3.12 and 3.13 all differ; patch releases usually do not). `data_hash` depends on how
+pandas serializes the data, which can change across a pandas major version. Either one changes
+`cache_key`, so after an upgrade every configuration can miss the cache and run again, and
+the rerun counts as a new `(code_hash, params)` pair, so N can roughly double and the deflated
+Sharpe gets harsher for no real reason.
+
+honestsweep records the Python minor, pandas major, numpy major and its own version in the
+ledger when the study gets its first trial. Opening the study under a different Python minor or
+pandas major gives the warning once per process, and the same text appears in `honest().flags`,
+in the report and as a `warning:` line in `honestsweep show`. Ledgers created before 0.2.0
+record nothing and never warn. Nothing about hashing changed: this is only a warning.
+
+What to do: keep running a study under the interpreter and pandas that created it (a pinned
+virtualenv or container), or accept that after the upgrade the old trials are no longer cache
+hits and read N with that in mind. Check `honestsweep show <study>`: the number of code versions
+jumping without any edit is the symptom. To start over deliberately, `reset(confirm=True)`
+re-records the baseline.
+
 ### Stale cache after editing a global
 
 The opposite problem: nothing reruns after you edit something the hash does not see. Editing a
