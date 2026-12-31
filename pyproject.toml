@@ -28,7 +28,7 @@ dependencies = ["pandas", "numpy", "scipy", "scikit-learn", "pyarrow", "tqdm", "
 [project.optional-dependencies]
 optuna = ["optuna"]
 ray = ["ray"]
-dev = ["pytest", "hypothesis", "ruff", "build", "mypy"]
+dev = ["pytest", "pytest-cov", "hypothesis", "ruff", "build", "mypy"]
 docs = ["mkdocs-material>=9.5", "pymdown-extensions"]
 
 [project.urls]
@@ -64,3 +64,22 @@ warn_unused_configs = true
 [[tool.mypy.overrides]]
 module = ["honestsweep.ledger", "honestsweep.study", "honestsweep.stats.cscv"]
 ignore_errors = true
+
+[tool.coverage.run]
+source = ["honestsweep"]
+branch = true
+# Tests spawn Python subprocesses (CLI, concurrent writers); patch = subprocess measures
+# them via parallel data files, which pytest-cov combines at the end. Measured: adding
+# concurrency = ["multiprocessing"] changes nothing, because the spawned timeout workers
+# are SIGKILLed by the parent and never flush data (local.py _timeout_worker stays unmeasured).
+parallel = true
+sigterm = true
+patch = ["subprocess"]
+
+[tool.coverage.paths]
+source = ["src/honestsweep", "*/site-packages/honestsweep"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
