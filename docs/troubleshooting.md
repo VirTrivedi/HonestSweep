@@ -14,7 +14,9 @@ described under [Numbers look wrong](#numbers-look-wrong).
 ### Missing `if __name__ == "__main__":` guard
 
 Seen with `n_jobs` other than 1 on macOS and Windows, where worker processes are started with
-`spawn` and re-import your script. Linux used `fork` by default (before Python 3.14) and did not hit this in testing.
+`spawn` and re-import your script. Linux used `fork` by default before Python 3.14 and did not hit this in testing, but
+Python 3.14 changed the Linux default to `forkserver`, which re-imports your script like `spawn`
+does, so the guard is needed there too.
 
 ```text
         This probably means that you are not using fork to start your
@@ -227,9 +229,9 @@ best sharpe 0.08567360994996215 ledger rows 2
 `depends_on` helpers are hashed. Global variables are not.
 
 **Fix.** Pass it as a parameter (`grid={"scale": [5]}`), make it a default argument, or run with
-`force=True` after changing it, but note that a forced rerun of a configuration that already
-succeeded is not recorded as a new trial, so the old result stays in the ledger. A parameter is
-the honest way, because it is then recorded and counted.
+`force=True` after changing it to re-execute a configuration that is already cached. Check what
+the ledger holds afterwards, because a forced rerun may not replace the earlier result for that
+configuration. A parameter is the honest way, because it is then recorded and counted.
 
 ## Numbers look wrong
 

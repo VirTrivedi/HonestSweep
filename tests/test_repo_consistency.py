@@ -63,6 +63,33 @@ def _notebooks() -> list[Path]:
     return sorted((ROOT / "examples").glob("**/*.ipynb"))
 
 
+def _neutralize_ipython(text: str) -> str:
+    """Make a code cell parseable as plain Python.
+
+    Cell magics (``%%bash`` ...) make the whole cell non-Python, so it is replaced by ``pass``.
+    Line magics (``%timeit``) and shell lines (``!pip``) keep their indentation and become
+    ``pass`` so they stay valid inside indented blocks.
+    """
+    lines = text.splitlines()
+    first = next((ln for ln in lines if ln.strip()), "")
+    if first.lstrip().startswith("%%"):
+        return "pass"
+    out = []
+    for ln in lines:
+        body = ln.lstrip()
+        if body.startswith(("%", "!")):
+            out.append(ln[: len(ln) - len(body)] + "pass")
+        else:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def test_neutralize_ipython_handles_magics():
+    ast.parse(_neutralize_ipython("if True:\n    %timeit x\n    !ls\n    y = 1\n"))
+    ast.parse(_neutralize_ipython("\n%%bash\necho hi\nthis is ( not python\n"))
+    ast.parse(_neutralize_ipython("x = 1\n%matplotlib inline\n"))
+
+
 def test_notebooks_valid_and_code_compiles():
     _need("examples")
     nbs = _notebooks()
@@ -79,12 +106,8 @@ def test_notebooks_valid_and_code_compiles():
                 continue
             src = cell["source"]
             text = "".join(src) if isinstance(src, list) else src
-            lines = [
-                ("pass" if ln.lstrip().startswith(("%", "!")) else ln)
-                for ln in text.splitlines()
-            ]
             try:
-                ast.parse("\n".join(lines), filename=f"{nb_path.name}[cell {i}]")
+                ast.parse(_neutralize_ipython(text), filename=f"{nb_path.name}[cell {i}]")
             except SyntaxError as e:  # pragma: no cover - failure path
                 pytest.fail(f"{nb_path.name} cell {i} does not parse: {e}")
 
