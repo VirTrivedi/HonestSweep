@@ -276,16 +276,6 @@ def _dup_ok_keys(rows) -> dict:
     return {k: n for k, n in c.items() if n > 1}
 
 
-DUP_REASON = (
-    "Study.run checks has_ok(cache_key) once, up front, then computes and inserts later with no "
-    "uniqueness constraint or re-check in Ledger.add. Two processes that start the same grid "
-    "before either has written all (code_hash, params) rows both see 'not cached', both compute, "
-    "and both INSERT: several status='ok' rows share one cache_key (and race on writing the same "
-    "<cache_key>.parquet). Consequence: the append-only ledger over-counts rows (the CLI `show` "
-    "ledger-row count, any COUNT(*) based on rows); honest() stays correct because it dedupes "
-    "on (code_hash, params), and Results.trials dedupes on cache_key.")
-
-
 # ---- scenario fixtures (each scenario runs once per module) ---------------------------
 @pytest.fixture(scope="module")
 def scen_a(tmp_path_factory):
@@ -332,7 +322,6 @@ def test_a_same_grid_consistent(scen_a):
     _check_core(scen_a, expected_n=12)
 
 
-@pytest.mark.xfail(strict=True, reason=DUP_REASON)
 def test_a_same_grid_no_duplicate_ok_rows(scen_a):
     assert _dup_ok_keys(_rows(scen_a["home"])) == {}
 
@@ -342,7 +331,6 @@ def test_b_overlapping_grids_consistent(scen_b):
     _check_core(scen_b, expected_n=20)
 
 
-@pytest.mark.xfail(strict=True, reason=DUP_REASON)
 def test_b_overlapping_grids_no_duplicate_ok_rows(scen_b):
     assert _dup_ok_keys(_rows(scen_b["home"])) == {}
 

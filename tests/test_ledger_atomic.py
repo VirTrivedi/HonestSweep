@@ -87,3 +87,50 @@ def test_replace_permission_error_retried_only_on_windows(led, monkeypatch):
     assert len(calls) == 1 and _files(led) == [f"{KEY}.parquet"]  # no retry, temp cleaned
 
 
+def test_second_ok_row_for_same_key_is_not_inserted(led):
+    a = led.add(_row(), _ret())
+    b = led.add(_row(), _ret())
+    assert a == b
+    assert len(led.trials()) == 1
+
+
+def test_guard_inside_transaction_blocks_stale_precheck(led, monkeypatch):
+    """Another process inserts after our has_ok() pre-check but before our transaction."""
+    other = Ledger(led.root)
+    real = led._write_returns
+
+    def write_then_lose_race(key, returns):
+        real(key, returns)
+        other.add(_row(), _ret())
+    monkeypatch.setattr(led, "_write_returns", write_then_lose_race)
+    first = led.add(_row(), _ret())
+    t = led.trials()
+    assert len(t) == 1 and first == t.trial_id[0]
+    other.close()
+
+
+def test_failed_rows_are_not_deduped(led):
+    led.add(_row(status="failed", n_obs=None))
+    led.add(_row(status="failed", n_obs=None))
+    led.add(_row(), _ret())
+    assert len(led.trials()) == 3
+
+
+def test_old_ledger_with_duplicate_ok_rows_still_opens(tmp_path):
+    lg = Ledger(tmp_path)
+    cols = "study,cache_key,status"
+    with lg.con:
+        lg.con.execute(f"INSERT INTO trials ({cols}) VALUES ('s','k','ok')")
+        lg.con.execute(f"INSERT INTO trials ({cols}) VALUES ('s','k','ok')")
+    lg.close()
+    lg = Ledger(tmp_path)
+    assert len(lg.trials()) == 2
+    lg.close()
+    assert sqlite3.connect(tmp_path / "ledger.sqlite").execute("SELECT COUNT(*) FROM trials").fetchone()[0] == 2
+
+
+def test_ok_row_whose_parquet_vanished_is_re_added(led):
+    led.add(_row(), _ret())
+    (led.root / "returns" / f"{KEY}.parquet").unlink()
+    led.add(_row(), _ret())
+    assert len(led.trials()) == 2 and led.has_ok(KEY)

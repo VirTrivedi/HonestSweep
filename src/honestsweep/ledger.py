@@ -7,6 +7,7 @@ import re
 import sqlite3
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import pandas as pd
@@ -108,6 +109,19 @@ class Ledger:
             raise ValueError(f"invalid cache_key {cache_key!r}: expected a short [A-Za-z0-9_-] token")
         return self.root / "returns" / f"{cache_key}.parquet"
 
+    @contextmanager
+    def _write_txn(self):
+        """BEGIN IMMEDIATE: take SQLite's write lock up front, so the checks made inside the
+        block (and the insert that follows) cannot interleave with another process's."""
+        self.con.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.con.rollback()
+            raise
+        else:
+            self.con.commit()
+
     def _write_returns(self, cache_key: str, returns: pd.Series) -> None:
         """Write the Parquet atomically: temp file in the same folder, fsync, os.replace.
 
@@ -134,15 +148,37 @@ class Ledger:
                 tmp.unlink()
 
     def add(self, row: dict, returns: pd.Series | None = None) -> int:
-        """Write returns first, then the ledger row, so an ok row always has its Parquet."""
+        """Write returns first, then the ledger row, so an ok row always has its Parquet.
+
+        At most one ``ok`` row is kept per cache_key: if another process already recorded one
+        (two sweeps of the same grid raced), nothing is inserted and that row's id is returned.
+        """
+        key = row["cache_key"]
+        is_ok = row.get("status") == "ok"
+        seen = 0  # newest ok row for this key at the time we looked
+        if is_ok and returns is not None:
+            if self.has_ok(key):
+                return self._ok_trial_id(key)  # already recorded: don't rewrite its Parquet
+            seen = self._ok_trial_id(key, newest=True) or 0  # ok row whose Parquet is gone: re-add
         if returns is not None:
-            self._write_returns(row["cache_key"], returns)
+            self._write_returns(key, returns)
         cols = ",".join(COLUMNS)
         qs = ",".join("?" * len(COLUMNS))
-        with self.con:
+        with self._write_txn():
+            if is_ok:  # an ok row that appeared since we looked: another process won the race
+                r = self.con.execute("SELECT MIN(trial_id) FROM trials WHERE cache_key=? "
+                                     "AND status='ok' AND trial_id>?", (key, seen)).fetchone()
+                if r[0] is not None:
+                    return r[0]
             cur = self.con.execute(f"INSERT INTO trials ({cols}) VALUES ({qs})",
                                    [row.get(c) for c in COLUMNS])
         return cur.lastrowid
+
+    def _ok_trial_id(self, cache_key: str, newest: bool = False):
+        agg = "MAX" if newest else "MIN"
+        r = self.con.execute(f"SELECT {agg}(trial_id) FROM trials WHERE cache_key=? AND status='ok'",
+                             (cache_key,)).fetchone()
+        return r[0]
 
     def next_run_id(self) -> int:
         r = self.con.execute("SELECT COALESCE(MAX(run_id), 0) FROM trials").fetchone()
