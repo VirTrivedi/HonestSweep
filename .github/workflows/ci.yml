@@ -4,24 +4,55 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly full OS x Python matrix (Monday 05:17 UTC), so cells trimmed from PR and
+    # push runs are still exercised.
+    - cron: "17 5 * * 1"
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded PR runs only; never cancel a push-to-main or scheduled run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  # Picks the test matrix by event:
+  #   pull_request:               ubuntu 3.11-3.14; macOS and Windows on 3.11 and 3.14 only
+  #   push to main:               ubuntu 3.12 + 3.14, macOS 3.13, Windows 3.13
+  #   schedule / workflow_dispatch: every OS x every Python
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          case "$EVENT" in
+            pull_request)
+              m='[{"os":"ubuntu-latest","python-version":"3.11"},{"os":"ubuntu-latest","python-version":"3.12"},{"os":"ubuntu-latest","python-version":"3.13"},{"os":"ubuntu-latest","python-version":"3.14"},{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.14"},{"os":"windows-latest","python-version":"3.11"},{"os":"windows-latest","python-version":"3.14"}]' ;;
+            push)
+              m='[{"os":"ubuntu-latest","python-version":"3.12"},{"os":"ubuntu-latest","python-version":"3.14"},{"os":"macos-latest","python-version":"3.13"},{"os":"windows-latest","python-version":"3.13"}]' ;;
+            *)
+              m=$(jq -nc '[("ubuntu-latest","macos-latest","windows-latest") as $o | ("3.11","3.12","3.13","3.14") as $p | {os:$o,"python-version":$p}]') ;;
+          esac
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+
   test:
     name: ${{ matrix.os }} / py${{ matrix.python-version }}
+    needs: plan
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -35,8 +66,23 @@ jobs:
           pip install -e ".[dev,optuna]"
       - name: Lint
         run: ruff check src tests examples
+      # ubuntu / py3.12 also measures coverage (fail_under in pyproject.toml gates it).
       - name: Test
+        if: ${{ !(matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12') }}
         run: python -m pytest -q -p no:cacheprovider
+      - name: Test with coverage
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' }}
+        run: python -m pytest -q -p no:cacheprovider --cov --cov-report=term-missing
+      - name: Coverage summary
+        if: ${{ always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' }}
+        run: |
+          {
+            echo "## Coverage (ubuntu, py3.12)"
+            echo
+            echo '```'
+            python -m coverage report
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   typecheck:
     name: mypy / ubuntu / py3.12
@@ -73,31 +119,3 @@ jobs:
           pip install -e ".[dev,ray]"
       - name: Ray tests (real Ray)
         run: python -m pytest -q -p no:cacheprovider tests/test_ray_backend.py tests/test_ray_real.py
-
-  coverage:
-    name: coverage / ubuntu / py3.12
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-      - name: Test with coverage
-        run: python -m pytest -q -p no:cacheprovider --cov --cov-report=term-missing
-      - name: Coverage summary
-        if: always()
-        run: |
-          {
-            echo "## Coverage (ubuntu, py3.12)"
-            echo
-            echo '```'
-            python -m coverage report
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
