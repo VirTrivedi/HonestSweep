@@ -256,9 +256,9 @@ best sharpe 0.08567360994996215 ledger rows 2
 `depends_on` helpers are hashed. Global variables are not.
 
 **Fix.** Pass it as a parameter (`grid={"scale": [5]}`), make it a default argument, or run with
-`force=True` after changing it to re-execute a configuration that is already cached. Check what
-the ledger holds afterwards, because a forced rerun may not replace the earlier result for that
-configuration. A parameter is the honest way, because it is then recorded and counted.
+`force=True` after changing it. A forced rerun replaces the stored result (the latest `ok` row
+wins; the old row stays in the ledger as history) and does not add to N, so the rerun is not
+counted as a new trial. A parameter is the honest way, because it is then recorded and counted.
 
 ## Numbers look wrong
 

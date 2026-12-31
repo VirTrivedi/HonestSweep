@@ -85,11 +85,13 @@ def test_failed_then_fixed_code_counts_both_versions(tmp_path, data):
     assert r.honest().n_trials_raw == 2
 
 
-def test_force_rerun_no_new_ok_rows(tmp_path, data):
+def test_force_rerun_keeps_n_and_one_row_per_key(tmp_path, data):
     s = mk(tmp_path, data, Q.good)
     run(s, {"a": [1, 2]})
-    run(s, {"a": [1, 2]}, force=True)
-    assert len(s.trials()) == 2
+    r = run(s, {"a": [1, 2]}, force=True)
+    assert len(s.trials()) == 4  # history rows are kept
+    assert len(r.ok()) == 2  # but reads see one row per cache_key
+    assert r.honest().n_trials_raw == 2
 
 
 def test_force_on_uncached_adds(tmp_path, data):

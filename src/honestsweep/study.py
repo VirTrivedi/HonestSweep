@@ -309,10 +309,10 @@ class Study:
                         failed += 1
                         self.ledger.add(row)
                     else:
-                        if force and self.ledger.has_ok(key):
-                            pass  # forced rerun of a cached config: not a new trial
-                        else:
-                            self.ledger.add(row, ret)
+                        # a forced rerun of an ok config appends a new ok row and overwrites
+                        # the Parquet: the latest ok row wins on read. N is unchanged, it
+                        # counts distinct (code_hash, params).
+                        self.ledger.add(row, ret)
                         done += 1
                 bar.set_postfix(done=done, cached=cached, failed=failed)
                 bar.update(1)

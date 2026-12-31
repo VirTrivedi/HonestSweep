@@ -333,13 +333,14 @@ def test_resume_after_partial_run_matches_full_run(tmp_path, vals, data):
 
 @SLOW
 @given(vals=_vals)
-def test_force_rerun_does_not_inflate_ok_rows_or_n(tmp_path, vals):
+def test_force_rerun_does_not_inflate_n(tmp_path, vals):
     s = _study(tmp_path)
     _run(s, vals)
     n_ok = int((s.trials().status == "ok").sum())
     s.run({"a": vals}, n_jobs=1, progress=False, force=True)
     t = s.trials()
-    assert int((t.status == "ok").sum()) == n_ok
+    assert int((t.status == "ok").sum()) == 2 * n_ok
+    assert n_ok == 0 or len(s.results().ok()) == n_ok
     assert _distinct(t) == len(vals)
     s.ledger.close()
 
