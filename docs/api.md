@@ -39,7 +39,19 @@ Raises `RuntimeError` if no strategy is registered or the study has no data, and
 an unknown backend or an unsupported option combination (`sampler=` with `backend="ray"`).
 
 ### `Study.trials() -> pd.DataFrame`
-The full ledger, one row per recorded run.
+The full ledger, one row per recorded run, in recorded order: failed trials and trials of earlier
+code versions included. Columns include `code_hash`, `params` (canonical JSON string), `status`,
+`error`, `duration`, `honestsweep_version`, `run_id` and `grid_pos`. Empty study: empty frame
+with the same columns.
+
+### `Study.results() -> Results`
+The `Results` view for the registered strategy and current data, built from the cache without
+running anything. Uses the stored `periods_per_year`. Raises `RuntimeError` if no strategy is
+registered or the study has no data, and `ValueError` if no successful trial is cached for the
+current code and data.
+
+### `Study.honest(S=16, seed=0) -> Honest`
+Shortcut for `study.results().honest(S=S, seed=seed)`; same errors as `results()`.
 
 ### `Study.reset(confirm=False)`
 Wipes the trial history. Requires `confirm=True`; logs the event.
