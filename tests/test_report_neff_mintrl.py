@@ -80,11 +80,11 @@ def test_report_identical_trials_effective_n_one(tmp_path):
     assert "count as one" in raw
 
 
-def test_report_all_constant_returns_raises_clear_error(tmp_path):
-    # constant series have zero volatility, so every trial fails; there is nothing to report
+def test_report_all_constant_returns_writes_failure_page(tmp_path):
+    # constant series have zero volatility, so every trial fails: report() writes the failures page
     r = run(mk(tmp_path, Q.make_data(), Q.ret_const), {"a": [1, 2, 3]})
-    with pytest.raises(ValueError, match="no successful trials"):
-        r.report(str(tmp_path / "r.html"))
+    raw = Path(r.report(str(tmp_path / "r.html"))).read_text(encoding="utf-8")
+    assert "No trial succeeded" in raw
 
 
 def test_report_constant_trials_mixed_with_good(tmp_path):

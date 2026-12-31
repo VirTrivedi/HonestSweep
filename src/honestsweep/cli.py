@@ -122,10 +122,13 @@ def main(argv=None) -> int:
         return 0
     # report needs the data hash of the latest ok trial; reopen without data via ledger only
     from .results import Results
+    if t.empty:
+        print(f"{a.study}: no trials recorded; nothing to report", file=sys.stderr); return 1
     ok = t[t.status == "ok"]
+    s._data_hash = (ok if not ok.empty else t).iloc[-1]["data_hash"]
     if ok.empty:
-        print("no successful trials", file=sys.stderr); return 1
-    s._data_hash = ok.iloc[-1]["data_hash"]
+        print("warning: no successful trials; writing a report of the failures only "
+              "(no statistics)", file=sys.stderr)
     print(Results(s, int(s.ledger.get_meta("periods_per_year", 252))).report(a.output))
     return 0
 

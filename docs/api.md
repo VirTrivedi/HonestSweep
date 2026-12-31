@@ -75,7 +75,7 @@ Returned by `Study.run`. A view of the study's trials on the current data.
 | `best()` | dict: `params`, `sharpe`, `sharpe_annualized`, `cache_key`, `trial_id` |
 | `best_returns()` | the best configuration's returns |
 | `honest(S=16, seed=0)` | an `Honest` summary (cached until the ledger changes) |
-| `report(path="report.html")` | writes the HTML report and returns its absolute path |
+| `report(path="report.html")` | writes the HTML report and returns its absolute path; if all trials failed, a failures-only page; raises `ValueError` if there are no trials |
 
 ## `honestsweep.results.Honest`
 

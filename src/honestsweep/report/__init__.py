@@ -98,6 +98,8 @@ def _panel(title: str, rows, note: str, cls: str, chart: str) -> str:
 
 
 def write_report(res, path: str) -> str:
+    if res.ok().empty:
+        return _write_no_success_report(res, path)
     h = res.honest()
     ok = res.ok()
     trials = res.trials
@@ -223,5 +225,49 @@ def write_report(res, path: str) -> str:
 <div class="verdict {'bad' if bad else 'good'}">{html.escape(h.verdict)}</div>
 <table class="kv">{kvh}</table>{''.join(f'<p class="muted">• {html.escape(x)}</p>' for x in h.flags)}
 {body}<h2>All trials</h2>{table}<script>{SORT_JS}</script></body></html>"""
+    Path(path).write_text(page, encoding="utf-8")
+    return str(Path(path).resolve())
+
+
+_MAX_ERR = 300      # characters of an error message / params shown per failure row
+_MAX_FAIL_ROWS = 500
+
+
+def _clip(text, n: int = _MAX_ERR) -> str:
+    text = "" if text is None or (isinstance(text, float) and pd.isna(text)) else str(text)
+    return text if len(text) <= n else text[:n] + f"... [{len(text) - n} more characters]"
+
+
+def _write_no_success_report(res, path: str) -> str:
+    """Report for a study in which no trial succeeded. honest() stays undefined (and raises);
+    this page says so, shows N, and lists the failures. A study with no trials at all raises."""
+    trials = res.trials
+    if trials.empty:
+        raise ValueError("no trials recorded for the current data; nothing to report")
+    all_t = res.all_trials
+    n_raw = int(all_t.drop_duplicates(["code_hash", "params"]).shape[0]) + res.study.ledger.external_total()
+    failed = trials[trials["status"] != "ok"]
+    shown = failed.head(_MAX_FAIL_ROWS)
+    rows = "".join(
+        "<tr class='fail'>" + "".join(f"<td>{html.escape(_clip(v))}</td>" for v in
+                                      (r.trial_id, r.params, r.status, r.code_hash, r.error)) + "</tr>"
+        for r in shown.itertuples())
+    more = (f"<p class='muted'>Showing the first {len(shown)} of {len(failed)} failed trials.</p>"
+            if len(failed) > len(shown) else "")
+    head = ["trial_id", "params", "status", "code_hash", "error"]
+    table = ("<table class='t'><thead><tr>" + "".join(f"<th>{c}</th>" for c in head) +
+             f"</tr></thead><tbody>{rows}</tbody></table>{more}")
+    kv = [("Trials N (raw, ever run)", n_raw), ("Trials on current data", len(trials)),
+          ("Failed", len(failed)), ("Successful", 0),
+          ("Code versions seen", trials["code_hash"].nunique()),
+          ("Periods per year", res.ppy)]
+    kvh = "".join(f"<tr><td>{html.escape(str(a))}</td><td><b>{html.escape(str(b))}</b></td></tr>"
+                  for a, b in kv)
+    name = html.escape(res.study.name)
+    page = f"""<!doctype html><html><head><meta charset="utf-8"><title>honestsweep report: {name}</title>
+<style>{CSS}</style></head><body><h1>{name}</h1>
+<p class="muted">honestsweep {__version__} · {trials["code_hash"].nunique()} code version(s) seen · {len(trials)} trials on current data</p>
+<div class="verdict bad">No trial succeeded: all {len(failed)} trials failed, so no Sharpe, deflated Sharpe or overfitting statistics can be computed. N = {n_raw} still counts every failed trial.</div>
+<table class="kv">{kvh}</table><h2>Failed trials</h2>{table}<script>{SORT_JS}</script></body></html>"""
     Path(path).write_text(page, encoding="utf-8")
     return str(Path(path).resolve())
