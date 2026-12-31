@@ -1,6 +1,10 @@
 """Effective number of trials: simple fallback and ONC-style clustering."""
 from __future__ import annotations
 
+import contextlib
+import io
+import warnings
+
 import numpy as np
 import pandas as pd
 from sklearn.cluster import KMeans
@@ -52,6 +56,23 @@ def effective_n_fallback(corr_matrix_or_returns_df) -> float:
     return float(np.clip(rho + (1 - rho) * n, 1.0, n))
 
 
+def _prime_cpu_count() -> None:
+    """Probe the physical core count once, silently.
+
+    scikit-learn's KMeans asks joblib/loky for the physical core count, which shells
+    out to ``sysctl`` (macOS) / ``lscpu`` etc. If that tool is not on PATH (sandboxed
+    shells, minimal containers) loky emits a UserWarning plus a traceback dump on
+    stderr. loky caches the outcome, so probing here, with only that probe muted,
+    keeps the noise out. The value used by KMeans is unchanged (same fallback to
+    logical cores), so clustering results are identical.
+    """
+    from joblib import cpu_count  # a scikit-learn dependency
+
+    with warnings.catch_warnings(), contextlib.redirect_stderr(io.StringIO()):
+        warnings.simplefilter("ignore")
+        cpu_count(only_physical_cores=True)
+
+
 def effective_n_clustering(returns_df, max_trials: int = 2000, seed: int = 0):
     """ONC-style approximation (NOT the published ONC; see `onc_clusters` and docs/statistics.md
     for the differences). Returns (n_clusters, labels, order).
@@ -79,6 +100,7 @@ def effective_n_clustering(returns_df, max_trials: int = 2000, seed: int = 0):
     if off.min() > HIGH_CORR:
         return 1, ones, np.arange(N)
     D = np.sqrt(np.clip((1 - c) / 2, 0, None))
+    _prime_cpu_count()
     kmax = min(m - 1, max(2, m // 2), 50)
     best_k, best_s, best_lab = 1, -np.inf, np.zeros(m, dtype=int)
     for k in range(2, kmax + 1):
