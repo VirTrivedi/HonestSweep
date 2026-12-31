@@ -14,8 +14,10 @@ drops ``ready.<name>``, then spins until the parent creates ``go``.  The strateg
 little so that the race window (check-cache -> compute -> insert) is wide.  Every wait is
 bounded; on a hang the workers are killed and the test fails with their captured output.
 
-Known-bug tests are ``xfail(strict=True)``: they fail today because of a real race, and
-turn into a hard failure (XPASS) the moment the race is fixed, so the marker gets removed.
+Known-bug tests are ``xfail(strict=False, raises=AssertionError)``: they fail today because
+of a real race, but whether a given run actually hits an overlap is timing dependent, so a lucky
+run must be allowed to XPASS without failing CI. Once the race is fixed they will XPASS every
+time; remove the marker then. ``raises=AssertionError`` keeps an unrelated crash a real failure.
 """
 from __future__ import annotations
 
@@ -332,7 +334,7 @@ def test_a_same_grid_consistent(scen_a):
     _check_core(scen_a, expected_n=12)
 
 
-@pytest.mark.xfail(strict=True, reason=DUP_REASON)
+@pytest.mark.xfail(strict=False, raises=AssertionError, reason=DUP_REASON)
 def test_a_same_grid_no_duplicate_ok_rows(scen_a):
     assert _dup_ok_keys(_rows(scen_a["home"])) == {}
 
@@ -342,7 +344,7 @@ def test_b_overlapping_grids_consistent(scen_b):
     _check_core(scen_b, expected_n=20)
 
 
-@pytest.mark.xfail(strict=True, reason=DUP_REASON)
+@pytest.mark.xfail(strict=False, raises=AssertionError, reason=DUP_REASON)
 def test_b_overlapping_grids_no_duplicate_ok_rows(scen_b):
     assert _dup_ok_keys(_rows(scen_b["home"])) == {}
 
@@ -370,8 +372,8 @@ def test_e_new_study_race_consistent(scen_e):
     assert len(rows) == 16 and _dup_ok_keys(rows) == {}  # disjoint grids: no overlap possible
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Ledger.next_run_id() is SELECT MAX(run_id)+1 with no lock and is read at the start of "
+@pytest.mark.xfail(strict=False, raises=AssertionError, reason=(
+    "Timing dependent (may XPASS when the processes do not overlap). Ledger.next_run_id() is SELECT MAX(run_id)+1 with no lock and is read at the start of "
     "Study.run, long before any row is inserted. Two processes starting at once both read "
     "MAX=0 and both get run_id=1, so rows from two different sweeps share a run_id. run_id is "
     "the primary sort key of Results.trials (then grid_pos, then trial_id), so the trials of the "
