@@ -4,7 +4,7 @@
 
 ```bash
 git clone https://github.com/VirTrivedi/HonestSweep
-cd honestsweep
+cd HonestSweep
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 ```
