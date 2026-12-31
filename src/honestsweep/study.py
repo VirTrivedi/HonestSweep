@@ -20,7 +20,8 @@ from .grid import expand_grid
 from .hashing import cache_key, canonical_params, code_hash, data_hash
 from .ledger import Ledger, home
 from .results import Results, check_periods_per_year, periods_per_year_from_meta
-from .stats import moments
+from .stats import moments, sharpe
+from .stats.core import is_constant
 
 
 def _now() -> str:
@@ -301,10 +302,13 @@ class Study:
                     sd = float(ret.std(ddof=1)) if len(ret) > 1 else float("nan")
                     mu = float(ret.mean())
                     skew, kurt = moments(ret.values)
-                    row.update(status="ok", n_obs=len(ret), mean=mu, std=sd,
-                               sharpe=mu / sd if sd and sd > 0 else float("nan"),
+                    # the shared, constant-series-aware Sharpe: a flat series whose std is
+                    # round-off noise (not exactly 0) must not get a ~1e15 Sharpe
+                    sr = sharpe(ret.values)
+                    flat = bool(is_constant(sd, np.sqrt(np.mean(ret.values ** 2)))) if np.isfinite(sd) else False
+                    row.update(status="ok", n_obs=len(ret), mean=mu, std=sd, sharpe=sr,
                                skew=skew, kurtosis=kurt)
-                    if not np.isfinite(row["sharpe"]):
+                    if flat or not np.isfinite(sr):
                         row.update(status="failed", error="zero or undefined volatility")
                         failed += 1
                         self.ledger.add(row)
