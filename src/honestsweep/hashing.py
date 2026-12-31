@@ -106,12 +106,56 @@ def canonical_params(params: dict) -> str:
     return json.dumps(params, sort_keys=True, default=_default)
 
 
+def _hash_randomized(x) -> bool:
+    """True if iteration order of a set holding x can differ between processes (str/bytes hashes)."""
+    if isinstance(x, (str, bytes)):
+        return True
+    if isinstance(x, (tuple, frozenset)):
+        return any(_hash_randomized(y) for y in x)
+    return False
+
+
 def _default(o):
     if hasattr(o, "item"):  # numpy scalar
         return o.item()
-    if isinstance(o, (set, tuple)):
+    if isinstance(o, (set, frozenset)) and any(_hash_randomized(x) for x in o):
+        # PYTHONHASHSEED makes the order of a set of strings differ per process: sort it.
+        # Sets of numbers keep their historical (unsorted) form so existing hashes stay valid.
+        return sorted(o, key=repr)
+    if isinstance(o, set):
         return list(o)
     return repr(o)
+
+
+_ADDR = " at 0x"
+
+
+def check_stable_params(params: dict) -> None:
+    """Raise ValueError if a param value's canonical form embeds a memory address.
+
+    Such a repr (``<Foo object at 0x7f...>``) differs in every process, so the cache key would
+    never match twice and every run would add phantom trials to the ledger.
+    """
+    def walk(v, path):
+        if isinstance(v, (bool, int, float, str, type(None))):
+            return
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, f"{path}[{k!r}]")
+        elif isinstance(v, (list, tuple, set, frozenset)):
+            for i, x in enumerate(v):
+                walk(x, f"{path}[{i}]")
+        elif hasattr(v, "item"):  # numpy scalar: canonicalized via .item()
+            return
+        elif _ADDR in repr(v):
+            raise ValueError(
+                f"param {path} has a value whose repr contains a memory address ({repr(v)[:80]}). "
+                "The address differs in every process, so the cache would never hit and each run "
+                "would add phantom trials to the ledger (inflating N). Pass a stable value "
+                "instead (a string, number or enum member, e.g. a model name), or give the "
+                "class a stable __repr__.")
+    for k, v in params.items():
+        walk(v, f"{k!r}")
 
 
 def cache_key(code_h: str, data_h: str, params: dict) -> str:
