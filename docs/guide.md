@@ -20,7 +20,23 @@ logs that it did); it refuses to run without `confirm=True`.
 
 `study.trials()` returns the full ledger as a DataFrame: one row per run, with the parameters
 as canonical JSON, code and data hashes, status, error text, number of observations, Sharpe,
-mean, standard deviation, skewness, kurtosis, timing, versions and hostname.
+mean, standard deviation, skewness, kurtosis, timing, versions and hostname. It includes failed
+trials and trials of earlier versions of your code (a different `code_hash`), in the order they
+were recorded. `params` is a JSON string; `pd.json_normalize(t["params"].map(json.loads))`
+flattens it into columns.
+
+To get the statistics back in a later session without re-running anything, reopen the study,
+register the same strategy and ask for the results:
+
+```python
+study = hs.Study.open("momentum", data=prices)
+study.strategy(momentum)
+study.honest()          # same as study.results().honest()
+study.results().report("report.html")
+```
+
+`study.results()` reads the cache only. It raises `RuntimeError` if no strategy or no data is
+set, and `ValueError` if nothing successful is cached for the current code and data.
 
 ## The strategy contract
 
