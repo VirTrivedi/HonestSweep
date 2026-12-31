@@ -139,3 +139,12 @@ def test_stale_global_is_not_hashed():
         ns["SCALE"] = val
         exec(compile(src, fname, "exec"), ns)
     assert code_hash(ns1["f"]) == code_hash(ns2["f"])
+
+
+@pytest.mark.parametrize("bad", [-5, 0, float("nan"), "252"])
+def test_invalid_periods_per_year(tmp_path, bad):
+    s = _study(tmp_path)
+    assert "periods_per_year must be a positive finite number (e.g. 252 for daily bars), got -5" in DOC
+    with pytest.raises(ValueError) as ei:
+        s.run({"k": [1]}, periods_per_year=bad, progress=False)
+    assert f"periods_per_year must be a positive finite number (e.g. 252 for daily bars), got {bad!r}" in str(ei.value)

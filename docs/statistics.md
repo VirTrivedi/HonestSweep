@@ -9,6 +9,26 @@ Notation: \(T\) is the number of return observations, \(\widehat{SR}\) the estim
 \(\gamma_4 = 3\)) of the returns, \(\Phi\) the standard normal CDF and \(N\) the number of
 trials.
 
+## Invalid input policy
+
+The functions in `honestsweep.stats` follow one rule:
+
+- **Invalid parameters raise `ValueError`.** Wrong shapes (a 2-D input where a series is
+  expected, `labels` of the wrong length), `n_trials < 1` or not finite, a negative
+  `var_sharpe`, `alpha` outside \((0, 1)\), an odd or non-integer `S`, `max_combinations < 1`.
+- **Bad data gives `NaN`.** `inf` in a returns series (`sharpe` is `nan`, `moments` is
+  `(nan, nan)`, `cscv` has `pbo = nan`, `effective_n_fallback` is `nan`), fewer observations
+  than the statistic needs, a non-finite Sharpe, skewness or kurtosis passed to `psr` or
+  `mintrl`, or a `NaN` `var_sharpe`. `NaN` entries in a returns series are missing
+  observations and are dropped (`cscv` zero-fills them).
+- **A constant series is a defined case, not an error:** `sharpe` is `0.0` and `moments` is
+  `(0.0, 3.0)`. "Constant" means a standard deviation below \(10^{-7}\) of the RMS level; the
+  same test (`honestsweep.stats.core.is_constant`) is used by `sharpe`, `moments` and `cscv`.
+
+`periods_per_year` is checked where it enters: `Study.run` (and so the Optuna adapter),
+`Results(...)` and the value read back from the ledger. It must be a finite number greater than
+zero; `0`, negatives, `nan`, `inf`, `True` and strings such as `"252"` raise `ValueError`.
+
 ## Sharpe ratio
 
 \[

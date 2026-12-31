@@ -235,16 +235,17 @@ the honest way, because it is then recorded and counted.
 
 ### Sharpe is `nan` or unexpectedly scaled
 
-`periods_per_year` is only used to annualize and is not validated. It is inferred from the
-index when you leave it out (252 when the index is not a `DatetimeIndex`). Bad values are
-accepted silently:
+`periods_per_year` is only used to annualize. It is inferred from the index when you leave it
+out (252 when the index is not a `DatetimeIndex`). A value that is not a finite number greater
+than zero is rejected before anything runs:
 
 ```text
-periods_per_year=-5   ->  best Sharpe nan (annualized) after 1 trials; ...
-periods_per_year=2.5  ->  best Sharpe 0.10 (annualized) after 1 trials; ...
-periods_per_year=0    ->  falls back to the inferred value (0 is treated as not given)
-periods_per_year='252' -> TypeError: ufunc 'sqrt' not supported for the input types, ...
+ValueError: periods_per_year must be a positive finite number (e.g. 252 for daily bars), got -5
 ```
+
+This covers `0`, negatives, `nan`, `inf`, booleans and strings such as `'252'`. The same check
+applies to the value stored in the ledger, so a hand-edited or corrupt `meta` row makes
+`honestsweep report` exit with a message instead of a traceback.
 
 **Fix.** Pass a positive integer such as 252 (daily bars), 52, 12, or 365 for crypto. The value
 is stored in the ledger, and the CLI uses it for reports.
