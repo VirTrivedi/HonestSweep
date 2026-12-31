@@ -218,6 +218,16 @@ work with `sampler=` on the local backend:
 interrupted, trials that finished are kept in the ledger and told to Optuna; the rest are told
 to Optuna as failed so none stays in the running state (they have no ledger row).
 
+### Design notes
+
+The call shape is deliberate. The first argument is a `space(trial)` callable, not a grid, because
+Optuna proposes values through the `trial` object (`suggest_int` and friends), and the adapter
+needs your function to turn each trial into one configuration. `n_trials` is required because an
+adaptive search has no natural end: a grid is finite, an Optuna study is not, so you must say how
+many configurations you are willing to count. The adapter is local-only (no `backend="ray"`)
+because it asks, runs and tells in the parent process, which is also the only process that writes
+the ledger. See also [what counts as a trial](concepts.md#what-counts-as-a-trial).
+
 A runnable version is [`examples/optuna_demo.py`](https://github.com/VirTrivedi/honestsweep/blob/main/examples/optuna_demo.py).
 
 **Why effective N matters here.** In a grid, trials are fixed in advance. With a sampler, each

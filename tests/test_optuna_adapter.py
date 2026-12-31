@@ -309,3 +309,15 @@ def test_timeout_sequential_default(tmp_path, data):
         opt.enqueue_trial({"a": a})
     s.run(a_space(2, 3), sampler=opt, n_trials=2, timeout=2, progress=False)
     assert sorted(s.trials().status) == ["failed", "ok"]
+
+
+def test_guide_design_notes_match_behavior(tmp_path, data):
+    from pathlib import Path
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "guide.md").read_text(encoding="utf-8")
+    assert "### Design notes" in guide
+    assert "`space(trial)` callable" in guide and "`n_trials` is required" in guide
+    s = mk(tmp_path, data, S.momentum)
+    with pytest.raises(ValueError, match="n_trials"):
+        s.run(space, sampler=new_opt(), progress=False)
+    with pytest.raises(ValueError):
+        s.run(space, sampler=new_opt(), n_trials=1, backend="ray", progress=False)

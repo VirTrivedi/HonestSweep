@@ -278,6 +278,34 @@ honestsweep: error: argument cmd: invalid choice: 'bogus' (choose from ls, show,
 honestsweep report: error: the following arguments are required: study
 ```
 
+## Portability limits
+
+These are known and documented, not changed. They matter when a ledger or a study moves between
+machines or library versions.
+
+### `Path` parameters hash differently on Windows and POSIX
+
+A `pathlib.Path` in a parameter grid is hashed by its `repr`, which is `PosixPath('/data/x')` on
+Linux and macOS and `WindowsPath('C:/data/x')` on Windows. The same grid therefore gets different
+cache keys on the two systems, and a ledger copied between them reruns those configurations.
+Pass the path as a string (`str(path)`) if the ledger must be portable.
+
+### Closures hash non-plain captured values as null
+
+A closure variable or default argument is part of the code hash only if it is a plain value (a
+number, string, bool, `None`, or a list, tuple or dict of those). Anything else, such as a NumPy
+array, a DataFrame or your own object, is hashed as null. Two closures that capture different
+non-plain objects get the same code hash, so the second can be a false cache hit and reuse the
+first one's results. Pass such values as parameters, or list the helper in `depends_on`.
+
+### `datetime64[ns]` and `datetime64[us]` indexes change the data hash
+
+pandas 3 can produce `datetime64[us]` indexes where pandas 2 gives `datetime64[ns]`. The index
+unit is part of `data_hash`, so the same data has a different `data_hash` and `cache_key` under
+the two. Moving a ledger across a pandas major version causes silent cache misses: everything
+reruns, and each configuration is counted again in the ledger. Convert the index to one unit
+(for example `df.index = df.index.as_unit("ns")`) before creating the study to keep hashes stable.
+
 ## Not covered
 
 Errors from connecting to a Ray cluster (`ray_address`) come from Ray itself and were not

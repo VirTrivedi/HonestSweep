@@ -806,6 +806,9 @@ Remedy: commit or archive the ledger folder, and treat it as part of the researc
 
 ### Other limits
 
+For Optuna, the `space(trial)` call shape and the required `n_trials` are deliberate; see the
+[design notes](guide.md#design-notes).
+
 The statistics (variance of trial Sharpes, effective N, PBO) use only successful trials on the
 current data; the [FAQ](faq.md) lists the remaining caveats of the deflation itself.
 
