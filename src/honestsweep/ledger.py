@@ -1,10 +1,12 @@
 """Append-only SQLite ledger plus one Parquet file of returns per trial."""
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 
 import pandas as pd
@@ -55,6 +57,7 @@ COLUMNS = ["study", "params", "code_hash", "data_hash", "cache_key", "status", "
            "honestsweep_version", "python_version", "hostname", "run_id", "grid_pos",
            "optuna_trial"]
 
+_IS_WINDOWS = os.name == "nt"
 _SAFE_KEY = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
@@ -105,10 +108,35 @@ class Ledger:
             raise ValueError(f"invalid cache_key {cache_key!r}: expected a short [A-Za-z0-9_-] token")
         return self.root / "returns" / f"{cache_key}.parquet"
 
+    def _write_returns(self, cache_key: str, returns: pd.Series) -> None:
+        """Write the Parquet atomically: temp file in the same folder, fsync, os.replace.
+
+        A reader (or a crash) never sees a half-written ``<cache_key>.parquet``. The temp name
+        ends in ``.tmp``, so the ``*.parquet`` globs ignore it; it is removed on any error.
+        """
+        final = self._returns_path(cache_key)
+        tmp = final.with_name(f".{cache_key}.{os.getpid()}-{uuid.uuid4().hex}.tmp")
+        try:
+            returns.rename("returns").to_frame().to_parquet(tmp)
+            with open(tmp, "rb+") as f:  # flush the data to disk before the rename publishes it
+                os.fsync(f.fileno())
+            for attempt in range(20):
+                try:
+                    os.replace(tmp, final)
+                    break
+                except PermissionError:
+                    # Windows: the target is briefly open in another process. Bounded retry.
+                    if not _IS_WINDOWS or attempt == 19:
+                        raise
+                    time.sleep(0.01 * (attempt + 1))
+        finally:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+
     def add(self, row: dict, returns: pd.Series | None = None) -> int:
         """Write returns first, then the ledger row, so an ok row always has its Parquet."""
         if returns is not None:
-            returns.rename("returns").to_frame().to_parquet(self._returns_path(row["cache_key"]))
+            self._write_returns(row["cache_key"], returns)
         cols = ",".join(COLUMNS)
         qs = ",".join("?" * len(COLUMNS))
         with self.con:

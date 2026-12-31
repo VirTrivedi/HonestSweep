@@ -221,6 +221,8 @@ class Study:
             self.ledger.con.execute("DELETE FROM trials")
         for p in (self.root / "returns").glob("*.parquet"):
             p.unlink()
+        for p in (self.root / "returns").glob(".*.tmp"):  # leftovers of an interrupted write
+            p.unlink(missing_ok=True)
 
     # -- running ---------------------------------------------------------------
     def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
