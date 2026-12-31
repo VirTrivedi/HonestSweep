@@ -249,8 +249,8 @@ def test_bad_strategy_outputs_fail_not_crash(tmp_path, data, fn, msg):
         r.best()
     with pytest.raises(ValueError, match="no successful"):
         r.honest()
-    with pytest.raises(ValueError, match="no successful"):
-        r.report(str(tmp_path / "r.html"))
+    out = r.report(str(tmp_path / "r.html"))  # a page is written even though honest() raises
+    assert "No trial succeeded" in Path(out).read_text(encoding="utf-8")
     assert len(r.trials) == 1 and r.ok().empty
 
 
