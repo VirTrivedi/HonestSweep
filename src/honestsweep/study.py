@@ -97,6 +97,7 @@ class Study:
 
     # -- ledger ----------------------------------------------------------------
     def trials(self) -> pd.DataFrame:
+        """The whole ledger, one row per recorded run (failed and superseded code included)."""
         return self.ledger.trials()
 
     def external_trials(self) -> pd.DataFrame:
@@ -161,6 +162,28 @@ class Study:
                                  "pass the cache_key instead")
             return keys[0]
         raise TypeError("expected a cache_key string or a params dict, got " + type(ref).__name__)
+
+    def results(self) -> Results:
+        """Results for the registered strategy, built from the cache. Runs nothing."""
+        if self._fn is None:
+            raise RuntimeError("no strategy registered: register one with @study.strategy "
+                               "(the same function you ran) before calling results()")
+        if self.data is None:
+            raise RuntimeError("Study needs data=... to select the trials of the current data; "
+                               "reopen with Study.open(name, data=...)")
+        t = self.ledger.trials()
+        cached = t[(t["code_hash"] == self._code_hash) & (t["data_hash"] == self._data_hash)
+                   & (t["status"] == "ok")]
+        if cached.empty:
+            raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
+        ppy = self.ledger.get_meta("periods_per_year")
+        if ppy is None:
+            ppy = _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
+        return Results(self, int(ppy))
+
+    def honest(self, S: int = 16, seed: int = 0):
+        """Shortcut for ``study.results().honest(S, seed)``."""
+        return self.results().honest(S=S, seed=seed)
 
     def reset(self, confirm: bool = False) -> None:
         if not confirm:

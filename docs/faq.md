@@ -59,6 +59,13 @@ are not supported with Ray.
 
 ## FAQ
 
+**`RuntimeError: A worker process died before returning a result`, what do I do?** Almost always
+a script that calls `study.run(...)` at top level. On macOS and Windows the worker processes
+re-import the script, so wrap the call in `if __name__ == "__main__":`. Notebooks and `n_jobs=1`
+do not need this. If the guard is already there, the strategy is killing its process (segfault,
+`os._exit`, out of memory); run with `n_jobs=1` to see why. The original `BrokenProcessPool` is
+attached as the exception's cause.
+
 **Does editing a comment add trials?** No. Comments, docstrings, whitespace, decorators and the
 function name are normalized away. Changing a constant or any logic does.
 

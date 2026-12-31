@@ -20,11 +20,17 @@ study = hs.Study("momentum", data=prices)   # ./.honestsweep/momentum/ (SQLite +
 def momentum(data, lookback, hold):
     ...                                     # return a pd.Series of per-period returns
 
-res = study.run({"lookback": range(5, 100, 5), "hold": [1, 5, 10]})
-res.best()                                  # best config by in-sample Sharpe
-print(res.honest())                         # DSR (raw / effective N), PSR, PBO, MinTRL, verdict
-res.report("report.html")                   # self-contained HTML report
+if __name__ == "__main__":                  # required in scripts on macOS/Windows (see below)
+    res = study.run({"lookback": range(5, 100, 5), "hold": [1, 5, 10]})
+    res.best()                              # best config by in-sample Sharpe
+    print(res.honest())                     # DSR (raw / effective N), PSR, PBO, MinTRL, verdict
+    res.report("report.html")               # self-contained HTML report
 ```
+
+Put `study.run(...)` under an `if __name__ == "__main__":` guard when you run a script. The
+default local backend uses worker processes, which on macOS and Windows re-import your script;
+without the guard you get a `RuntimeError` ("A worker process died...") instead of results. In a
+notebook or REPL no guard is needed.
 
 CLI: `honestsweep ls`, `honestsweep show <study>`, `honestsweep report <study> -o report.html`.
 
