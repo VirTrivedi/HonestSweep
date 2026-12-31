@@ -178,7 +178,7 @@ def test_set_of_strings_sorted():
 
 def _run_py(code, seed):
     env = {**os.environ, "PYTHONHASHSEED": str(seed)}
-    return subprocess.run([sys.executable, "-I", "-c", textwrap.dedent(code)], env=env,
+    return subprocess.run([sys.executable, "-s", "-c", textwrap.dedent(code)], env=env,
                           capture_output=True, text=True, check=True).stdout.strip()
 
 
