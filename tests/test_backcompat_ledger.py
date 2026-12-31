@@ -117,7 +117,12 @@ def _third_version(data, lookback, hold):
 def test_new_trial_on_top_of_old_ledger(home):
     before = dump(home)
     rng = np.random.default_rng(20240101)
-    data = pd.DataFrame({"ret": rng.normal(0, 0.01, 300)}, index=pd.bdate_range("2020-01-01", periods=300))
+    idx = pd.bdate_range("2020-01-01", periods=300)
+    if not hasattr(idx, "as_unit"):
+        pytest.skip("pandas < 2 has no datetime64[us] index; the 0.1.0 data hash was recorded with [us]")
+    # 0.1.0's ledger was recorded on pandas 3 (datetime64[us] index). The hashed int64 values
+    # differ per unit, so pin the unit to make the hash identical on pandas 2.x too.
+    data = pd.DataFrame({"ret": rng.normal(0, 0.01, 300)}, index=idx.as_unit("us"))
     s = hs.Study.open("legacy", data=data)
     s.strategy(_third_version)
     res = s.run({"lookback": [5], "hold": [1]}, n_jobs=1, progress=False)
