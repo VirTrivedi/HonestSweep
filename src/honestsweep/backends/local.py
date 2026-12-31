@@ -187,8 +187,13 @@ def run_local(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs: int = -
         return
     with ProcessPoolExecutor(max_workers=min(n_jobs, len(tasks)), initializer=_init,
                              initargs=(cloudpickle.dumps(fn), cloudpickle.dumps(data))) as ex:
-        futs = [ex.submit(_work, idx, p) for idx, p in tasks]
+        futs = []
         try:
+            try:
+                for idx, p in tasks:
+                    futs.append(ex.submit(_work, idx, p))
+            except BrokenProcessPool as e:  # pool died while still submitting
+                raise _pool_error(e) from e
             for f in as_completed(futs):
                 try:
                     res = f.result()
