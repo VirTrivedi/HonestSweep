@@ -56,3 +56,36 @@ def test_study_sharpe_matches_stats_sharpe(tmp_path):
 def json_a(params):
     import json
     return json.loads(params)["a"]
+
+
+def _cli(args, home):
+    return subprocess.run([sys.executable, "-m", "honestsweep.cli", *args], capture_output=True, text=True,
+                          env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(home.parent), timeout=120)
+
+
+def test_cli_show_and_report_with_fractional_periods_per_year(tmp_path):
+    home = tmp_path / "h"
+    s = hs.Study("frac", data=_data(300), root=home / "frac")
+    s.strategy(lambda data, a: data["ret"] * (1 + a) + a * 1e-4)
+    s.run({"a": [1, 2, 3, 4]}, n_jobs=1, progress=False, periods_per_year=6.5)
+    assert Ledger(home / "frac").get_meta("periods_per_year") in ("6.5", 6.5)
+    p = _cli(["show", "frac"], home)
+    assert p.returncode == 0, p.stderr
+    p = _cli(["show", "frac", "--json"], home)
+    assert p.returncode == 0, p.stderr
+    p = _cli(["report", "frac", "-o", str(tmp_path / "r.html")], home)
+    assert p.returncode == 0, p.stderr
+    assert (tmp_path / "r.html").exists()
+
+
+def test_subprocess_imports_the_same_honestsweep():
+    """Guards the release gate: a child process must import the package this run imports,
+    not a different checkout injected through PYTHONPATH or sys.path."""
+    env = {k: v for k, v in ENV.items() if k != "PYTHONPATH"}
+    out = subprocess.run([sys.executable, "-c", "import honestsweep; print(honestsweep.__file__)"],
+                         capture_output=True, text=True, env=env, cwd=str(REPO.parent), timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert Path(out.stdout.strip()).resolve() == Path(hs.__file__).resolve()
+    for name in ("test_qa_report_cli.py", "test_qa_study.py", "test_readme_snippet.py"):
+        text = (REPO / "tests" / name).read_text()
+        assert '/ "src"' not in text, f"{name} must not put src/ on PYTHONPATH"
