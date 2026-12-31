@@ -37,7 +37,10 @@ def _kill_tree(proc):
 
 def run_script(tmp_path, body, timeout=120):
     path = tmp_path / "script.py"
-    path.write_text(PRELUDE + textwrap.dedent(body))
+    # If the script (or a spawned worker re-importing it) is still alive shortly before we give up,
+    # every thread's stack goes to stderr, so a CI hang shows where it is stuck.
+    dump = f"import faulthandler; faulthandler.dump_traceback_later({max(timeout - 15, 5)}, exit=False)\n"
+    path.write_text(dump + PRELUDE + textwrap.dedent(body))
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" \
         else {"start_new_session": True}
     proc = subprocess.Popen([sys.executable, str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -52,6 +55,18 @@ def run_script(tmp_path, body, timeout=120):
         if proc.poll() is None:
             _kill_tree(proc)
     return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+
+
+def test_hung_script_is_killed_and_reports_stacks(tmp_path):
+    with pytest.raises(pytest.fail.Exception) as ei:
+        run_script(tmp_path, """
+            import time
+            time.sleep(60)
+        """, timeout=8)
+    msg = str(ei.value)
+    assert "script hung for 8s" in msg
+    assert "Timeout (0:00:05)!" in msg  # faulthandler stack dump reached stderr
+    assert "script.py" in msg
 
 
 def test_missing_main_guard_gives_actionable_error(tmp_path):
