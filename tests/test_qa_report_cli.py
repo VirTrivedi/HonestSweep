@@ -14,7 +14,7 @@ from honestsweep.study import _infer_ppy
 from tests import qa_fixtures as Q
 
 REPO = Path(__file__).resolve().parents[1]
-ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO / "src"), str(REPO)]), "LOKY_MAX_CPU_COUNT": "2"}
+ENV = {**os.environ, "PYTHONPATH": str(REPO), "LOKY_MAX_CPU_COUNT": "2"}
 
 
 def mk(tmp_path, data, fn, name="t"):
