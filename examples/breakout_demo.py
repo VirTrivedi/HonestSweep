@@ -26,7 +26,8 @@ def breakout(data, channel, hold, cost):
     lo = px.rolling(channel).min().shift(1)
     trigger = pd.Series(np.where(px > hi, 1.0, np.where(px < lo, -1.0, np.nan)), index=r.index)
     # signal known at today's close, traded from tomorrow; stays on for `hold` bars
-    pos = trigger.ffill(limit=hold - 1).fillna(0.0).shift(1).fillna(0.0)
+    held = trigger.ffill(limit=hold - 1) if hold > 1 else trigger  # ffill(limit=0) raises
+    pos = held.fillna(0.0).shift(1).fillna(0.0)
     turnover = pos.diff().abs().fillna(0.0)
     return (pos * r - cost * turnover).iloc[channel + 1:]
 
