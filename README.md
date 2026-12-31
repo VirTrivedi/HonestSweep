@@ -51,6 +51,7 @@ renaming the function do not.
   sweeps 240 momentum configurations on a random walk and shows the winner failing deflation.
 - Scripts: [`examples/optuna_demo.py`](examples/optuna_demo.py) (Optuna adapter) and
   [`examples/ray_demo.py`](examples/ray_demo.py) (Ray backend), modeled on `examples/null_demo.py`.
+- Scripts: [`examples/mean_reversion_demo.py`](examples/mean_reversion_demo.py) (many near-duplicate configs, small N_eff) and [`examples/breakout_demo.py`](examples/breakout_demo.py) (channel length x holding period grid), both on seeded noise.
 
 Optional Ray backend: `backend="ray"` tested on a real single-machine Ray, not yet on a multi-node cluster. Per-trial
 `timeout=` is local-backend only. Optuna adapter:
