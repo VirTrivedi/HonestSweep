@@ -82,6 +82,44 @@ configuration. The statistic is computed twice:
 A DSR below 0.95 means that, at the 5 percent level, you cannot reject that the best Sharpe is
 what luck alone would produce given this much searching.
 
+## Serial correlation: the independent-returns assumption
+
+PSR, DSR and MinTRL as implemented here use the standard error \(\sqrt{(1 - \gamma_3 \widehat{SR} +
+\frac{\gamma_4 - 1}{4}\widehat{SR}^2)/(T-1)}\) for the Sharpe estimate. It corrects for skewness
+and kurtosis but treats the \(T\) returns as **independent**: it contains no autocorrelation term.
+(This page does not claim what the original papers assume beyond the formulas quoted above; the
+statement is about the code in `honestsweep.stats`.) When the returns of the best trial are
+positively autocorrelated, the true standard error of its Sharpe is larger than the formula says,
+so PSR and DSR are overconfident and the verdict can say `survives deflation` too often.
+
+honestsweep does **not** adjust any statistic for this. It measures the problem on the best
+trial's returns and warns:
+
+\[
+\mathrm{VIF} = \max\!\Big(1,\; 1 + 2\sum_{k=1}^{q}\Big(1 - \frac{k}{q+1}\Big)\hat\rho_k\Big),
+\qquad q = 20
+\]
+
+with \(\hat\rho_k\) the lag-\(k\) sample autocorrelation (mean-centred). This is the
+Bartlett-weighted variance-inflation factor of a sample mean (the same definition as
+`benchmarks/correlated_grid_fp.py`). It is 1 for independent returns and about \(h\) for a
+\(h\)-period moving average of independent returns. `honest()` reports `best_autocorr_lag1`,
+`best_autocorr_vif` and `autocorr_warning`, which is true when VIF is above 2
+(`AUTOCORR_VIF_FLAG` in `honestsweep.stats.core`); a flag line is added to `flags`, and the report and
+`honestsweep show` print the same caution. The verdict, DSR, PBO and every other number are
+unchanged. `honestsweep.stats.autocorr_vif`, `lag1_autocorr`.
+
+The threshold comes from the null simulations in
+[`benchmarks/results/correlated_grid_fp_reps200.md`](https://github.com/VirTrivedi/honestsweep/blob/main/benchmarks/results/correlated_grid_fp_reps200.md)
+and the same generators rerun for 40 seeds per grid: the winner's VIF stayed at or below 1.9 on
+every grid whose returns are not smoothed (up to 1.5 on null data, up to 1.9 with an injected
+AR(1) signal of coefficient 0.3, where the true VIF is about 1.9), and was between 3.8 and 11.2 (median about 7) on the grid whose trials are independently
+rolling-mean smoothed. On the lookback x hold grid with smoothed P&L, 93 percent of null sweeps
+were above 2 (median 8.1); the other 7 percent had an unsmoothed winner (hold 1), where a VIF of 1
+is correct. Those smoothed grids gave 20 percent false positive verdicts. A cut-off of 2 sits in that gap. It is a heuristic, not a test: a VIF below 2 does not
+certify independence, and the 20-lag window cannot see longer memory. The benchmark's candidate
+corrections (dividing \(T\) by the VIF, scaling every trial's Sharpe) are not implemented.
+
 ## Effective number of trials
 
 Trials are not independent: neighbouring parameter values trade almost the same positions, and
