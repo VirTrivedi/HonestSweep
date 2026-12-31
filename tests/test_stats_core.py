@@ -85,3 +85,35 @@ def test_running_curve():
     assert math.isclose(fixed[2], expected_max_sharpe(3, 0.01))
     _, fn = running_curve(s, lambda p: 0.02)
     assert math.isclose(fn[4], expected_max_sharpe(5, 0.02))
+
+
+def test_prime_cpu_count_never_raises():
+    from honestsweep.stats.effective_n import _prime_cpu_count
+
+    _prime_cpu_count()
+    _prime_cpu_count()
+
+
+def test_clustering_quiet_without_sysctl(tmp_path):
+    """With no sysctl/lscpu on PATH, clustering must not emit loky warnings/tracebacks."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import numpy as np, pandas as pd\n"
+        "from honestsweep.stats.effective_n import effective_n_clustering\n"
+        "r = np.random.default_rng(0).normal(size=(300, 12))\n"
+        "print(effective_n_clustering(pd.DataFrame(r))[0])\n"
+    )
+    if sys.platform == "win32":
+        # sysctl is irrelevant on Windows, and an emptied env breaks winsock init
+        # (WinError 10106); keep the environment intact there.
+        env = dict(os.environ)
+    else:
+        env = {"PATH": str(tmp_path), "HOME": str(tmp_path)}
+    p = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert 1 <= int(p.stdout.strip()) <= 12  # cluster count varies with sklearn/numpy; test is about noise
+    for bad in ("sysctl", "Traceback", "UserWarning", "Errno"):
+        assert bad not in p.stderr, p.stderr

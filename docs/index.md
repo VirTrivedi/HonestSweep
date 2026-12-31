@@ -64,7 +64,7 @@ Next steps:
   shows the winner failing deflation.
 - See [How the statistics work](statistics.md) for the formulas and references.
 
-[nb]: https://github.com/VirTrivedi/honestsweep/blob/main/examples/flagship_null_momentum.ipynb
+[nb]: https://github.com/VirTrivedi/HonestSweep/blob/main/examples/flagship_null_momentum.ipynb
 
 !!! warning "Status"
     honestsweep is alpha software (`0.1.0`). The statistics are diagnostics, not proofs; see
