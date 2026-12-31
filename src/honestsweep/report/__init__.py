@@ -96,6 +96,11 @@ def mintrl_summary(h, n_obs, ppy: int) -> tuple[list[tuple[str, str]], str, str]
                   "This says nothing about selection bias; see the deflated Sharpe above."), "good"
 
 
+def _plotly_text(v) -> str:
+    """Escape ``v`` for plotly titles/tick labels (plotly.js decodes the entities when drawing)."""
+    return html.escape(str(v), quote=False)
+
+
 def _panel(title: str, rows, note: str, cls: str, chart: str) -> str:
     kv = "".join(f"<tr><td>{html.escape(a)}</td><td><b>{html.escape(b)}</b></td></tr>" for a, b in rows)
     return (f"<h2>{html.escape(title)}</h2><table class=\"kv\">{kv}</table>"
@@ -163,9 +168,11 @@ def write_report(res, path: str) -> str:
     if len(varying) == 2:
         pdf["sharpe"] = ok["sharpe"].to_numpy() * ann
         pv = pdf.pivot_table(index=varying[0], columns=varying[1], values="sharpe", aggfunc="max")
-        f = go.Figure(go.Heatmap(z=pv.values, x=[str(c) for c in pv.columns],
-                                 y=[str(i) for i in pv.index], colorscale="Viridis"))
-        f.update_layout(xaxis_title=varying[1], yaxis_title=varying[0])
+        # plotly.js renders a small HTML subset (<b>, <br>, <a href>) in titles and tick labels, and
+        # decodes entities when drawing, so escape user-controlled text (param names/values).
+        f = go.Figure(go.Heatmap(z=pv.values, x=[_plotly_text(c) for c in pv.columns],
+                                 y=[_plotly_text(i) for i in pv.index], colorscale="Viridis"))
+        f.update_layout(xaxis_title=_plotly_text(varying[1]), yaxis_title=_plotly_text(varying[0]))
         figs.append(("Parameter heatmap (annualized Sharpe)", _fig_html(f)))
 
     # 7. equity
