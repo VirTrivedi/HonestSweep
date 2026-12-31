@@ -29,7 +29,7 @@ import pytest
 import honestsweep as hs
 from honestsweep import cli as hs_cli
 from honestsweep import ledger as ledger_mod
-from honestsweep.ledger import Ledger
+from honestsweep.ledger import Ledger, LedgerError
 from honestsweep.results import Results
 from tests import strategies as S
 
@@ -228,33 +228,40 @@ def _corrupt(path: Path, how: str) -> None:
 
 @pytest.mark.parametrize("how", ["truncated", "zero", "non_returns"])
 def test_unreadable_returns_file_is_loud_in_statistics(root, how):
-    """Stats never return a number computed from a broken file (error is raised, albeit late)."""
+    """Without a rerun, stats never return a number computed from a broken file."""
     _corrupt(root / "returns" / f"{first_ok_key(root)}.parquet", how)
-    s = open_study(root)
-    res = s.run(GRID, n_jobs=1, progress=False)  # silently a cache hit today (see xfail below)
     with pytest.raises((OSError, ValueError, KeyError)):
-        res.honest()
+        Results(open_study(root), 252).honest()
 
 
-@pytest.mark.xfail(strict=True, reason="has_ok() only checks that the file exists, so a truncated, "
-                   "zero-byte, schema-less or wrong-length returns file is reported as a cache hit "
-                   "and the next statistics call dies with a pyarrow error or KeyError('returns'). "
-                   "Want: treat an unusable file as a cache miss and recompute it.")
 @pytest.mark.parametrize("how", ["truncated", "zero", "non_returns", "other_length"])
 def test_unusable_returns_file_is_recomputed_on_rerun(root, how):
-    _corrupt(root / "returns" / f"{first_ok_key(root)}.parquet", how)
-    s = rerun_and_check(root)
-    assert not problems(s)
-    s.run(GRID, n_jobs=1, progress=False).honest()
-
-
-def test_valid_but_wrong_length_returns_file_silently_changes_statistics(root):
-    """Documents a SILENT WRONG RESULT: no error, but PBO / N_eff are computed on the wrong sample."""
+    """has_ok() checks the file exists, parses, has a 'returns' column and n_obs rows."""
     key = first_ok_key(root)
     before = open_study(root).run(GRID, n_jobs=1, progress=False).honest()
+    _corrupt(root / "returns" / f"{key}.parquet", how)
+    s = rerun_and_check(root)
+    assert not problems(s)
+    after = s.run(GRID, n_jobs=1, progress=False).honest()
+    assert (after.n_trials_raw, after.n_trials_ok) == (before.n_trials_raw, before.n_trials_ok)
+    assert after.pbo == before.pbo and after.best_sharpe == before.best_sharpe
+    assert len(s.trials()) == N_CFG + 1       # append-only: the recovery adds one row
+
+
+@pytest.mark.xfail(strict=True, reason="SILENT WRONG RESULT: Results reads returns files without "
+                   "checking their length against n_obs, so a valid Parquet file with the wrong number "
+                   "of rows shrinks the inner join and PBO / N_eff are computed on the wrong sample "
+                   "(only a Study.run, which recomputes such files, repairs it).  Want: an error, or "
+                   "the same statistics as before.")
+def test_valid_but_wrong_length_returns_file_silently_changes_statistics_without_rerun(root):
+    key = first_ok_key(root)
+    before = Results(open_study(root), 252).honest()
     _corrupt(root / "returns" / f"{key}.parquet", "other_length")
-    after = open_study(root).run(GRID, n_jobs=1, progress=False).honest()  # no exception
-    assert before.pbo is not None and after.pbo is None   # inner join shrank to 3 rows -> PBO vanished
+    try:
+        after = Results(open_study(root), 252).honest()
+    except (OSError, ValueError, KeyError):
+        return
+    assert after.pbo == before.pbo
 
 
 def test_deleted_returns_file_for_ok_row_is_recomputed(root):
@@ -278,6 +285,40 @@ def test_deleted_returns_file_fails_loudly_without_rerun(root):
         Results(s, 252).honest()
 
 
+def _insert_foreign_row(root: Path, key) -> None:
+    """Copy the first ok row under another cache_key and params, like a row merged from another ledger."""
+    c = sqlite3.connect(db_of(root))
+    cols = ",".join(ledger_mod.COLUMNS)
+    row = dict(zip(ledger_mod.COLUMNS, c.execute(f"SELECT {cols} FROM trials WHERE status='ok'").fetchone()))
+    row.update(cache_key=key, params='{"lookback": 99, "hold": 99}')
+    c.execute(f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(row))})", list(row.values()))
+    c.commit()
+    c.close()
+
+
+@pytest.mark.parametrize("key", ["../../etc/passwd", "a/b", "x" * 200, ""])
+def test_unsafe_cache_key_row_is_skipped_with_a_warning_not_fatal(root, key, tmp_path):
+    _insert_foreign_row(root, key)
+    res = Results(open_study(root), 252)
+    with pytest.warns(UserWarning, match="invalid cache_key"):
+        h = res.honest()
+    assert h.n_trials_ok == N_CFG and h.n_trials_raw == N_CFG + 1   # skipped for results, still in N
+    assert any("invalid cache_key" in f for f in h.flags)
+    assert len(res.returns_matrix().columns) == N_CFG
+    assert len(res.trials) == N_CFG
+    assert res.report(str(tmp_path / "r.html"))
+
+
+def test_unsafe_cache_key_warns_once_per_key(root):
+    _insert_foreign_row(root, "../x")
+    res = Results(open_study(root), 252)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        res.trials, res.trials  # noqa: B018
+        res.ok()
+    assert len([x for x in w if "invalid cache_key" in str(x.message)]) == 1
+
+
 # ---------------------------------------------------------------------------------------------
 # 3. SQLite file damage
 # ---------------------------------------------------------------------------------------------
@@ -289,10 +330,9 @@ def _drop_wal(root: Path) -> None:
 
 
 def relevant(ws) -> list:
-    """Warnings about the ledger itself (ignore pandas/numpy deprecation noise)."""
-    keys = ("ledger", "returns", "orphan", "version", "trial")
-    return [w for w in ws if any(k in str(w.message).lower() for k in keys)
-            and "infer_freq" not in str(w.message)]
+    """Warnings that mention the ledger, excluding deprecation noise from pandas/numpy/pyarrow."""
+    return [w for w in ws if "ledger" in str(w.message).lower()
+            and not issubclass(w.category, (DeprecationWarning, FutureWarning, PendingDeprecationWarning))]
 
 
 def _opened_or_error(root: Path):
@@ -329,26 +369,39 @@ def test_garbage_database_is_a_clean_error_and_untouched(root):
     assert db_of(root).read_bytes() == junk
 
 
-@pytest.mark.xfail(strict=True, reason="A zero-byte ledger.sqlite is a valid empty SQLite file, so the "
-                   "whole trial history silently disappears (N resets to 0, DSR is no longer deflated) "
-                   "while the returns files stay behind as orphans.  Want: an error or warning when "
-                   "returns/*.parquet exist but the trials table is empty.")
 def test_zero_byte_database_is_not_silent(root):
+    """A zero-byte file is a valid empty SQLite database; opening it must not start an empty study."""
     _drop_wal(root)
     db_of(root).write_bytes(b"")
-    exc, warns, _n = _opened_or_error(root)
-    assert exc is not None or relevant(warns)
+    exc, _warns, _n = _opened_or_error(root)
+    assert isinstance(exc, LedgerError) and "trial history" in str(exc) and str(root) in str(exc)
+    assert len(parquets(root)) == N_CFG
 
 
-@pytest.mark.xfail(strict=True, reason="Same as zero-byte database: a dropped trials table is recreated "
-                   "empty with no notice while its returns files remain.")
 def test_dropped_trials_table_is_not_silent(root):
     c = sqlite3.connect(db_of(root))
     c.execute("DROP TABLE trials")
     c.commit()
     c.close()
-    exc, warns, _n = _opened_or_error(root)
-    assert exc is not None or relevant(warns)
+    exc, _warns, _n = _opened_or_error(root)
+    assert isinstance(exc, LedgerError)
+    assert len(parquets(root)) == N_CFG
+
+
+def test_deliberate_fresh_start_is_still_possible(root):
+    """The documented way out: reset() (or deleting returns/*.parquet) gives an empty, usable study."""
+    s = open_study(root)
+    s.reset(confirm=True)
+    s.ledger.close()
+    s = open_study(root)
+    assert len(s.trials()) == 0
+    s.run(GRID, n_jobs=1, progress=False)
+    assert len(s.trials()) == N_CFG
+
+
+def test_new_study_and_empty_returns_dir_are_fine(tmp_path):
+    s = hs.Study("t", data=make_data(), root=tmp_path / "t")
+    assert len(s.trials()) == 0
 
 
 # ---------------------------------------------------------------------------------------------
@@ -440,26 +493,35 @@ def test_new_study_in_read_only_home_is_a_clean_error(tmp_path, monkeypatch):
 
 @posix_only
 @not_root
-@pytest.mark.xfail(strict=True, reason=(
-    "Opening an existing ledger on read-only storage fails inside Ledger.__init__ (PRAGMA "
-    "journal_mode / CREATE IF NOT EXISTS need a write) with sqlite's bare 'attempt to write a "
-    "readonly database': no path, no hint, and ls/show/report cannot be used on an archived study."))
-def test_existing_ledger_in_read_only_directory_gives_actionable_error_or_reads(root):
-    """Want: reading a read-only ledger works, or the error names the path / says read-only."""
+def test_existing_ledger_in_read_only_directory_can_be_read(root):
+    """An archived study on read-only storage opens (immutable) for ls/show/report; writes fail clearly."""
     for p in (root, root / "returns"):
         p.chmod(0o500)
     db_of(root).chmod(0o400)
     try:
-        try:
-            s = hs.Study.open("t", data=make_data(), root=root)
-            assert len(s.trials()) == N_CFG
-        except Exception as e:  # noqa: BLE001
-            msg = str(e).lower()
-            assert str(root).lower() in msg or "read-only" in msg or "read only" in msg, \
-                f"{type(e).__name__}: {e}"
+        s = open_study(root)
+        assert s.ledger.readonly and len(s.trials()) == N_CFG
+        assert Results(s, 252).honest().n_trials_raw == N_CFG
+        with pytest.raises(PermissionError, match="read-only"):
+            s.run({"lookback": [7], "hold": [1]}, n_jobs=1, progress=False)
+        with pytest.raises(PermissionError, match="read-only"):
+            s.add_external_trials(3, "elsewhere")
+        s.ledger.close()
     finally:
         for p in (root, root / "returns"):
             p.chmod(0o700)
+        db_of(root).chmod(0o600)
+
+
+@posix_only
+@not_root
+def test_read_only_ledger_with_unmerged_wal_is_refused(root):
+    Path(str(db_of(root)) + "-wal").write_bytes(b"x" * 64)   # rows could be hiding in here
+    db_of(root).chmod(0o400)
+    try:
+        with pytest.raises(LedgerError, match="write-ahead log"):
+            hs.Study.open("t", data=make_data(), root=root)
+    finally:
         db_of(root).chmod(0o600)
 
 
@@ -639,11 +701,7 @@ def test_wal_and_shm_removed_after_clean_close_loses_nothing(root):
 
 
 @posix_only
-@pytest.mark.xfail(strict=True, reason="After a crash the newest committed rows live only in the -wal "
-                   "file; deleting it (e.g. by a cleanup script or a copy that skipped it) silently "
-                   "drops them while their returns files remain.  SQLite cannot prevent this, but the "
-                   "ledger could notice returns/*.parquet files that have no row.  Want: warning/error.")
-def test_wal_deleted_after_crash_loses_committed_rows_silently(tmp_path, crashed):
+def test_wal_deleted_after_crash_loses_committed_rows_loudly(tmp_path, crashed):
     src, rc, err = crashed["after_commit"]
     assert rc == -signal.SIGKILL, err[-600:]
     root = tmp_path / "t"
@@ -651,6 +709,6 @@ def test_wal_deleted_after_crash_loses_committed_rows_silently(tmp_path, crashed
     wal = Path(str(db_of(root)) + "-wal")
     assert wal.exists() and wal.stat().st_size > 0   # the committed rows are only in here
     _drop_wal(root)
-    exc, warns, n = _opened_or_error(root)
-    assert n == 0 and len(parquets(root)) == 3        # confirms the loss ...
-    assert exc is not None or relevant(warns)                   # ... which should not be silent
+    exc, _warns, _n = _opened_or_error(root)
+    assert len(parquets(root)) == 3                   # the returns files are still there ...
+    assert isinstance(exc, LedgerError)               # ... so the lost rows are noticed, not silent

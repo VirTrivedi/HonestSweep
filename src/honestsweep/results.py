@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
 
 from . import stats as st
+from .ledger import _SAFE_KEY
 
 
 def check_periods_per_year(value, source: str = "periods_per_year"):
@@ -70,6 +72,7 @@ class Results:
         self._honest: Honest | None = None
         self._honest_sig: tuple | None = None
         self._cache: dict = {}
+        self._skipped: set = set()   # unsafe cache_keys already warned about
 
     # -- data ------------------------------------------------------------------
     @property
@@ -80,6 +83,16 @@ class Results:
     def trials(self) -> pd.DataFrame:
         df = self.all_trials
         df = df[df["data_hash"] == self.study._data_hash]
+        bad = pd.Series([not (isinstance(k, str) and _SAFE_KEY.fullmatch(k)) for k in df["cache_key"]],
+                        index=df.index, dtype=bool)
+        if bad.any():  # a shared or merged ledger can hold a key that is not a safe file name
+            fresh = {repr(k) for k in df.loc[bad, "cache_key"]} - self._skipped
+            if fresh:
+                self._skipped |= fresh
+                warnings.warn(f"ignoring {int(bad.sum())} ledger row(s) with an invalid cache_key "
+                              f"({', '.join(sorted(fresh)[:3])}): they have no returns file and are "
+                              "left out of results, but still count toward N", stacklevel=2)
+            df = df[~bad]
         df = df.assign(_ok=(df["status"] == "ok").astype(int))
         df = df.sort_values(["_ok", "trial_id"], ascending=[False, True]).drop_duplicates("cache_key")
         # run order: by sweep, then by position in that sweep's grid (not completion order,
@@ -161,6 +174,9 @@ class Results:
             flags.append(f"probability of backtest overfitting {pbo:.2f} > 0.5")
         if len(sharpes) < 20:
             flags.append("few trials: statistics are rough")
+        if self._skipped:
+            flags.append(f"{len(self._skipped)} ledger row key(s) with an invalid cache_key were "
+                         "ignored (no returns file); they still count toward raw N")
         if n_ext:
             flags.append(f"{n_ext} external trials count toward raw N only; effective N is "
                          "estimated from locally recorded trials")

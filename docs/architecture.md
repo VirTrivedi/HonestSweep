@@ -134,7 +134,9 @@ Invariants, and where each is enforced:
   the same study at once; that is what the WAL mode, the 30 s SQLite timeout and the retry loop
   in `Ledger.__init__` are for.
 - **Returns before row.** `Ledger.add` writes the Parquet file first and the row second, so an
-  `ok` row always has its Parquet file. `has_ok` additionally checks that the file exists.
+  `ok` row always has its Parquet file. `has_ok` additionally reads the file's Parquet footer and
+  requires a `returns` column and as many rows as the ledger's `n_obs`; a missing, truncated or
+  wrong-length file is a cache miss, so the trial is run again (and a new `ok` row is added).
 - **Dedupe by `cache_key`.** The ledger may hold several rows for one `cache_key` (a retried
   failure, a forced rerun of a failed config, a rerun after the Parquet file was deleted). A
   forced rerun of a config that is already `ok` writes no new row at all. `Results.trials`

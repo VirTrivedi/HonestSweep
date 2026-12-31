@@ -37,6 +37,19 @@ If you copy a ledger while a process is writing, copy the `-wal` and `-shm` file
 database, or use `sqlite3 ledger.sqlite ".backup copy.sqlite"`. A copy of `ledger.sqlite` alone
 can miss recent rows.
 
+**Lost history is detected.** If `ledger.sqlite` has no trial rows but `returns/` holds Parquet
+files, opening the study raises `LedgerError` instead of starting an empty study with N = 0. The
+usual causes are a zero-byte or replaced `ledger.sqlite`, a dropped `trials` table, or a `-wal`
+file deleted after a crash (the newest rows lived only in the WAL). Restore the database (with its
+`-wal`) from a backup, or delete `returns/*.parquet` to start over on purpose. `Study.reset()`
+leaves a state that opens fine. The check cannot see a *partial* loss: if some rows survive,
+orphan Parquet files are indistinguishable from the harmless ones left by a crash.
+
+**Rows with an unsafe `cache_key` are skipped, not fatal.** A row whose `cache_key` is not a
+short `[A-Za-z0-9_-]` token (possible in a merged or shared ledger) cannot name a returns file.
+`Results` ignores such a row with a `UserWarning` and a flag in `honest().flags`; the row still
+counts toward raw N, so the skip can only make the verdict more conservative.
+
 ## SQLite database
 
 `ledger.sqlite` has three tables and one index.
@@ -200,6 +213,15 @@ On open, if the very first setup hits `database is locked` (several processes cr
 new study), honestsweep retries up to 50 times with a growing sleep of 0.1 s upward before
 giving up. Each write is its own transaction. Readers do not block writers in WAL mode, so
 reading a ledger while a sweep runs is safe.
+
+**Read-only storage.** If the study folder or `ledger.sqlite` is not writable (an archive, a
+read-only mount), honestsweep opens the database with SQLite's `immutable=1`, so `ls`, `show`,
+`export`, `report` and `Results` work. `mode=ro` is not enough: a WAL database needs to create
+its `-shm` file. Because `immutable=1` skips locking and ignores the WAL, the open is refused
+(`LedgerError`) when a non-empty `-wal` file exists; open the study once on writable storage, or
+copy it there, to merge the log. Anything that writes (`run` on uncached configs, annotations,
+external trials) raises `PermissionError` naming the ledger. Do not mount a ledger read-only
+while another process is still writing to it.
 
 ## Parquet returns files
 
