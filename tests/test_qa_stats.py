@@ -44,18 +44,20 @@ def test_psr_nonpositive_variance_term_nan():
 
 def test_expected_max_sharpe_edges():
     assert st.expected_max_sharpe(1, 1) == 0.0
-    assert st.expected_max_sharpe(0, 1) == 0.0
     assert st.expected_max_sharpe(10, 0) == 0.0
-    assert st.expected_max_sharpe(10, -1) == 0.0
     assert st.expected_max_sharpe(2, 1) > 0
     assert st.expected_max_sharpe(1e6, 1) > st.expected_max_sharpe(1e3, 1)
     assert math.isfinite(st.expected_max_sharpe(1e12, 1))
-    assert st.expected_max_sharpe(None, 1) == 0.0
+    for bad_n in (0, None):  # invalid parameter: ValueError (see test_stats_invalid_input_policy)
+        with pytest.raises(ValueError):
+            st.expected_max_sharpe(bad_n, 1)
+    with pytest.raises(ValueError):
+        st.expected_max_sharpe(10, -1)
 
 
-def test_expected_max_sharpe_nan_var_is_not_silently_zero():
-    # debatable: NaN variance silently yields SR0 = 0 (no deflation)
-    assert st.expected_max_sharpe(10, float("nan")) == 0.0
+def test_expected_max_sharpe_nan_var_is_nan():
+    # bad data: a NaN variance gives NaN, not a silent "no deflation"
+    assert math.isnan(st.expected_max_sharpe(10, float("nan")))
 
 
 def test_dsr_monotone_in_n():

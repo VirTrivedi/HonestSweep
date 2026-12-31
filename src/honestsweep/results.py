@@ -9,6 +9,31 @@ import pandas as pd
 from . import stats as st
 
 
+def check_periods_per_year(value, source: str = "periods_per_year"):
+    """Validate an annualization factor: a finite real number > 0 (bool and str are rejected).
+    Returns an int when the value is whole (252.0 -> 252), else the float. Raises ValueError."""
+    ok = isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool)
+    if not ok or not np.isfinite(value) or value <= 0:
+        raise ValueError(f"{source} must be a positive finite number (e.g. 252 for daily bars), "
+                         f"got {value!r}")
+    return int(value) if float(value).is_integer() else float(value)
+
+
+def periods_per_year_from_meta(raw, default=252):
+    """Parse the `periods_per_year` ledger meta value (stored as text); `default` if absent."""
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = raw
+    try:
+        return check_periods_per_year(value, "periods_per_year in the ledger meta table")
+    except ValueError as e:
+        raise ValueError(f"{e}; the ledger is corrupt or was edited by hand. Re-run with "
+                         "periods_per_year=... to overwrite it") from None
+
+
 @dataclass
 class Honest:
     best_params: dict
@@ -41,7 +66,7 @@ class Results:
 
     def __init__(self, study, periods_per_year: int = 252):
         self.study = study
-        self.ppy = periods_per_year
+        self.ppy = check_periods_per_year(periods_per_year)
         self._honest: Honest | None = None
         self._honest_sig: tuple | None = None
         self._cache: dict = {}
@@ -126,6 +151,10 @@ class Results:
         mt = st.mintrl(sr, skew, kurt)
 
         flags = []
+        undefined = not np.isfinite(dsr_raw) or (pbo is not None and not np.isfinite(pbo))
+        if undefined:
+            flags.append("deflated Sharpe probability or PBO is undefined (NaN): "
+                         "returns contain non-finite values or degenerate statistics")
         if dsr_raw < 0.95:
             flags.append(f"deflated Sharpe probability {dsr_raw:.2f} < 0.95 at N={n_raw}")
         if pbo is not None and pbo > 0.5:
@@ -139,7 +168,8 @@ class Results:
                    + (f" ({n_ext} run externally)" if n_ext else "") + "; "
                    f"deflated Sharpe probability {dsr_raw:.2f}"
                    + (f"; probability of backtest overfitting {pbo:.2f}" if pbo is not None else "")
-                   + ": " + ("likely overfit" if (dsr_raw < 0.95 or (pbo or 0) > 0.5)
+                   + ": " + ("undefined (non-finite statistics)" if undefined
+                             else "likely overfit" if (dsr_raw < 0.95 or (pbo or 0) > 0.5)
                              else "survives deflation"))
         self._honest = Honest(
             best_params=best["params"], best_sharpe=sr, best_sharpe_ann=best["sharpe_annualized"],

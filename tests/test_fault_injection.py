@@ -589,14 +589,10 @@ def test_cli_missing_meta_does_not_silently_default_ppy(monthly_home, cli_ppy, c
     assert rc != 0 or cli_ppy["ppy"] == 12 or "periods_per_year" in capsys.readouterr().err
 
 
-@pytest.mark.xfail(strict=True, raises=ValueError, reason="A non-numeric periods_per_year in meta makes "
-                   "`honestsweep report` die with int('abc') ValueError and no mention of the ledger.")
-def test_cli_corrupt_meta_value_is_a_clean_error(monthly_home, cli_ppy):
+def test_cli_corrupt_meta_value_is_a_clean_error(monthly_home, cli_ppy, capsys):
     _sql(monthly_home, "UPDATE meta SET value='abc' WHERE key='periods_per_year'")
-    try:
-        hs_cli.main(["report", "t"])
-    except SystemExit:
-        pass
+    assert hs_cli.main(["report", "t"]) == 1
+    assert "periods_per_year" in capsys.readouterr().err
 
 
 def test_dropped_meta_table_is_recreated_and_trials_survive(root):

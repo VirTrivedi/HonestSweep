@@ -30,7 +30,7 @@ the hash. Returns the function unchanged.
 | `grid` | dict of parameter name to values (Cartesian product), or a list of parameter dicts. With `sampler=`, a function `space(trial) -> dict` |
 | `backend` | `"local"` or `"ray"` |
 | `n_jobs` | worker processes (`None` or `-1` = all CPUs, `1` = in-process); for Ray, cap on in-flight trials. With `sampler=`, the batch size of parallel ask-and-tell, and `None` means 1 (sequential) |
-| `periods_per_year` | annualization factor; inferred from the index frequency if `None` |
+| `periods_per_year` | annualization factor, a finite number > 0 (`ValueError` otherwise); inferred from the index frequency if `None` |
 | `force` | rerun cached configurations (not counted as new trials) |
 | `progress` | `None` (default): show the tqdm bar only when stderr is a TTY or notebook; `True`/`False` force it. `HONESTSWEEP_PROGRESS=0/1` applies when `None`. The bar goes to stderr |
 | `timeout` | per-trial limit in seconds; local backend only (also with `sampler=`) |

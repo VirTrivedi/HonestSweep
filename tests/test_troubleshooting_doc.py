@@ -168,3 +168,12 @@ def test_portability_limits_are_real_and_documented():
     ns = pd.DataFrame({"r": range(5)}, index=idx.as_unit("ns"))
     us = pd.DataFrame({"r": range(5)}, index=idx.as_unit("us"))
     assert data_hash(ns) != data_hash(us)
+
+
+@pytest.mark.parametrize("bad", [-5, 0, float("nan"), "252"])
+def test_invalid_periods_per_year(tmp_path, bad):
+    s = _study(tmp_path)
+    assert "periods_per_year must be a positive finite number (e.g. 252 for daily bars), got -5" in DOC
+    with pytest.raises(ValueError) as ei:
+        s.run({"k": [1]}, periods_per_year=bad, progress=False)
+    assert f"periods_per_year must be a positive finite number (e.g. 252 for daily bars), got {bad!r}" in str(ei.value)

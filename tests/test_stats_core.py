@@ -30,7 +30,7 @@ def test_sr0_and_dsr_closed_form():
     sr0 = math.sqrt(V) * ((1 - G) * ndtri(1 - 1 / N) + G * ndtri(1 - 1 / (N * math.e)))
     assert math.isclose(expected_max_sharpe(N, V), sr0, rel_tol=1e-12)
     assert 0.02 < sr0 < 0.06
-    assert expected_max_sharpe(1, V) == 0.0 and expected_max_sharpe(0, V) == 0.0
+    assert expected_max_sharpe(1, V) == 0.0
     sr, T, g3, g4 = 0.12, 500, 0.1, 4.0
     d = ndtr((sr - sr0) * math.sqrt(T - 1) / math.sqrt(1 - g3 * sr + (g4 - 1) / 4 * sr**2))
     assert math.isclose(dsr(sr, T, g3, g4, N, V), d, rel_tol=1e-12)

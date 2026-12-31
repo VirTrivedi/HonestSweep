@@ -66,6 +66,11 @@ def _write_bytes_stdout(data: bytes) -> None:
         sys.stdout.write(data.decode("utf-8"))
 
 
+def _ledger_ppy(s):
+    from .results import periods_per_year_from_meta
+    return periods_per_year_from_meta(s.ledger.get_meta("periods_per_year"))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="honestsweep")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -102,6 +107,11 @@ def main(argv=None) -> int:
             out.write_bytes(data)
             print(f"wrote {len(rows)} ledger rows to {out}", file=sys.stderr)
         return 0
+    if a.cmd in ("report", "show"):
+        try:
+            _ledger_ppy(s)
+        except ValueError as e:
+            print(f"honestsweep: {e}", file=sys.stderr); return 1
     t = s.trials()
     if a.cmd == "show" and a.json:
         ok = t[t.status == "ok"]
@@ -109,7 +119,7 @@ def main(argv=None) -> int:
             print("no successful trials", file=sys.stderr); return 1
         from .results import Results
         s._data_hash = ok.iloc[-1]["data_hash"]
-        h = Results(s, int(s.ledger.get_meta("periods_per_year", 252))).honest()
+        h = Results(s, _ledger_ppy(s)).honest()
         _write_bytes_stdout((_dumps(h.to_dict(), indent=2) + "\n").encode("utf-8"))
         return 0
     if a.cmd == "show":
@@ -129,7 +139,7 @@ def main(argv=None) -> int:
     if ok.empty:
         print("warning: no successful trials; writing a report of the failures only "
               "(no statistics)", file=sys.stderr)
-    print(Results(s, int(s.ledger.get_meta("periods_per_year", 252))).report(a.output))
+    print(Results(s, _ledger_ppy(s)).report(a.output))
     return 0
 
 

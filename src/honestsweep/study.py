@@ -11,7 +11,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy import stats as sps
 from tqdm.auto import tqdm
 
 from . import __version__
@@ -19,7 +18,8 @@ from .backends.local import check_timeout, run_local
 from .grid import expand_grid
 from .hashing import cache_key, canonical_params, code_hash, data_hash
 from .ledger import Ledger, home
-from .results import Results
+from .results import Results, check_periods_per_year, periods_per_year_from_meta
+from .stats import moments
 
 
 def _now() -> str:
@@ -204,10 +204,10 @@ class Study:
                    & (t["status"] == "ok")]
         if cached.empty:
             raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
-        ppy = self.ledger.get_meta("periods_per_year")
+        ppy = periods_per_year_from_meta(self.ledger.get_meta("periods_per_year"), None)
         if ppy is None:
             ppy = _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
-        return Results(self, int(ppy))
+        return Results(self, ppy)
 
     def honest(self, S: int = 16, seed: int = 0):
         """Shortcut for ``study.results().honest(S, seed)``."""
@@ -227,6 +227,8 @@ class Study:
             force: bool = False, progress: bool | None = None, timeout: float | None = None,
             ray_address: str | None = None, sampler=None, n_trials: int | None = None) -> Results:
         progress = _resolve_progress(progress)
+        if periods_per_year is not None:
+            periods_per_year = check_periods_per_year(periods_per_year)
         if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
             if backend != "local":
                 raise ValueError(
@@ -282,10 +284,10 @@ class Study:
                 else:
                     sd = float(ret.std(ddof=1)) if len(ret) > 1 else float("nan")
                     mu = float(ret.mean())
+                    skew, kurt = moments(ret.values)
                     row.update(status="ok", n_obs=len(ret), mean=mu, std=sd,
                                sharpe=mu / sd if sd and sd > 0 else float("nan"),
-                               skew=float(sps.skew(ret.values)),
-                               kurtosis=float(sps.kurtosis(ret.values, fisher=False)))
+                               skew=skew, kurtosis=kurt)
                     if not np.isfinite(row["sharpe"]):
                         row.update(status="failed", error="zero or undefined volatility")
                         failed += 1
@@ -302,6 +304,6 @@ class Study:
             if results is not None:
                 results.close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
-        ppy = periods_per_year or _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
+        ppy = periods_per_year if periods_per_year is not None else _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
         self.ledger.set_meta("periods_per_year", ppy)
         return Results(self, ppy)
