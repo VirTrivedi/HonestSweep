@@ -1,20 +1,17 @@
 """Run the example scripts end to end with a tiny trial count."""
 import importlib.util
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from tests.helpers.subprocess import run_py
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
 
 def _run(script, tmp_path, trials="6"):
-    env = dict(os.environ, HONESTSWEEP_HOME=str(tmp_path / "home"),
-               HONESTSWEEP_EXAMPLE_TRIALS=trials)
-    return subprocess.run([sys.executable, str(EXAMPLES / script)], cwd=tmp_path, env=env,
-                          capture_output=True, text=True, timeout=300)
+    return run_py(EXAMPLES / script, cwd=tmp_path, timeout=300,
+                  HONESTSWEEP_HOME=tmp_path / "home", HONESTSWEEP_EXAMPLE_TRIALS=trials)
 
 
 def test_examples_exist_and_are_guarded():

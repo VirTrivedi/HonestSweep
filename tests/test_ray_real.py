@@ -2,7 +2,6 @@
 import time
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -37,10 +36,8 @@ def _final_shutdown():
 
 
 @pytest.fixture
-def data():
-    rng = np.random.default_rng(0)
-    idx = pd.bdate_range("2018-01-01", periods=300)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 300)}, index=idx)
+def data(make_data):
+    return make_data(300)
 
 
 def _tasks(grid):

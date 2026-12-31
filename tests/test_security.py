@@ -10,6 +10,7 @@ import pytest
 
 import honestsweep as hs
 from honestsweep.ledger import Ledger
+from tests.helpers import store
 
 XSS = "</script><img src=x onerror=alert(1)>"
 
@@ -41,8 +42,7 @@ def _hostile_report(tmp_path, param_names=("a", "b")):
     s.strategy(strat)
     res = s.run({pa: ["x" + XSS, "y\"'\u2028", "z"], pb: ["ok" + XSS, "ok2", "bad" + XSS]},
                 n_jobs=1, progress=False)
-    s.ledger.con.execute("UPDATE trials SET code_hash=?", (XSS,))  # as if from a merged ledger
-    s.ledger.con.commit()
+    store.live_exec(s, "UPDATE trials SET code_hash=?", (XSS,))  # as if from a merged ledger
     return open(res.report(str(tmp_path / "r.html")), encoding="utf-8").read()
 
 

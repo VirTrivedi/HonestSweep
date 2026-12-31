@@ -20,11 +20,11 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from tests.helpers.subprocess import run_cli, run_py
 
 PAGE = Path(__file__).resolve().parents[1] / "docs" / "tutorial.md"
 SENTINEL = "\x1f--block-end--"
@@ -98,8 +98,7 @@ def test_tutorial_code_runs_and_outputs_match(tmp_path):
     script = tmp_path / "tutorial_blocks.py"
     script.write_text(build_script(blocks))
     work = _workdir(tmp_path)
-    proc = subprocess.run([sys.executable, str(script)], cwd=work, env=_env(tmp_path),
-                          capture_output=True, text=True, timeout=900)
+    proc = run_py(script, cwd=work, env=_env(tmp_path), timeout=900)
     assert proc.returncode == 0, f"tutorial code failed:\n{proc.stdout}\n{proc.stderr}"
     outputs = proc.stdout.split(SENTINEL + "\n")
     assert len(outputs) == len(blocks) + 1 and outputs[-1] == ""
@@ -122,8 +121,7 @@ def test_rerun_hits_cache_and_cli_works(tmp_path):
     env = _env(tmp_path)
 
     def run_script():
-        p = subprocess.run([sys.executable, str(tutorial_py)], cwd=work, env=env,
-                           capture_output=True, text=True, timeout=900)
+        p = run_py(tutorial_py, cwd=work, env=env, timeout=900)
         assert p.returncode == 0, p.stderr
         return p
 
@@ -134,13 +132,11 @@ def test_rerun_hits_cache_and_cli_works(tmp_path):
     assert "100/100" in second.stderr and "cached=0" not in second.stderr.split("\r")[-1]
     assert "sweep took" in second.stderr  # timing itself is machine-dependent
 
-    cli = [sys.executable, "-m", "honestsweep.cli"]
-    ls = subprocess.run([*cli, "ls"], cwd=work, env=env, capture_output=True, text=True)
+    ls = run_cli("ls", cwd=work, env=env)
     assert ls.returncode == 0 and ls.stdout.strip() == "tutorial\t100 trials"
-    show = subprocess.run([*cli, "show", "tutorial"], cwd=work, env=env, capture_output=True, text=True)
+    show = run_cli("show", "tutorial", cwd=work, env=env)
     assert show.stdout.splitlines()[0] == \
         "tutorial: 100 ledger rows, 100 distinct trials, 0 failed, 1 code version(s)"
     out = work / "cli_report.html"
-    rep = subprocess.run([*cli, "report", "tutorial", "-o", str(out)], cwd=work, env=env,
-                         capture_output=True, text=True)
+    rep = run_cli("report", "tutorial", "-o", out, cwd=work, env=env)
     assert rep.returncode == 0 and out.exists()

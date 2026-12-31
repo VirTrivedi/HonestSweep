@@ -3,9 +3,7 @@ import dataclasses
 import datetime
 import decimal
 import enum
-import os
 import pathlib
-import subprocess
 import sys
 import textwrap
 
@@ -16,6 +14,7 @@ import pytest
 import honestsweep as hs
 from honestsweep.grid import expand_grid
 from honestsweep.hashing import cache_key, canonical_params, code_hash
+from tests.helpers.subprocess import run_py
 
 
 class Color(enum.Enum):
@@ -177,9 +176,7 @@ def test_set_of_strings_sorted():
 # ---- across processes ----
 
 def _run_py(code, seed):
-    env = {**os.environ, "PYTHONHASHSEED": str(seed)}
-    return subprocess.run([sys.executable, "-s", "-c", textwrap.dedent(code)], env=env,
-                          capture_output=True, text=True, check=True).stdout.strip()
+    return run_py("-s", "-c", textwrap.dedent(code), check=True, PYTHONHASHSEED=seed).stdout.strip()
 
 
 def test_cache_key_same_across_processes_with_string_sets():
@@ -205,7 +202,5 @@ def test_second_process_hits_cache(tmp_path):
     """))
     outs = []
     for seed in (1, 99):
-        env = {**os.environ, "PYTHONHASHSEED": str(seed)}
-        outs.append(subprocess.run([sys.executable, str(script)], env=env, capture_output=True,
-                                   text=True, check=True, cwd=tmp_path).stdout.strip().splitlines()[-1])
+        outs.append(run_py(script, check=True, cwd=tmp_path, PYTHONHASHSEED=seed).stdout.strip().splitlines()[-1])
     assert outs == ["4", "4"]  # second process added no phantom trials

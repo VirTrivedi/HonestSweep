@@ -1,28 +1,15 @@
-import sqlite3
 import sys
 
 import numpy as np
-import pandas as pd
 import pytest
 
 import honestsweep as hs
 from tests import strategies as S
+from tests.helpers import store
+from tests.helpers.study import mk
 
 optuna = pytest.importorskip("optuna")
 optuna.logging.set_verbosity(optuna.logging.WARNING)
-
-
-@pytest.fixture
-def data():
-    rng = np.random.default_rng(0)
-    idx = pd.bdate_range("2018-01-01", periods=500)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 500)}, index=idx)
-
-
-def mk(tmp_path, data, fn):
-    s = hs.Study("t", data=data, root=tmp_path / "t")
-    s.strategy(fn)
-    return s
 
 
 def space(trial):
@@ -74,15 +61,7 @@ def test_honest_after_adaptive_search(tmp_path, data):
 
 def test_ledger_migration_adds_column(tmp_path):
     root = tmp_path / "old"
-    (root / "returns").mkdir(parents=True)
-    con = sqlite3.connect(root / "ledger.sqlite")
-    con.execute("CREATE TABLE trials (trial_id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, "
-                "params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT, status TEXT, "
-                "error TEXT, n_obs INTEGER, sharpe REAL, mean REAL, std REAL, skew REAL, "
-                "kurtosis REAL, started_at TEXT, finished_at TEXT, duration REAL, "
-                "sweeplab_version TEXT, python_version TEXT, hostname TEXT)")
-    con.commit()
-    con.close()
+    store.make_sweeplab_era_ledger(root)
     st = hs.Study("old", root=root)
     assert "optuna_trial" in st.trials().columns
 
@@ -90,22 +69,13 @@ def test_ledger_migration_adds_column(tmp_path):
 def test_ledger_with_old_version_column_keeps_data(tmp_path):
     """Ledgers written under the working name `sweeplab` keep their rows and stay writable."""
     root = tmp_path / "old"
-    (root / "returns").mkdir(parents=True)
-    con = sqlite3.connect(root / "ledger.sqlite")
-    con.execute("CREATE TABLE trials (trial_id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, "
-                "params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT, status TEXT, "
-                "error TEXT, n_obs INTEGER, sharpe REAL, mean REAL, std REAL, skew REAL, "
-                "kurtosis REAL, started_at TEXT, finished_at TEXT, duration REAL, "
-                "sweeplab_version TEXT, python_version TEXT, hostname TEXT)")
-    con.execute("INSERT INTO trials (study, cache_key, status, sweeplab_version) "
-                "VALUES ('old', 'k1', 'failed', '0.1.0.dev0')")
-    con.commit()
-    con.close()
+    store.make_sweeplab_era_ledger(root, "INSERT INTO trials (study, cache_key, status, sweeplab_version) "
+                                         "VALUES ('old', 'k1', 'failed', '0.1.0.dev0')")
     st = hs.Study("old", root=root)
     t = st.trials()
     assert "sweeplab_version" not in t.columns
     assert list(t["honestsweep_version"]) == ["0.1.0.dev0"]
-    st.ledger.add({"study": "old", "cache_key": "k2", "status": "failed",
+    store.add_row(st, {"study": "old", "cache_key": "k2", "status": "failed",
                    "honestsweep_version": "0.1.0.dev0"})
     assert len(st.trials()) == 2
 
@@ -125,13 +95,6 @@ def test_missing_optuna_error(tmp_path, data, monkeypatch):
     s = mk(tmp_path, data, S.momentum)
     with pytest.raises(ImportError, match=r"pip install honestsweep\[optuna\]"):
         s.run(space, sampler=object(), n_trials=1, progress=False)
-
-
-def hang_on_3(data, a):
-    import time
-    if a == 3:
-        time.sleep(3600)
-    return data["ret"] * (1 + a / 100)
 
 
 def a_space(lo, hi):
@@ -286,7 +249,7 @@ def test_keyboard_interrupt_cleans_optuna_state(tmp_path, data, monkeypatch):
 
 
 def test_timeout_fails_hung_trial_counted_and_told_fail(tmp_path, data):
-    s = mk(tmp_path, data, hang_on_3)
+    s = mk(tmp_path, data, S.hang_on_3)
     opt = new_opt()
     for a in (1, 2, 3):
         opt.enqueue_trial({"a": a})
@@ -303,7 +266,7 @@ def test_timeout_fails_hung_trial_counted_and_told_fail(tmp_path, data):
 
 
 def test_timeout_sequential_default(tmp_path, data):
-    s = mk(tmp_path, data, hang_on_3)
+    s = mk(tmp_path, data, S.hang_on_3)
     opt = new_opt()
     for a in (2, 3):
         opt.enqueue_trial({"a": a})

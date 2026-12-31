@@ -1,7 +1,5 @@
 import sys
 
-import numpy as np
-import pandas as pd
 import pytest
 
 import honestsweep as hs
@@ -9,10 +7,8 @@ from honestsweep.study import _resolve_progress
 
 
 @pytest.fixture
-def data():
-    rng = np.random.default_rng(0)
-    idx = pd.bdate_range("2018-01-01", periods=100)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 100)}, index=idx)
+def data(make_data):
+    return make_data(100)
 
 
 def strat(data, a):

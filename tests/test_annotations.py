@@ -10,14 +10,9 @@ import pytest
 import honestsweep as hs
 from honestsweep.cli import main
 from tests import strategies as S
+from tests.helpers import store
 
 GRID = {"lookback": [5, 10, 20, 40], "hold": [1, 5, 10]}
-
-
-@pytest.fixture
-def data():
-    rng = np.random.default_rng(0)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 500)}, index=pd.bdate_range("2018-01-01", periods=500))
 
 
 @pytest.fixture
@@ -33,12 +28,9 @@ def _make_old_ledger(root):
     from honestsweep import ledger as L
     root.mkdir(parents=True)
     (root / "returns").mkdir()
-    con = sqlite3.connect(root / "ledger.sqlite")
-    con.executescript(L.SCHEMA)
-    con.execute("INSERT INTO trials (study, params, code_hash, cache_key, status) "
-                "VALUES ('old', '{}', 'c', 'k1', 'failed')")
-    con.commit()
-    con.close()
+    store.script(root, L.SCHEMA)
+    store.sql(root, "INSERT INTO trials (study, params, code_hash, cache_key, status) "
+                    "VALUES ('old', '{}', 'c', 'k1', 'failed')")
 
 
 def _open(root):
@@ -52,7 +44,7 @@ def test_old_ledger_migrates_and_keeps_rows(tmp_path):
     assert len(s.trials()) == 1
     assert s.external_trials().empty and s.annotations().empty
     s.add_external_trials(3, "notebook")
-    assert s.ledger.external_total() == 3
+    assert store.external_total(s) == 3
 
 
 def test_reopen_is_idempotent(tmp_path, study):
@@ -107,7 +99,7 @@ def test_external_counts_toward_n_cumulatively(study):
 def test_cannot_lower_or_hide(study):
     study.add_external_trials(4, "x")
     study.annotate({"lookback": 5, "hold": 1}, "n")
-    con = study.ledger.con
+    con = store.live_con(study)
     for sql in ("UPDATE external_trials SET n=1", "DELETE FROM external_trials",
                 "UPDATE annotations SET note='z'", "DELETE FROM annotations"):
         with pytest.raises(sqlite3.DatabaseError), con:
@@ -179,4 +171,4 @@ def test_annotations_survive_reopen_json_tags(study):
     study.annotate({"lookback": 5, "hold": 1}, "n", ["a"])
     s2 = hs.Study.open("t", root=study.root)
     assert s2.annotations()["tags"].tolist() == [["a"]]
-    assert json.loads(s2.ledger.con.execute("SELECT tags FROM annotations").fetchone()[0]) == ["a"]
+    assert json.loads(store.live(s2, "SELECT tags FROM annotations")[0][0]) == ["a"]

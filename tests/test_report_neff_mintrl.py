@@ -5,20 +5,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import honestsweep as hs
 from honestsweep.report import effective_n_summary, mintrl_summary
 from honestsweep.results import Honest
 from tests import qa_fixtures as Q
-
-
-def mk(tmp_path, data, fn, name="t"):
-    s = hs.Study(name, data=data, root=tmp_path / name)
-    s.strategy(fn)
-    return s
-
-
-def run(s, grid):
-    return s.run(grid, n_jobs=1, progress=False)
+from tests.helpers.study import mk, run
 
 
 def H(**kw):

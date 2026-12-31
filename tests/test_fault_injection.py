@@ -22,7 +22,6 @@ import time
 import warnings
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -32,6 +31,8 @@ from honestsweep import ledger as ledger_mod
 from honestsweep.ledger import Ledger, LedgerError
 from honestsweep.results import Results
 from tests import strategies as S
+from tests.helpers import store
+from tests.helpers.data import make_data as _make_data
 
 REPO = Path(__file__).resolve().parents[1]
 GRID = {"lookback": [5, 10, 20], "hold": [1, 5]}  # 6 configs
@@ -43,8 +44,7 @@ not_root = pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
 
 
 def make_data() -> pd.DataFrame:
-    rng = np.random.default_rng(0)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 300)}, index=pd.bdate_range("2018-01-01", periods=300))
+    return _make_data(300)
 
 
 def open_study(root: Path) -> hs.Study:
@@ -60,7 +60,7 @@ def root(tmp_path) -> Path:
     s = hs.Study("t", data=make_data(), root=r)
     s.strategy(S.momentum)
     s.run(GRID, n_jobs=1, progress=False)
-    s.ledger.close()
+    store.close(s)
     return r
 
 
@@ -73,20 +73,15 @@ def parquets(root: Path) -> list[Path]:
 
 
 def first_ok_key(root: Path) -> str:
-    c = sqlite3.connect(db_of(root))
-    try:
-        return c.execute("SELECT cache_key FROM trials WHERE status='ok' ORDER BY trial_id").fetchone()[0]
-    finally:
-        c.close()
+    return store.one(root, "SELECT cache_key FROM trials WHERE status='ok' ORDER BY trial_id")
 
 
 def problems(study: hs.Study) -> list[str]:
     """Ledger invariants: every ok row has a readable returns file with n_obs rows."""
     out = []
-    for key, n_obs in study.ledger.con.execute(
-            "SELECT cache_key, n_obs FROM trials WHERE status='ok'").fetchall():
+    for key, n_obs in store.live(study, "SELECT cache_key, n_obs FROM trials WHERE status='ok'"):
         try:
-            r = study.ledger.load_returns(key)
+            r = store.returns(study, key)
         except Exception as e:  # noqa: BLE001
             out.append(f"{key[:8]}: {type(e).__name__}")
             continue
@@ -287,13 +282,10 @@ def test_deleted_returns_file_fails_loudly_without_rerun(root):
 
 def _insert_foreign_row(root: Path, key) -> None:
     """Copy the first ok row under another cache_key and params, like a row merged from another ledger."""
-    c = sqlite3.connect(db_of(root))
     cols = ",".join(ledger_mod.COLUMNS)
-    row = dict(zip(ledger_mod.COLUMNS, c.execute(f"SELECT {cols} FROM trials WHERE status='ok'").fetchone()))
+    row = dict(zip(ledger_mod.COLUMNS, store.sql(root, f"SELECT {cols} FROM trials WHERE status='ok'")[0]))
     row.update(cache_key=key, params='{"lookback": 99, "hold": 99}')
-    c.execute(f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(row))})", list(row.values()))
-    c.commit()
-    c.close()
+    store.sql(root, f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(row))})", params=list(row.values()))
 
 
 @pytest.mark.parametrize("key", ["../../etc/passwd", "a/b", "x" * 200, ""])
@@ -342,7 +334,7 @@ def _opened_or_error(root: Path):
         try:
             s = hs.Study.open("t", data=make_data(), root=root)
             n = len(s.trials())
-            s.ledger.close()
+            store.close(s)
             return None, list(w), n
         except Exception as e:  # noqa: BLE001
             return e, list(w), None
@@ -379,10 +371,7 @@ def test_zero_byte_database_is_not_silent(root):
 
 
 def test_dropped_trials_table_is_not_silent(root):
-    c = sqlite3.connect(db_of(root))
-    c.execute("DROP TABLE trials")
-    c.commit()
-    c.close()
+    store.sql(root, "DROP TABLE trials")
     exc, _warns, _n = _opened_or_error(root)
     assert isinstance(exc, LedgerError)
     assert len(parquets(root)) == N_CFG
@@ -392,7 +381,7 @@ def test_deliberate_fresh_start_is_still_possible(root):
     """The documented way out: reset() (or deleting returns/*.parquet) gives an empty, usable study."""
     s = open_study(root)
     s.reset(confirm=True)
-    s.ledger.close()
+    store.close(s)
     s = open_study(root)
     assert len(s.trials()) == 0
     s.run(GRID, n_jobs=1, progress=False)
@@ -506,7 +495,7 @@ def test_existing_ledger_in_read_only_directory_can_be_read(root):
             s.run({"lookback": [7], "hold": [1]}, n_jobs=1, progress=False)
         with pytest.raises(PermissionError, match="read-only"):
             s.add_external_trials(3, "elsewhere")
-        s.ledger.close()
+        store.close(s)
     finally:
         for p in (root, root / "returns"):
             p.chmod(0o700)
@@ -605,14 +594,6 @@ def test_enospc_writing_ledger_row_leaves_only_an_orphan_returns_file(root):
 # ---------------------------------------------------------------------------------------------
 # 7. meta table, version column, schema drift
 # ---------------------------------------------------------------------------------------------
-def _sql(root: Path, *stmts: str) -> None:
-    c = sqlite3.connect(db_of(root))
-    for q in stmts:
-        c.execute(q)
-    c.commit()
-    c.close()
-
-
 @pytest.fixture
 def monthly_home(tmp_path, monkeypatch):
     """A study under HONESTSWEEP_HOME whose periods_per_year (12) differs from the default (252)."""
@@ -621,7 +602,7 @@ def monthly_home(tmp_path, monkeypatch):
     s = hs.Study("t", data=make_data())
     s.strategy(S.momentum)
     s.run(GRID, n_jobs=1, progress=False, periods_per_year=12)
-    s.ledger.close()
+    store.close(s)
     return home / "t"
 
 
@@ -646,28 +627,28 @@ def test_cli_uses_stored_periods_per_year(monthly_home, cli_ppy):
                    "to 252 periods/year, so the annualized Sharpe in the report is wrong for monthly or "
                    "intraday studies.  Want: a warning, or a non-zero exit.")
 def test_cli_missing_meta_does_not_silently_default_ppy(monthly_home, cli_ppy, capsys):
-    _sql(monthly_home, "DROP TABLE meta")
+    store.sql(monthly_home, "DROP TABLE meta")
     rc = hs_cli.main(["report", "t"])
     assert rc != 0 or cli_ppy["ppy"] == 12 or "periods_per_year" in capsys.readouterr().err
 
 
 def test_cli_corrupt_meta_value_is_a_clean_error(monthly_home, cli_ppy, capsys):
-    _sql(monthly_home, "UPDATE meta SET value='abc' WHERE key='periods_per_year'")
+    store.sql(monthly_home, "UPDATE meta SET value='abc' WHERE key='periods_per_year'")
     assert hs_cli.main(["report", "t"]) == 1
     assert "periods_per_year" in capsys.readouterr().err
 
 
 def test_dropped_meta_table_is_recreated_and_trials_survive(root):
-    _sql(root, "DROP TABLE meta")
+    store.sql(root, "DROP TABLE meta")
     s = open_study(root)
-    assert s.ledger.get_meta("periods_per_year") is None
+    assert store.meta(s, "periods_per_year") is None
     assert len(s.trials()) == N_CFG
     s.run(GRID, n_jobs=1, progress=False)
-    assert s.ledger.get_meta("periods_per_year") == "252"   # data index is a business-day index
+    assert store.meta(s, "periods_per_year") == "252"   # data index is a business-day index
 
 
 def test_unknown_extra_column_is_tolerated(root):
-    _sql(root, "ALTER TABLE trials ADD COLUMN from_the_future TEXT")
+    store.sql(root, "ALTER TABLE trials ADD COLUMN from_the_future TEXT")
     s = open_study(root)
     s.run(GRID, n_jobs=1, progress=False)
     assert len(s.trials()) == N_CFG and "from_the_future" in s.trials().columns
@@ -678,7 +659,7 @@ def test_unknown_extra_column_is_tolerated(root):
                    "ours, with no warning.  Want: a warning (or error) when a row's version is newer "
                    "than the installed one.  Lower severity: a policy decision.")
 def test_ledger_from_future_version_is_flagged(root):
-    _sql(root, "UPDATE trials SET honestsweep_version='99.0.0'")
+    store.sql(root, "UPDATE trials SET honestsweep_version='99.0.0'")
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         try:

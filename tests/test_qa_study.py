@@ -12,6 +12,8 @@ import pytest
 
 import honestsweep as hs
 from tests import qa_fixtures as Q
+from tests.helpers import store
+from tests.helpers.study import mk, run
 
 REPO = Path(__file__).resolve().parents[1]
 ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO / "src"), str(REPO)]), "LOKY_MAX_CPU_COUNT": "2"}
@@ -27,18 +29,6 @@ def run_py(code, tmp_path, env=None, timeout=120, name="script.py"):
 @pytest.fixture
 def data():
     return Q.make_data(300)
-
-
-def mk(tmp_path, data, fn, name="t"):
-    s = hs.Study(name, data=data, root=tmp_path / name)
-    s.strategy(fn)
-    return s
-
-
-def run(s, grid, **kw):
-    kw.setdefault("n_jobs", 1)
-    kw.setdefault("progress", False)
-    return s.run(grid, **kw)
 
 
 # ------------------------------------------------------------ ledger / rerun / retry
@@ -111,7 +101,7 @@ def test_reset(tmp_path, data):
     assert list((s.root / "returns").glob("*.parquet")) == []
     r = run(s, {"a": [1, 2]})
     assert r.honest().n_trials_raw == 2
-    ev = sqlite3.connect(s.ledger.db_path).execute("select message from events").fetchall()
+    ev = store.sql(s, "select message from events")
     assert any("reset" in m[0] for m in ev)
 
 
@@ -140,7 +130,7 @@ def test_open_missing_study_does_not_create_dir_in_home(tmp_path, monkeypatch):
 def test_reopen_in_new_process(tmp_path, data):
     s = mk(tmp_path, data, Q.good)
     run(s, {"a": [1, 2, 3]})
-    s.ledger.close()
+    store.close(s)
     code = f"""
     import honestsweep as hs
     from tests import qa_fixtures as Q
@@ -477,9 +467,8 @@ def test_concurrent_processes_same_ledger(tmp_path):
     procs, outs = _spawn_writers(tmp_path, root)
     for p, (o, e) in zip(procs, outs):
         assert p.returncode == 0, e[-1500:]
-    con = sqlite3.connect(root / "ledger.sqlite")
-    assert con.execute("pragma integrity_check").fetchone()[0] == "ok"
-    rows = pd.read_sql_query("select * from trials", con)
+    assert store.one(root, "pragma integrity_check") == "ok"
+    rows = pd.DataFrame(store.dicts(root))
     assert set(rows.params) == {f'{{"a": {i}}}' for i in range(25)} - set()
     assert (rows.status == "ok").all()
     # every ok row has a readable parquet
@@ -539,8 +528,7 @@ def test_kill_mid_sweep_then_resume(tmp_path):
     while time.time() < deadline:
         time.sleep(0.5)
         try:
-            n = sqlite3.connect(root / "ledger.sqlite", timeout=5).execute(
-                "select count(*) from trials").fetchone()[0]
+            n = store.trial_count(root)
         except sqlite3.Error:
             n = 0
         if n >= 4:
@@ -548,10 +536,8 @@ def test_kill_mid_sweep_then_resume(tmp_path):
     p.kill()
     p.wait()
     assert 4 <= n < 40
-    con = sqlite3.connect(root / "ledger.sqlite")
-    assert con.execute("pragma integrity_check").fetchone()[0] == "ok"
-    before = con.execute("select count(*) from trials").fetchone()[0]
-    con.close()
+    assert store.one(root, "pragma integrity_check") == "ok"
+    before = store.trial_count(root)
 
     # resume in-process with a fast version of the same logic hash -> must reuse cache
     code = SLOW.replace("time.sleep(0.4)", "pass")

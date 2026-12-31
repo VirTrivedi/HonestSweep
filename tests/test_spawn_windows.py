@@ -7,15 +7,15 @@ interpreters, nothing is inherited by fork, and the strategy must travel through
 import multiprocessing as mp
 import os
 import re
-import sqlite3
 import time
 
 import numpy as np
-import pandas as pd
 import pytest
 
 import honestsweep as hs
 from honestsweep.backends import local
+from tests import strategies as S
+from tests.helpers import store
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
@@ -23,10 +23,8 @@ NON_ASCII = "h\u00e9llo w\u00f6rld \u65e5\u672c"  # accents, a space and CJK cha
 
 
 @pytest.fixture
-def data():
-    rng = np.random.default_rng(0)
-    idx = pd.bdate_range("2018-01-01", periods=120)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 120)}, index=idx)
+def data(make_data):
+    return make_data(120)
 
 
 @pytest.fixture
@@ -53,12 +51,6 @@ def _study(root, data, fn, name="t"):
 
 
 # Module-level strategies: picklable by reference, imported afresh in each spawned worker.
-def _hang_on_3(data, a):
-    if a == 3:
-        time.sleep(3600)
-    return data["ret"] * (1 + a / 100)
-
-
 def _die_on_3(data, a):
     if a == 3:
         os._exit(1)
@@ -85,14 +77,14 @@ def test_timeout_mode_uses_spawn_context():
 @pytest.mark.parametrize("n_jobs", [1, 2])
 def test_spawned_worker_killed_and_respawned_after_timeout(tmp_path, data, n_jobs):
     # With one worker, trial 4 and 5 can only run if a replacement worker was spawned after the kill.
-    s = _study(tmp_path / "s", data, _hang_on_3)
+    s = _study(tmp_path / "s", data, S.hang_on_3)
     s.run({"a": [1, 2, 3, 4, 5]}, n_jobs=n_jobs, progress=False, timeout=3)
     t = s.trials()
     bad = t[t.status == "failed"]
     assert len(bad) == 1 and bad.iloc[0].error == "timeout after 3s"
     assert len(_ok_trials(s)) == 4
     assert _children_gone()
-    s.ledger.close()
+    store.close(s)
 
 
 def test_spawned_worker_crash_is_isolated_and_respawned(tmp_path, data):
@@ -103,7 +95,7 @@ def test_spawned_worker_crash_is_isolated_and_respawned(tmp_path, data):
     assert len(bad) == 1 and "worker process died" in bad.iloc[0].error
     assert len(_ok_trials(s)) == 3
     assert _children_gone()
-    s.ledger.close()
+    store.close(s)
 
 
 # -- cloudpickle across spawn ------------------------------------------------------------------
@@ -129,14 +121,14 @@ def test_local_closure_and_lambda_cross_spawn(tmp_path, data, spawn_default, tim
     key = s.trials().cache_key.iloc[0]
     a = int(re.search(r'"a":\s*(\d+)', s.trials().params.iloc[0]).group(1))
     expected = closure(data, a)
-    got = s.ledger.load_returns(key)
+    got = store.returns(s, key)
     np.testing.assert_allclose(got.values, expected.values)
-    s.ledger.close()
+    store.close(s)
 
     s2 = _study(tmp_path / "l", data, lambda d, a: d["ret"] * (1 + a / 100), name="lam")
     s2.run({"a": [1, 2, 3]}, n_jobs=2, progress=False, timeout=timeout)
     assert len(_ok_trials(s2)) == 3
-    s2.ledger.close()
+    store.close(s2)
 
 
 @pytest.mark.parametrize("timeout", [None, 60])
@@ -153,7 +145,7 @@ def test_strategy_defined_inside_test_function_crosses_spawn(tmp_path, data, spa
     s = _study(tmp_path / "s", data, local_strategy)
     s.run({"a": [1, 2]}, n_jobs=2, progress=False, timeout=timeout)
     assert len(_ok_trials(s)) == 2
-    s.ledger.close()
+    store.close(s)
 
 
 def test_worker_state_is_fresh_interpreter_under_spawn(data):
@@ -184,14 +176,14 @@ def test_honestsweep_home_with_spaces_and_non_ascii(tmp_path, monkeypatch, data,
     assert s.root == home / study_name
     assert (home / study_name / "ledger.sqlite").exists()
     assert len(_ok_trials(s)) == 3
-    s.ledger.close()
+    store.close(s)
 
     # Reopen by name through the env var, as the CLI does, and read the Parquet back.
     s2 = hs.Study.open(study_name, data=data)
     assert len(_ok_trials(s2)) == 3
     for key in _ok_trials(s2).cache_key:
-        assert len(s2.ledger.load_returns(key)) == len(data)
-    s2.ledger.close()
+        assert len(store.returns(s2, key)) == len(data)
+    store.close(s2)
 
 
 def test_parquet_file_names_are_windows_safe(tmp_path, data):
@@ -203,7 +195,7 @@ def test_parquet_file_names_are_windows_safe(tmp_path, data):
         # only hex + extension: no reserved characters (<>:"/\|?*), no trailing dot or space
         assert re.fullmatch(r"[0-9a-f]+\.parquet", f.name), f.name
         assert len(f.name) < 100
-    s.ledger.close()
+    store.close(s)
 
 
 @pytest.mark.parametrize("bad", ["a/b", "a\\b", "..", ".", "", "a\0b"])
@@ -216,23 +208,19 @@ def test_study_names_with_path_separators_rejected(bad):
 # -- SQLite WAL on a path with spaces ----------------------------------------------------------
 
 def _count_rows(db_path):
-    con = sqlite3.connect(db_path)
-    try:
-        return con.execute("SELECT COUNT(*) FROM trials").fetchone()[0]
-    finally:
-        con.close()
+    return store.trial_count(db_path)
 
 
 def test_sqlite_wal_on_path_with_spaces(tmp_path, data):
     root = tmp_path / "dir with spaces" / f"st\u00fcdy {NON_ASCII}"
     s = _study(root, data, _plain)
-    assert s.ledger.con.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+    assert store.live(s, "PRAGMA journal_mode")[0][0].lower() == "wal"
     s.run({"a": [1, 2, 3]}, n_jobs=1, progress=False)
     # A second connection, in a spawned process, sees committed rows while the writer stays open.
     ctx = mp.get_context("spawn")
     with ctx.Pool(1) as pool:
         assert pool.apply(_count_rows, (str(root / "ledger.sqlite"),)) == 3
-    s.ledger.close()
+    store.close(s)
     assert _count_rows(root / "ledger.sqlite") == 3
 
 
@@ -242,7 +230,7 @@ def _open_and_add(root, a, data_bytes):
     s = hs.Study("t", data=d, root=root)
     s.strategy(_plain)
     s.run({"a": [a]}, n_jobs=1, progress=False)
-    s.ledger.close()
+    store.close(s)
     return True
 
 

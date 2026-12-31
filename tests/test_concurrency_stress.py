@@ -23,7 +23,6 @@ import contextlib
 import io
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import time
@@ -122,7 +121,7 @@ def _worker_read(args) -> dict:
         if rounds % 5 == 1:
             with contextlib.suppress(ValueError):
                 res.report(report_path)
-        s.ledger.close()
+        s.ledger.close()  # worker script: it runs standalone and must not import tests.helpers
         time.sleep(0.01)
     return {"rounds": rounds, "honest_ok": honest_ok}
 
@@ -224,12 +223,8 @@ def _run_scenario(tmp_path: Path, specs: list[tuple[str, str, dict]], *, readers
 
 
 def _rows(home: Path) -> list[dict]:
-    con = sqlite3.connect(home / STUDY / "ledger.sqlite", timeout=30)
-    con.row_factory = sqlite3.Row
-    try:
-        return [dict(r) for r in con.execute("SELECT * FROM trials ORDER BY trial_id")]
-    finally:
-        con.close()
+    from tests.helpers import store
+    return store.dicts(home / STUDY)
 
 
 def _pair(r):

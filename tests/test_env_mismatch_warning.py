@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import shutil
-import sqlite3
 import sys
 import warnings
 from pathlib import Path
@@ -15,6 +14,7 @@ import honestsweep as hs
 from honestsweep import ledger as ledger_mod
 from honestsweep import study as study_mod
 from honestsweep.cli import main
+from tests.helpers import store
 
 FIX = Path(__file__).parent / "fixtures" / "ledger_0_1_0"
 
@@ -41,19 +41,16 @@ def _run(root, grid=None):
 
 
 def _set(root, key, value):
-    con = sqlite3.connect(root / "ledger.sqlite")
-    with con:
-        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
-    con.close()
+    store.sql(root, "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", params=(key, value))
 
 
 def test_first_run_records_environment(tmp_path):
     s = _run(tmp_path / "s")
     for k, v in ledger_mod.current_env().items():
-        assert s.ledger.get_meta(k) == v
-    assert s.ledger.get_meta("env_python") == f"{sys.version_info.major}.{sys.version_info.minor}"
-    assert s.ledger.get_meta("env_honestsweep") == hs.__version__
-    assert s.ledger.env_warning() is None
+        assert store.meta(s, k) == v
+    assert store.meta(s, "env_python") == f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert store.meta(s, "env_honestsweep") == hs.__version__
+    assert store.env_warning(s) is None
 
 
 def test_recorded_once_never_overwritten(tmp_path):
@@ -62,7 +59,7 @@ def test_recorded_once_never_overwritten(tmp_path):
     _set(root, "env_python", "3.9")
     with pytest.warns(UserWarning):
         s = _run(root, {"k": [4]})
-    assert s.ledger.get_meta("env_python") == "3.9"
+    assert store.meta(s, "env_python") == "3.9"
 
 
 def test_same_environment_is_silent(tmp_path):
@@ -105,7 +102,7 @@ def test_numpy_and_honestsweep_difference_do_not_warn(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         s = hs.Study("s", data=_data(), root=root)
-    assert s.ledger.env_warning() is None
+    assert store.env_warning(s) is None
 
 
 def test_run_under_mismatch_logs_event(tmp_path):
@@ -114,7 +111,7 @@ def test_run_under_mismatch_logs_event(tmp_path):
     _set(root, "env_python", "3.9")
     with pytest.warns(UserWarning):
         s = _run(root, {"k": [7]})
-    msgs = [r[0] for r in s.ledger.con.execute("SELECT message FROM events")]
+    msgs = [r[0] for r in store.live(s, "SELECT message FROM events")]
     assert any("different environment" in m for m in msgs)
 
 
@@ -135,16 +132,16 @@ def test_cli_show_and_report_surface_it(tmp_path, monkeypatch, capsys):
 def test_reset_clears_baseline(tmp_path):
     s = _run(tmp_path / "s")
     s.reset(confirm=True)
-    assert s.ledger.get_meta("env_python") is None
-    s.ledger.record_env()  # now empty: a fresh baseline is recorded
-    assert s.ledger.get_meta("env_python") == ledger_mod.current_env()["env_python"]
+    assert store.meta(s, "env_python") is None
+    store.record_env(s)  # now empty: a fresh baseline is recorded
+    assert store.meta(s, "env_python") == ledger_mod.current_env()["env_python"]
 
 
 def test_no_baseline_recorded_for_existing_history(tmp_path):
     s = _run(tmp_path / "s")
-    s.ledger.forget_env()
-    s.ledger.record_env()  # trials exist: their environment is unknown, so nothing is recorded
-    assert s.ledger.get_meta("env_python") is None
+    store.forget_env(s)
+    store.record_env(s)  # trials exist: their environment is unknown, so nothing is recorded
+    assert store.meta(s, "env_python") is None
 
 
 def test_legacy_0_1_0_ledger_does_not_warn_and_stays_unrecorded(tmp_path, monkeypatch):
@@ -156,17 +153,17 @@ def test_legacy_0_1_0_ledger_does_not_warn_and_stays_unrecorded(tmp_path, monkey
         s = hs.Study.open("legacy")
         assert len(s.trials()) > 0
         assert main(["show", "legacy"]) == 0
-    assert s.ledger.get_meta("env_python") is None
-    assert s.ledger.env_warning() is None
-    s.ledger.record_env()
-    assert s.ledger.get_meta("env_python") is None
+    assert store.meta(s, "env_python") is None
+    assert store.env_warning(s) is None
+    store.record_env(s)
+    assert store.meta(s, "env_python") is None
 
 
 def test_read_only_ledger_is_never_written(tmp_path):
     s = hs.Study("s", data=_data(), root=tmp_path / "s")  # new ledger, no trials, no baseline
     s.ledger.readonly = True  # what Ledger sets on read-only storage (fix/ledger-robustness)
-    s.ledger.record_env()
-    assert s.ledger.get_meta("env_python") is None
+    store.record_env(s)
+    assert store.meta(s, "env_python") is None
     s.ledger.readonly = False
-    s.ledger.record_env()
-    assert s.ledger.get_meta("env_python") is not None
+    store.record_env(s)
+    assert store.meta(s, "env_python") is not None

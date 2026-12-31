@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 import threading
 from pathlib import Path
 
@@ -11,6 +10,7 @@ import pytest
 
 from honestsweep import ledger as ledger_mod
 from honestsweep.ledger import Ledger
+from tests.helpers import store
 
 KEY = "a" * 64
 
@@ -134,8 +134,7 @@ def test_next_run_id_unique_and_monotonic(led):
 def test_next_run_id_continues_from_old_ledger_without_counter(tmp_path):
     lg = Ledger(tmp_path)
     lg.add(_row(run_id=7), _ret())
-    lg.con.execute("DELETE FROM meta WHERE key='last_run_id'")
-    lg.con.commit()
+    store.live_exec(lg, "DELETE FROM meta WHERE key='last_run_id'")
     assert lg.next_run_id() == 8
     lg.close()
 
@@ -162,14 +161,13 @@ def test_next_run_id_threads_get_distinct_ids(tmp_path):
 def test_old_ledger_with_duplicate_ok_rows_still_opens(tmp_path):
     lg = Ledger(tmp_path)
     cols = "study,cache_key,status"
-    with lg.con:
-        lg.con.execute(f"INSERT INTO trials ({cols}) VALUES ('s','k','ok')")
-        lg.con.execute(f"INSERT INTO trials ({cols}) VALUES ('s','k','ok')")
+    store.live_exec(lg, f"INSERT INTO trials ({cols}) VALUES ('s','k','ok')")
+    store.live_exec(lg, f"INSERT INTO trials ({cols}) VALUES ('s','k','ok')")
     lg.close()
     lg = Ledger(tmp_path)
     assert len(lg.trials()) == 2
     lg.close()
-    assert sqlite3.connect(tmp_path / "ledger.sqlite").execute("SELECT COUNT(*) FROM trials").fetchone()[0] == 2
+    assert store.trial_count(tmp_path) == 2
 
 
 def test_ok_row_whose_parquet_vanished_is_re_added(led):
@@ -207,13 +205,10 @@ def test_fresh_returns_file_waits_for_its_first_row(tmp_path):
     def insert_later():
         import time
         time.sleep(0.4)
-        con = sqlite3.connect(tmp_path / "ledger.sqlite", timeout=30)
         cols = ",".join(ledger_mod.COLUMNS)
         row = _row()
-        con.execute(f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(ledger_mod.COLUMNS))})",
-                    [row.get(c) for c in ledger_mod.COLUMNS])
-        con.commit()
-        con.close()
+        store.sql(tmp_path, f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(ledger_mod.COLUMNS))})",
+                  params=[row.get(c) for c in ledger_mod.COLUMNS], timeout=30)
 
     t = threading.Thread(target=insert_later)
     t.start()
