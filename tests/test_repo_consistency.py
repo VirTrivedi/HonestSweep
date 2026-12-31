@@ -115,6 +115,9 @@ OLD_NAME_ALLOWLIST = {
     "CHANGELOG.md",  # history mentions the rename
     "src/honestsweep/ledger.py",  # migrates sweeplab_version -> honestsweep_version
     "tests/test_optuna_adapter.py",  # tests that migration
+    "docs/ledger-format.md",  # documents the sweeplab_version -> honestsweep_version migration
+    "tests/test_ledger_format_doc.py",  # tests that documentation
+    "docs/architecture.md",  # explains the migration code in ledger.py
     "tests/test_repo_consistency.py",  # this file
 }
 
