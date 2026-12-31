@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import platform
 import socket
 from collections.abc import Callable
@@ -30,10 +31,28 @@ _PPY = [  # (regex on the leading letters of the pandas freq string, periods per
 ]
 
 
+def _infer_freq_str(idx) -> str | None:
+    """pd.infer_freq as a frequency string, whether pandas returns a str or an offset.
+
+    pandas 3.1 warns (Pandas4Warning) that infer_freq will return an offset. Opting in to the
+    future behaviour silences it, and .freqstr gives back the same string as before.
+    """
+    try:
+        pd.get_option("future.infer_freq_returns_offset")
+        ctx = pd.option_context("future.infer_freq_returns_offset", True)
+    except (KeyError, AttributeError, LookupError):  # older pandas, or option removed
+        ctx = contextlib.nullcontext()
+    with ctx:
+        freq = pd.infer_freq(idx)
+    if freq is None:
+        return None
+    return freq if isinstance(freq, str) else freq.freqstr
+
+
 def _infer_ppy(idx) -> int:
     if isinstance(idx, pd.DatetimeIndex) and len(idx) > 2:
         try:
-            freq = pd.infer_freq(idx)
+            freq = _infer_freq_str(idx)
         except (ValueError, TypeError):
             freq = None
         if freq:

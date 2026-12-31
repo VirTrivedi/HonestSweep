@@ -113,7 +113,7 @@ def write_report(res, path: str) -> str:
           ("Sharpe (annualized)", fmt(h.best_sharpe_ann)),
           ("Trials N (raw, ever run)", h.n_trials_raw),
           *([("  of which external", f"{h.n_trials_external} ({ext_reasons})")] if h.n_trials_external else []),
-          ("Effective N (clustering)", fmt(h.n_trials_effective)),
+          ("Effective N (ONC-style approx.)", fmt(h.n_trials_effective)),
           ("Effective N (simple)", fmt(h.n_trials_effective_simple)),
           ("PSR (vs 0)", fmt(h.psr)), ("DSR, raw N", fmt(h.dsr_raw_n)),
           ("DSR, effective N", fmt(h.dsr_effective_n)), ("PBO", fmt(h.pbo)),
