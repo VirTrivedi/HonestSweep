@@ -49,7 +49,7 @@ class Honest:
     var_sharpe: float
     psr: float
     dsr_raw_n: float
-    dsr_effective_n: float | None
+    dsr_effective_n: float | None   # diagnostic only: not used by the verdict; can pass pure noise
     pbo: float | None
     mintrl_periods: float
     mintrl_years: float
@@ -191,6 +191,9 @@ class Results:
                          "returns contain non-finite values or degenerate statistics")
         if dsr_raw < 0.95:
             flags.append(f"deflated Sharpe probability {dsr_raw:.2f} < 0.95 at N={n_raw}")
+        if dsr_eff is not None and dsr_eff >= 0.95 > dsr_raw:
+            flags.append(f"effective-N deflated Sharpe probability {dsr_eff:.2f} is a diagnostic only "
+                         "(it can pass pure noise); the verdict uses the raw-N figure")
         if pbo is not None and pbo > 0.5:
             flags.append(f"probability of backtest overfitting {pbo:.2f} > 0.5")
         if len(sharpes) < 20:

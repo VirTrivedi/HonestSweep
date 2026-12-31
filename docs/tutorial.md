@@ -170,7 +170,7 @@ The effective N line deserves a second look. Many of these 100 configurations ar
 and reports the number of roughly independent groups, here 2. Deflating by 2 instead of 100 gives a
 DSR of 0.93: much higher, and still under the 0.95 bar. The gap between the two DSR numbers is
 the cost of not knowing how independent your trials really were. The verdict uses the raw-N figure; read
-the effective-N one as the most generous reading: even then the winner stays under the bar. The
+the effective-N one as a diagnostic, the most generous reading (it can pass pure noise, so a high value is not evidence of skill). Here even that stays under the bar. The
 [statistics page](statistics.md) explains both and the [FAQ](faq.md) lists where each is shaky.
 
 ## 5. Run it again: the cache

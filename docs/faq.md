@@ -39,7 +39,8 @@ are not supported with Ray.
 - **Effective N is an estimate, and it changes the answer.** Clustering can undercount distinct
   ideas (merging different strategies that happen to correlate in this sample) or overcount them
   (splitting one idea across clusters). Both DSR values are shown; neither should be read to
-  two decimals.
+  two decimals. The verdict uses raw N; the effective-N DSR is a diagnostic that can pass pure
+  noise (85-99% of independent-noise grids of 250 trials in the repository's null calibration).
 - **Adaptive search is not an i.i.d. search.** The DSR derivation assumes trials are not chosen
   using each other's results. With the Optuna adapter that assumption is violated, and neither
   raw nor effective N is exact. Use them as a warning level, not a p-value.
