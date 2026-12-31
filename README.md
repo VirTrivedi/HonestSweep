@@ -51,6 +51,10 @@ configurations has an annualized Sharpe of 1.47 and is flagged as likely overfit
 **Counting rule:** N is every distinct (code_hash, params) pair ever run in the study, failed
 ones included. Editing strategy logic creates new trials; comments, docstrings, whitespace and
 renaming the function do not.
+The `code_hash` depends on the Python minor version (it is built from `ast.dump`), so running
+an existing study under a different minor re-runs trials and inflates N. Keep a study on the
+interpreter that created it; details in
+[`design/code-hash-versioning.md`](design/code-hash-versioning.md).
 
 ## Learn more
 
