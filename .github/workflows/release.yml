@@ -34,3 +34,45 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  smoke:
+    # Runs only after a successful publish. Read-only token, no `environment`,
+    # no `id-token`, no PyPI credentials: it can install from PyPI but cannot publish.
+    name: post-publish install smoke test
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the published version in a clean venv
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          python -m venv "$RUNNER_TEMP/smoke-venv"
+          # PyPI's index can lag the upload by a few minutes; retry.
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            if "$RUNNER_TEMP/smoke-venv/bin/pip" install --no-cache-dir "honestsweep==$VERSION"; then
+              exit 0
+            fi
+            echo "honestsweep==$VERSION not available yet (attempt $i), waiting..."
+            sleep 30
+          done
+          echo "honestsweep==$VERSION never became installable" >&2
+          exit 1
+      - name: Run a tiny study
+        # Run from a scratch dir so the checkout can never shadow the installed package.
+        run: |
+          cp .github/scripts/smoke_install.py "$RUNNER_TEMP/smoke_install.py"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/smoke-venv/bin/python" smoke_install.py "$VERSION"
+          "$RUNNER_TEMP/smoke-venv/bin/honestsweep" --help

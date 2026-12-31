@@ -1,7 +1,7 @@
 site_name: honestsweep
 site_description: Parameter sweeps that count their trials and deflate the winner.
-repo_url: https://github.com/VirTrivedi/honestsweep
-repo_name: VirTrivedi/honestsweep
+repo_url: https://github.com/VirTrivedi/HonestSweep
+repo_name: VirTrivedi/HonestSweep
 edit_uri: edit/main/docs/
 strict: true
 
@@ -33,8 +33,11 @@ nav:
   - Home: index.md
   - User guide: guide.md
   - How the statistics work: statistics.md
+  - What counts as a trial: concepts.md
+  - Interpreting the verdict: interpreting.md
   - API reference: api.md
   - FAQ and limitations: faq.md
+  - Security audit: security-audit.md
 
 markdown_extensions:
   - admonition
