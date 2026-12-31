@@ -62,8 +62,9 @@ def test_invalid_timeout(tmp_path, bad):
 
 def test_sampler_with_backend(tmp_path):
     s = _study(tmp_path)
-    _raises(ValueError, "sampler= runs trials one at a time on the local backend; "
-            "backend/timeout options are not supported with it yet",
+    _raises(ValueError, "sampler= only supports backend='local' (got 'ray'): the Optuna adapter "
+            "asks and tells trials from this process. For parallelism use n_jobs=N with the local "
+            "backend; for a time limit use timeout=SECONDS.",
             lambda: s.run(lambda t: {"k": 1}, sampler=object(), backend="ray"))
 
 
@@ -103,13 +104,17 @@ def test_no_successful_trials(tmp_path):
 
 def test_cli_unknown_study_and_empty_report(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HONESTSWEEP_HOME", str(tmp_path))
-    _raises(FileNotFoundError, "no study 'nope' under", lambda: main(["show", "nope"]))
+    assert main(["show", "nope"]) == 1
+    assert "honestsweep: no study 'nope' under" in capsys.readouterr().err
     s = Study("failed", data=_data())
     s.strategy(nan_strat)
     s.run({"k": [1]}, progress=False, n_jobs=1)
-    assert main(["report", "failed"]) == 1
-    assert "no successful trials" in capsys.readouterr().err
-    assert "$ honestsweep report failonly\nno successful trials" in DOC
+    assert main(["report", "failed", "-o", str(tmp_path / "f.html")]) == 0
+    err = capsys.readouterr().err
+    assert "warning: no successful trials; writing a report of the failures only (no statistics)" in err
+    assert ("$ honestsweep report failonly\nwarning: no successful trials; writing a report of the "
+            "failures only (no statistics)") in DOC
+    assert main(["show", "failed", "--json"]) == 1
 
 
 def test_missing_optional_packages(tmp_path, monkeypatch):

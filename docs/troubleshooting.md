@@ -96,10 +96,11 @@ ValueError: timeout must be a positive number of seconds or None, got '5'
 ### `sampler=` with a backend or timeout
 
 ```text
-ValueError: sampler= runs trials one at a time on the local backend; backend/timeout options are not supported with it yet
+ValueError: sampler= only supports backend='local' (got 'ray'): the Optuna adapter asks and tells trials from this process. For parallelism use n_jobs=N with the local backend; for a time limit use timeout=SECONDS.
 ```
 
-**Fix.** Do not pass `backend=` (other than `"local"`) or `timeout=` together with `sampler=`.
+**Fix.** Do not pass `backend=` other than `"local"` together with `sampler=`. `n_jobs=` (batch
+ask-and-tell) and `timeout=` are supported with `sampler=`.
 Other sampler mistakes:
 
 ```text
@@ -248,28 +249,11 @@ periods_per_year='252' -> TypeError: ufunc 'sqrt' not supported for the input ty
 **Fix.** Pass a positive integer such as 252 (daily bars), 52, 12, or 365 for crypto. The value
 is stored in the ledger, and the CLI uses it for reports.
 
-### `Pandas4Warning` about `infer_freq`
-
-With pandas 3.1, shown under pytest, in notebooks, or with `python -W default`:
-
-```text
-.../honestsweep/study.py:36: Pandas4Warning: A future version of pandas will return a BaseOffset object instead of a string from infer_freq. Use pd.set_option('future.infer_freq_returns_offset', True) to get the future behavior, or set to False to keep the old behavior and silence this warning. To preserve the string representation, use ``infer_freq(...).freqstr``.
-  freq = pd.infer_freq(idx)
-```
-
-**Cause.** When you do not pass `periods_per_year`, honestsweep calls `pd.infer_freq` on your
-`DatetimeIndex` to guess it. The warning is harmless today.
-
-**Fix.** Pass `periods_per_year=252` (or the right value) to `study.run`; the inference is then
-skipped and the warning does not appear.
-
 ## CLI errors
 
 ```text
 $ honestsweep show nope
-Traceback (most recent call last):
-  ...
-FileNotFoundError: no study 'nope' under /path/to/.honestsweep
+honestsweep: no study 'nope' under /path/to/.honestsweep
 ```
 
 **Cause.** The study name does not exist in the current `.honestsweep/` or `$HONESTSWEEP_HOME`.
@@ -278,10 +262,11 @@ there. Exit status 1.
 
 ```text
 $ honestsweep report failonly
-no successful trials
+warning: no successful trials; writing a report of the failures only (no statistics)
 ```
 
-Exit status 1. Every trial in the study failed, so there is nothing to report. See the
+Exit status 0. Every trial in the study failed, so the report is a short page listing the
+failures and N. `honestsweep show --json` exits 1 with `no successful trials`. See the
 [failed trials](#a-trial-fails-but-the-sweep-continues) section.
 
 Usage errors come from `argparse` with exit status 2:
