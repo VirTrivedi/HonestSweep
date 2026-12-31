@@ -131,7 +131,7 @@ def test_rerun_hits_cache_and_cli_works(tmp_path):
     assert "trials counted (N): 100" in second.stdout
     assert "cached=0" in first.stderr
     assert "100/100" in second.stderr and "cached=0" not in second.stderr.split("\r")[-1]
-    assert "sweep took 0.0s" in second.stderr or "sweep took 0.1s" in second.stderr
+    assert "sweep took" in second.stderr  # timing itself is machine-dependent
 
     cli = [sys.executable, "-m", "honestsweep.cli"]
     ls = subprocess.run([*cli, "ls"], cwd=work, env=env, capture_output=True, text=True)
