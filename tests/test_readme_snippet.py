@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_readme_quickstart_runs(tmp_path):
     readme = (ROOT / "README.md").read_text()
-    code = re.search(r"```python\n(.*?)```", readme, re.S).group(1)
+    code = re.search(r"```python\n(.*?)```", readme, re.DOTALL).group(1)
     (tmp_path / "quickstart.py").write_text(code)
     env = {**os.environ, "HONESTSWEEP_HOME": str(tmp_path / "home"), "LOKY_MAX_CPU_COUNT": "2",
            "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT)])}
