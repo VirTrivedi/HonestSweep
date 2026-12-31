@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import contextlib
+import os
 import platform
 import socket
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,10 +33,28 @@ _PPY = [  # (regex on the leading letters of the pandas freq string, periods per
 ]
 
 
+def _infer_freq_str(idx) -> str | None:
+    """pd.infer_freq as a frequency string, whether pandas returns a str or an offset.
+
+    pandas 3.1 warns (Pandas4Warning) that infer_freq will return an offset. Opting in to the
+    future behaviour silences it, and .freqstr gives back the same string as before.
+    """
+    try:
+        pd.get_option("future.infer_freq_returns_offset")
+        ctx = pd.option_context("future.infer_freq_returns_offset", True)
+    except (KeyError, AttributeError, LookupError):  # older pandas, or option removed
+        ctx = contextlib.nullcontext()
+    with ctx:
+        freq = pd.infer_freq(idx)
+    if freq is None:
+        return None
+    return freq if isinstance(freq, str) else freq.freqstr
+
+
 def _infer_ppy(idx) -> int:
     if isinstance(idx, pd.DatetimeIndex) and len(idx) > 2:
         try:
-            freq = pd.infer_freq(idx)
+            freq = _infer_freq_str(idx)
         except (ValueError, TypeError):
             freq = None
         if freq:
@@ -47,6 +68,26 @@ def _infer_ppy(idx) -> int:
         days = (idx[-1] - idx[0]).days or 1
         return max(1, round((len(idx) - 1) / days * 365.25))
     return 252
+
+
+def _resolve_progress(progress: bool | None) -> bool:
+    """Explicit argument > HONESTSWEEP_PROGRESS env var (0/1) > auto (stderr is a TTY or a notebook)."""
+    if progress is not None:
+        return bool(progress)
+    env = os.environ.get("HONESTSWEEP_PROGRESS", "").strip().lower()
+    if env in ("1", "true", "yes", "on"):
+        return True
+    if env in ("0", "false", "no", "off"):
+        return False
+    ipy = sys.modules.get("IPython")
+    shell = ipy.get_ipython() if ipy is not None and hasattr(ipy, "get_ipython") else None
+    # match by name anywhere in the MRO so subclasses (e.g. Colab's Shell) count as notebooks
+    if shell is not None and any(c.__name__ == "ZMQInteractiveShell" for c in type(shell).__mro__):
+        return True
+    try:
+        return bool(sys.stderr.isatty())
+    except (AttributeError, ValueError):
+        return False
 
 
 class Study:
@@ -78,7 +119,93 @@ class Study:
 
     # -- ledger ----------------------------------------------------------------
     def trials(self) -> pd.DataFrame:
+        """The whole ledger, one row per recorded run (failed and superseded code included)."""
         return self.ledger.trials()
+
+    def external_trials(self) -> pd.DataFrame:
+        """Trials recorded as run elsewhere (see add_external_trials): id, ts, n, reason."""
+        return self.ledger.external_trials()
+
+    def add_external_trials(self, n: int, reason: str) -> int:
+        """Record that `n` more trials were run outside this study (another notebook, a manual
+        search...). They count toward N when deflating. Entries are cumulative and permanent:
+        there is no way to remove or reduce them, not even by reset(). Returns the new total."""
+        if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
+            raise TypeError(f"n must be a positive int, got {type(n).__name__}")
+        if n <= 0:
+            raise ValueError(f"n must be a positive int, got {n}; external trials can only be added")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("reason is required: say where the extra trials were run")
+        self.ledger.add_external(int(n), reason.strip())
+        self.ledger.log_event(f"external trials added: {int(n)} ({reason.strip()})")
+        return self.ledger.external_total()
+
+    def annotations(self) -> pd.DataFrame:
+        """All notes and tags: id, ts, cache_key, note, tags (list). Append-only."""
+        return self.ledger.annotations()
+
+    def annotate(self, cache_key_or_params, note: str, tags=None) -> str:
+        """Attach a note (and optional tags) to an existing trial, given its cache_key or its
+        params dict. Stored apart from the trial rows, which are never modified. Returns the
+        cache_key annotated."""
+        if not isinstance(note, str) or not note.strip():
+            raise ValueError("note is required and must be a non-empty string")
+        if tags is None:
+            tag_list = []
+        elif isinstance(tags, str):
+            tag_list = [tags]
+        else:
+            try:
+                tag_list = list(tags)
+            except TypeError:
+                raise TypeError("tags must be a string or a list of strings") from None
+        if not all(isinstance(t, str) and t.strip() for t in tag_list):
+            raise ValueError("tags must be non-empty strings")
+        tag_list = [t.strip() for t in tag_list]
+        key = self._resolve_trial(cache_key_or_params)
+        self.ledger.add_annotation(key, note.strip(), tag_list)
+        return key
+
+    def _resolve_trial(self, ref) -> str:
+        if isinstance(ref, str):
+            if not self.ledger.has_key(ref):
+                raise KeyError(f"no trial with cache_key {ref!r} in this study")
+            return ref
+        if isinstance(ref, dict):
+            keys = self.ledger.keys_for_params(canonical_params(ref))
+            if self._code_hash is not None and self._data_hash is not None:
+                own = cache_key(self._code_hash, self._data_hash, ref)
+                if own in keys:
+                    return own
+            if not keys:
+                raise KeyError(f"no trial with params {ref!r} in this study")
+            if len(keys) > 1:
+                raise ValueError(f"params {ref!r} match {len(keys)} trials (different code or data); "
+                                 "pass the cache_key instead")
+            return keys[0]
+        raise TypeError("expected a cache_key string or a params dict, got " + type(ref).__name__)
+
+    def results(self) -> Results:
+        """Results for the registered strategy, built from the cache. Runs nothing."""
+        if self._fn is None:
+            raise RuntimeError("no strategy registered: register one with @study.strategy "
+                               "(the same function you ran) before calling results()")
+        if self.data is None:
+            raise RuntimeError("Study needs data=... to select the trials of the current data; "
+                               "reopen with Study.open(name, data=...)")
+        t = self.ledger.trials()
+        cached = t[(t["code_hash"] == self._code_hash) & (t["data_hash"] == self._data_hash)
+                   & (t["status"] == "ok")]
+        if cached.empty:
+            raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
+        ppy = self.ledger.get_meta("periods_per_year")
+        if ppy is None:
+            ppy = _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
+        return Results(self, int(ppy))
+
+    def honest(self, S: int = 16, seed: int = 0):
+        """Shortcut for ``study.results().honest(S, seed)``."""
+        return self.results().honest(S=S, seed=seed)
 
     def reset(self, confirm: bool = False) -> None:
         if not confirm:
@@ -90,16 +217,21 @@ class Study:
             p.unlink()
 
     # -- running ---------------------------------------------------------------
-    def run(self, grid, backend: str = "local", n_jobs: int = -1, periods_per_year: int | None = None,
-            force: bool = False, progress: bool = True, timeout: float | None = None,
+    def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
+            force: bool = False, progress: bool | None = None, timeout: float | None = None,
             ray_address: str | None = None, sampler=None, n_trials: int | None = None) -> Results:
+        progress = _resolve_progress(progress)
         if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
-            if backend != "local" or timeout is not None:
-                raise ValueError("sampler= runs trials one at a time on the local backend; "
-                                 "backend/timeout options are not supported with it yet")
+            if backend != "local":
+                raise ValueError(
+                    f"sampler= only supports backend='local' (got {backend!r}): the Optuna adapter "
+                    "asks and tells trials from this process. For parallelism use n_jobs=N with "
+                    "the local backend; for a time limit use timeout=SECONDS.")
             from .adapters.optuna import run_optuna
             return run_optuna(self, sampler, grid, n_trials, periods_per_year=periods_per_year,
-                              force=force, progress=progress)
+                              force=force, progress=progress, n_jobs=n_jobs, timeout=timeout)
+        if n_jobs is None:
+            n_jobs = -1
         if self._fn is None:
             raise RuntimeError("register a strategy with @study.strategy first")
         if self.data is None:
@@ -120,7 +252,7 @@ class Study:
                 todo.append((i, p))
         failed = done = 0
         run_id = self.ledger.next_run_id()
-        bar = tqdm(total=len(configs), disable=not progress, desc=self.name)
+        bar = tqdm(total=len(configs), disable=not progress, desc=self.name, file=sys.stderr)
         bar.update(cached)
         results = None
         try:
