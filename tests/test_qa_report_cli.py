@@ -368,6 +368,14 @@ def test_report_all_failed_page(tmp_path):
     assert "plotly" not in raw.lower()
 
 
+def test_report_all_failed_page_counts_external_trials(tmp_path):
+    s = mk(tmp_path, Q.make_data(), Q.always_fails)
+    s.add_external_trials(5, "other notebook")
+    r = run(s, {"a": [1, 2, 3]})
+    raw, _ = parse(r.report(str(tmp_path / "r.html")))
+    assert "No trial succeeded" in raw and "N = 8" in raw
+
+
 def test_report_mixed_one_success_is_normal_report(tmp_path):
     s = mk(tmp_path, Q.make_data(), Q.fails_on_3)
     r = run(s, {"a": [1, 3]})

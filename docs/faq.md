@@ -59,6 +59,13 @@ are not supported with Ray.
 
 ## FAQ
 
+**`RuntimeError: A worker process died before returning a result`, what do I do?** Almost always
+a script that calls `study.run(...)` at top level. On macOS and Windows the worker processes
+re-import the script, so wrap the call in `if __name__ == "__main__":`. Notebooks and `n_jobs=1`
+do not need this. If the guard is already there, the strategy is killing its process (segfault,
+`os._exit`, out of memory); run with `n_jobs=1` to see why. The original `BrokenProcessPool` is
+attached as the exception's cause.
+
 **Does editing a comment add trials?** No. Comments, docstrings, whitespace, decorators and the
 function name are normalized away. Changing a constant or any logic does.
 
@@ -70,6 +77,8 @@ you tried and could have fixed and rerun. Dropping failures would let you hide s
 
 **Can I reset the count?** `study.reset(confirm=True)` wipes the history and logs the event.
 Starting a new study with a different name does the same silently, so keep one study per idea.
+
+Trials you ran elsewhere can be added to N with `study.add_external_trials(n, reason=...)`; that only ever raises N, and `reset` keeps it. External trials count toward the raw N (and `DSR, raw N`) only: they have no return series, so the effective-N estimate cannot include them, and `honest()` adds a flag saying so.
 
 **Why is my strategy rerun when nothing changed?** The data hash changed (a new row, a different
 dtype or index), or the strategy has a closure or default argument whose value changed. Both
