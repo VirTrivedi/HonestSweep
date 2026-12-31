@@ -69,7 +69,7 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
                 trial = optuna_study.ask()
                 try:
                     params = dict(space(trial))
-                except Exception:
+                except BaseException:  # incl. KeyboardInterrupt: don't leave the asked trial RUNNING
                     optuna_study.tell(trial, state=fail)
                     raise
                 asked.append((trial, params))
@@ -92,20 +92,24 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
                         study.ledger.con.execute(
                             "UPDATE trials SET optuna_trial=? WHERE run_id=? AND grid_pos=?",
                             (num, run_id, pos))
-            for trial, params in asked:
+            while asked:  # pop as told, so cleanup below never re-tells a finished trial
+                trial, params = asked[0]
                 sharpe = _sharpe_for(study, params)
                 if sharpe is None:
                     optuna_study.tell(trial, state=fail)
                 else:
                     optuna_study.tell(trial, sharpe)
-            asked = []
+                asked.pop(0)
         finally:
             # error or interrupt: never leave trials RUNNING in the Optuna study. Configs that
             # finished before the interruption are told their result; the rest are told FAIL
             # (they have no ledger row, so the ledger trial count is unaffected).
             for trial, params in asked:
                 with contextlib.suppress(Exception):  # cleanup must not mask the original error
-                    sharpe = _sharpe_for(study, params)
+                    try:
+                        sharpe = _sharpe_for(study, params)
+                    except Exception:  # noqa: BLE001 - e.g. params that cannot be canonicalised
+                        sharpe = None
                     if sharpe is None:
                         optuna_study.tell(trial, state=fail)
                     else:

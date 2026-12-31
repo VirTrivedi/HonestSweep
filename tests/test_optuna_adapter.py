@@ -250,6 +250,23 @@ def test_space_error_leaves_no_running_trials(tmp_path, data):
     assert len(s.trials()) == 0
 
 
+def test_space_keyboard_interrupt_leaves_no_running_trials(tmp_path, data):
+    s = mk(tmp_path, data, S.momentum)
+    opt = new_opt()
+    calls = []
+
+    def interrupted_space(tr):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return space(tr)
+
+    with pytest.raises(KeyboardInterrupt):
+        s.run(interrupted_space, sampler=opt, n_trials=4, n_jobs=4, progress=False)
+    assert len(opt.trials) == 2
+    assert all(tr.state == optuna.trial.TrialState.FAIL for tr in opt.trials)
+
+
 def test_keyboard_interrupt_cleans_optuna_state(tmp_path, data, monkeypatch):
     s = mk(tmp_path, data, S.momentum)
     opt = new_opt()
