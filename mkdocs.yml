@@ -40,6 +40,8 @@ nav:
   - FAQ and limitations: faq.md
   - Security audit: security-audit.md
   - Recipes: recipes.md
+  - Contributing:
+      - Architecture: architecture.md
 
 markdown_extensions:
   - admonition

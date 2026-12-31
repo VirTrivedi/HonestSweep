@@ -1,0 +1,291 @@
+# Architecture
+
+A tour of honestsweep for contributors. It describes the code as it is on `main`; if you change
+behavior described here, change this page too. For user-facing material see the
+[user guide](guide.md), the [statistics page](statistics.md) and the
+[FAQ and limitations](faq.md). Setup, lint and test commands are in `CONTRIBUTING.md` at the
+repository root.
+
+## Module map
+
+| Module | Role |
+| --- | --- |
+| `src/honestsweep/__init__.py` | Exports `Study`, `stats` and `__version__`. |
+| `src/honestsweep/study.py` | `Study`: strategy registration, `run()` orchestration, `reset()`, periods-per-year inference. The only place trials are turned into ledger rows. |
+| `src/honestsweep/grid.py` | `expand_grid`: Cartesian product of a dict (keys sorted) or an explicit list of dicts, deduplicated. |
+| `src/honestsweep/hashing.py` | `code_hash`, `data_hash`, `canonical_params`, `cache_key`: what counts as "the same trial". |
+| `src/honestsweep/ledger.py` | `Ledger`: SQLite database plus one Parquet file of returns per trial; schema and migrations. |
+| `src/honestsweep/results.py` | `Results` (deduplicated, ordered view of the ledger) and the `Honest` dataclass returned by `honest()`. |
+| `src/honestsweep/backends/local.py` | `run_local`: serial, process pool, or killable timeout workers. Also `evaluate`, the per-trial function every backend shares. |
+| `src/honestsweep/backends/ray.py` | `run_ray`: optional Ray backend with the same yield contract. |
+| `src/honestsweep/backends/__init__.py` | Re-exports `run_local` only. |
+| `src/honestsweep/adapters/optuna.py` | `run_optuna`: ask/tell loop that routes each Optuna proposal through `Study.run`. |
+| `src/honestsweep/adapters/__init__.py` | Docstring only. |
+| `src/honestsweep/stats/core.py` | `sharpe`, `moments`, `psr`, `expected_max_sharpe`, `dsr`, `mintrl`, `running_curve`. |
+| `src/honestsweep/stats/cscv.py` | `cscv` and `CSCVResult` (probability of backtest overfitting). |
+| `src/honestsweep/stats/effective_n.py` | `effective_n_clustering`, `effective_n_fallback`, `cluster_representatives`. |
+| `src/honestsweep/stats/__init__.py` | Public re-exports of the statistics functions. |
+| `src/honestsweep/report/__init__.py` | `write_report`: the single-file HTML report. |
+| `src/honestsweep/cli.py` | The `honestsweep` console script (`ls`, `show`, `report`). |
+
+Dependencies point one way: `stats` imports nothing from the rest of the package; `results` and
+`report` use `stats`; `study` uses everything else; `backends`, `adapters` and `cli` sit on top.
+(`results.py` and `report` import `stats`, and `study.py` imports `results`, `backends`,
+`grid`, `hashing` and `ledger`.)
+
+## Data flow of `Study.run`
+
+```text
+Study(name, data)  --> data_hash(data) computed once, in the constructor
+@study.strategy    --> code_hash(fn, depends_on) computed at registration
+        |
+study.run(grid, ...)
+        |
+  1. validate: strategy registered, data present, backend in {local, ray}, timeout ok
+  2. expand_grid(grid)                      -> configs[i]  (grid_pos = i)
+  3. for each config: cache_key(code_hash, data_hash, params)
+        ledger.has_ok(key) and not force?   -> cached (skipped)
+        otherwise                           -> todo [(i, params), ...]
+  4. run_id = ledger.next_run_id()
+  5. backend yields (idx, returns, error, duration) as trials finish
+        (parent process only; workers never touch the ledger)
+  6. parent turns each result into a ledger row (ok or failed), writes it
+  7. ledger.set_meta("periods_per_year", ppy)  -> returns Results(study, ppy)
+        |
+Results.honest()  -> statistics computed from the ledger, cached by ledger signature
+```
+
+Step by step, with the code that does it:
+
+1. **Hashing.** `Study.__init__` computes `data_hash(data)` once (values and index for pandas
+   objects, shape/dtype/bytes for arrays, `repr` otherwise). `strategy()` computes
+   `code_hash`, a 16-hex-digit SHA-256 prefix over the normalized AST of the function
+   (docstrings, comments, whitespace, decorators and the function's own name do not matter) plus
+   its closure cells and default arguments. Values that are not plain JSON-like data
+   (for example a captured object whose `repr` varies) are hashed as `null`. Functions listed in
+   `depends_on=` are hashed in too, in order. If the source cannot be read
+   (`inspect.getsource` fails) a `ValueError` is raised; if the fragment does not parse (a
+   multi-line lambda) it falls back to hashing bytecode. Changing the data after constructing
+   `Study` is not detected: the hash was taken at construction.
+2. **Grid expansion.** `expand_grid` sorts dict keys, takes the product, converts numpy values
+   to Python values, and drops duplicate configs (by sorted-key JSON). A scalar, string or dict
+   value is a single value, not an iterable of values. The position of each config in the
+   expanded list is its `grid_pos`.
+3. **Cache pre-check.** `cache_key = sha256(code_hash | data_hash | canonical_params)`.
+   A config is skipped when `Ledger.has_ok(key)` is true: an `ok` row exists *and* the Parquet
+   file for that key exists. Failed rows never count as cached, so a failing config is retried on
+   every run. `force=True` bypasses the check.
+4. **Run id.** `next_run_id()` is `MAX(run_id) + 1`. It is assigned even if every config was
+   cached (no rows are then written under it).
+5. **Backend dispatch.** `backend="local"` calls `run_local(fn, data, todo, n_jobs, timeout)`;
+   `"ray"` calls `run_ray`. Both are generators of `(index, returns | None, error | None,
+   duration)` in completion order. See [Backends](#backends). Passing `sampler=` diverts to the
+   Optuna adapter instead (see [Optuna adapter](#optuna-adapter)).
+6. **Result recording.** The parent loop in `study.py` builds the row: provenance columns
+   (`honestsweep_version`, `python_version`, `hostname`), `run_id`, `grid_pos`, and either
+   `status="ok"` with `n_obs, mean, std, sharpe, skew, kurtosis` (std uses `ddof=1`, kurtosis is
+   non-excess) or `status="failed"` with `error`. A trial that returns finite data but has zero
+   or undefined volatility is downgraded to `failed` with the error
+   `"zero or undefined volatility"`, and its returns are not saved. `started_at` and
+   `finished_at` are both the time the parent recorded the result, not the time the trial ran;
+   use `duration` for run time.
+7. **Results and `honest()`.** `run()` stores `periods_per_year` (given, or inferred from the
+   index frequency, default 252) in the `meta` table and returns `Results`. Nothing statistical
+   is computed until `honest()` or `report()` is called.
+
+`Results.honest(S=16, seed=0)` does the following, in order:
+
+- `n_trials_raw`: distinct `(code_hash, params)` over **all** ledger rows, regardless of status
+  or data hash.
+- Takes the `ok` trials on the current data (`Results.ok()`), picks the best by per-period Sharpe.
+- Builds the returns matrix (inner join on the index of all ok trials, NaN rows dropped).
+- With at least 3 ok trials and 10 aligned rows: `effective_n_clustering`, per-cluster
+  representative series, and the variance of the representatives' Sharpes. With at least 2 trials
+  and 4 rows: `cscv` for PBO. Otherwise those fields are `None`.
+- `psr`, `dsr` at the raw N (variance of all ok Sharpes), `dsr` at the effective N, `mintrl`.
+- Flags and a verdict string. The verdict says "likely overfit" if DSR at raw N is below 0.95 or
+  PBO is above 0.5.
+- The result is cached on the `Results` object, keyed by `(ledger.signature(), S, seed)`, so it
+  recomputes only when rows are added.
+
+## Ledger design and invariants
+
+Each study lives in `$HONESTSWEEP_HOME/<name>/` (default `.honestsweep/<name>/`):
+
+```text
+ledger.sqlite          trials, events and meta tables (WAL mode)
+returns/<cache_key>.parquet   one column, "returns", per ok trial
+```
+
+Tables: `trials` (one row per recorded run of a config; columns listed in `ledger.COLUMNS`
+plus the autoincrement `trial_id`), `events` (free-text log; only `reset()` writes to it), and
+`meta` (key/value; currently `periods_per_year`).
+
+Invariants, and where each is enforced:
+
+- **Append-only.** `Ledger.add` is the only writer of `trials` rows during a run, and it only
+  inserts. There are two intentional exceptions: `Study.reset(confirm=True)` deletes all rows
+  and Parquet files (and logs an event), and the Optuna adapter updates `optuna_trial` on rows
+  of the run it just finished.
+- **Parent-only writes.** Workers (process pool, timeout workers, Ray tasks) return values to the
+  parent, and only the parent calls `Ledger.add`. Several *parent* processes may still write to
+  the same study at once; that is what the WAL mode, the 30 s SQLite timeout and the retry loop
+  in `Ledger.__init__` are for.
+- **Returns before row.** `Ledger.add` writes the Parquet file first and the row second, so an
+  `ok` row always has its Parquet file. `has_ok` additionally checks that the file exists.
+- **Dedupe by `cache_key`.** The ledger may hold several rows for one `cache_key` (a retried
+  failure, a forced rerun of a failed config, a rerun after the Parquet file was deleted). A
+  forced rerun of a config that is already `ok` writes no new row at all. `Results.trials`
+  keeps one row per `cache_key`: an `ok` row if any exists, else the earliest failed one.
+- **Ordering.** `Results.trials` is ordered by `run_id`, then `grid_pos`, then `trial_id`
+  (null `run_id` counts as 0, null `grid_pos` falls back to `trial_id`), not by completion
+  order. Completion order depends on `n_jobs`; this ordering is what makes the running-best and
+  SR0 curves reproducible.
+- **N = distinct `(code_hash, params)` pairs, failed ones included.** It is computed over all
+  rows in the ledger, across data hashes. Editing the strategy's logic changes `code_hash`, so it
+  starts counting new trials; comment, whitespace and docstring edits do not. Rows from other
+  data versions are excluded from `Results.trials` (and so from the Sharpe variance, clustering
+  and PBO) but still count toward N.
+
+Surprising behavior and known limits:
+
+- `run_id` is `MAX(run_id) + 1` read without a lock, so two processes that start a run at the same
+  moment can get the same `run_id`. Rows are still correct; only their relative ordering inside
+  that shared id falls back to `grid_pos`/`trial_id`.
+- Each `Study` object holds its own `data_hash` taken at construction. The CLI `report` command
+  reopens a study without data and borrows the `data_hash` of the most recent ok trial.
+- `periods_per_year` is stored per study, last run wins.
+
+### Adding a ledger column with a migration
+
+1. Add the column to the `CREATE TABLE` in `SCHEMA` and to `COLUMNS` in
+   `src/honestsweep/ledger.py` (new studies get it from `SCHEMA`).
+2. Add an `ALTER TABLE ... ADD COLUMN` for old databases in `Ledger.__init__`, next to the existing
+   one for `run_id`, `grid_pos` and `optuna_trial`; those are checked against
+   `PRAGMA table_info`, so the migration is idempotent. A rename follows the
+   `sweeplab_version` to `honestsweep_version` example. New columns must be nullable: old rows
+   keep NULL, and code that reads them must cope.
+3. Populate it in `Study.run` (the row dict) and, if it should be visible, in the report table
+   columns in `src/honestsweep/report/__init__.py`.
+4. Add a test that builds a ledger with the old schema, opens it with the new code, and checks the
+   column exists and old rows are intact (see `test_old_ledger_without_run_columns_is_migrated` in
+   `tests/test_fixes.py` and the migration tests in `tests/test_optuna_adapter.py`). Never reorder or drop columns.
+
+## Backends
+
+All backends share one contract: take `(fn, data, tasks)` where `tasks` is `[(index, params)]`
+and yield `(index, returns_or_None, error_or_None, duration)` as trials finish. Every backend
+calls `backends.local.evaluate` for the per-trial work, which converts array-likes to a float
+`Series` and turns an exception, an empty result, NaN or inf into a failed trial with a message.
+
+- **Local, serial.** With `n_jobs <= 1` or a single task, trials run in the calling process.
+- **Local, process pool.** Otherwise a `ProcessPoolExecutor` of `min(n_jobs, len(tasks))`
+  workers, initialised once with the cloudpickled strategy and data. `n_jobs=-1` means
+  `os.cpu_count()`. Pending futures are cancelled when the generator is closed.
+- **Local, timeout workers.** With `timeout=` set, `_run_with_timeout` uses its own `spawn`ed
+  processes connected by pipes, because a stuck pool worker cannot be killed. A worker sends
+  `"ready"` after loading the strategy and data; a trial's deadline starts when it is dispatched
+  to a ready worker. On timeout the worker is killed and replaced and the trial is reported as
+  failed with `timeout after Ns`. A worker that dies mid-trial is reported as
+  `worker process died unexpectedly`. `check_timeout` validates the value (positive finite
+  number, not a bool).
+- **Ray.** `run_ray` imports Ray lazily (error message points at `honestsweep[ray]`), reuses an
+  already-initialised Ray or starts and shuts down its own, `ray.put`s the data once, and keeps at
+  most `n_jobs` tasks in flight (`n_jobs <= 0` means no cap). A task that raises at the Ray level
+  is reported as a failed trial. `timeout=` with Ray raises `ValueError`. It has not been run on a
+  multi-node cluster (see the [FAQ](faq.md)).
+
+Strategies and data must be picklable with cloudpickle for any parallel path.
+
+## Optuna adapter
+
+`Study.run(space, sampler=optuna_study, n_trials=N)` calls `run_optuna`. `space(trial)` returns
+a params dict. For each of the `n_trials` rounds the adapter calls `ask()`, builds the params,
+runs that one config through the normal `Study.run` (so caching, failure isolation, hashing and
+ledger writes are shared), stamps the Optuna trial number onto that run's rows, and `tell`s Optuna
+the stored per-period Sharpe (or FAIL). Limits: the Optuna study must maximize; only the local
+backend with no timeout is allowed; trials run one at a time; a config already in the ledger is
+cache-hit, creates no row, and gets no `optuna_trial` value. Adaptive search makes trials
+dependent, so raw N overstates independent bets, which is why the effective N matters more there.
+
+## Statistics module
+
+`honestsweep.stats` is pure functions over arrays; it does not import `Study`, the ledger or
+pandas-backed state, so you can call it on any returns you have:
+
+```python
+from honestsweep import stats
+sr = stats.sharpe(returns)                       # per period, not annualized
+p = stats.psr(sr, T=len(returns), skew=0.0, kurt=3.0)
+```
+
+Conventions: all Sharpe ratios are per period; kurtosis is non-excess (normal is 3);
+`moments` uses biased estimators. `cscv` needs a `T x N` matrix, lowers `S` until blocks have
+at least 2 rows, drops leftover rows from the end, and samples combinations (seeded) when there
+are more than `max_combinations`. `effective_n_clustering` is a simplified ONC-style procedure
+(k-means on correlation distance, silhouette-selected k), not the full published algorithm; see
+the [FAQ](faq.md) and the [statistics page](statistics.md).
+
+## Report and CLI
+
+`Results.report(path)` calls `report.write_report`, which builds a single self-contained HTML
+file: verdict and key values, the search-aware curve, Sharpe distribution, CSCV plots, cluster
+heatmap, a heatmap when exactly two parameters vary, the best equity curve and a sortable table
+of all current-data trials. Plotly.js is inlined once. It calls `honest()` itself, so it raises
+if there are no ok trials.
+
+The CLI (`src/honestsweep/cli.py`, entry point `honestsweep`) has three subcommands: `ls`
+(studies under `$HONESTSWEEP_HOME`), `show <study>` (counts and the last 10 rows; its counts
+come from the raw ledger, including other data versions) and `report <study> [-o FILE]`
+(exits 1 with a message if there are no ok trials).
+
+## Tests
+
+Tests live in `tests/` and run with `python -m pytest -q`; `testpaths` is `tests` and the only
+registered marker is `ray` (needs a real Ray install; `tests/test_ray_real.py` carries it and
+skips when Ray is missing).
+
+| Files | Covers |
+| --- | --- |
+| `test_study.py`, `test_qa_study.py`, `test_fixes.py` | `Study`, caching, failures, ledger behavior (including concurrent writers and kill-and-resume), migrations, regressions |
+| `test_qa_hashing_grid.py` | `code_hash` normalization, `data_hash`, `expand_grid` |
+| `test_stats_core.py`, `test_stats_reference.py`, `test_stats_overfit.py`, `test_qa_stats.py` | statistics: known values, reference values, planted-signal and noise simulations, edge cases |
+| `test_timeout.py` | timeout workers |
+| `test_ray_backend.py`, `test_ray_real.py` | Ray backend against a fake, and against real Ray |
+| `test_optuna_adapter.py` | the Optuna adapter (needs the `optuna` extra) |
+| `test_qa_report_cli.py` | report, CLI, periods-per-year inference |
+| `tests/strategies.py`, `tests/qa_fixtures.py` | strategy functions used by tests; they must live in real modules because hashing reads source |
+
+Strategies used in tests cannot be defined inside a test body if they are hashed or run in a
+spawned worker: `inspect.getsource` and pickling need importable module-level functions.
+Statistics changes are expected to come with known-value, property (hypothesis) and, where it
+makes sense, simulation tests (see `CONTRIBUTING.md`).
+
+## Where to add a new X
+
+**A new statistic.** Put a pure function in the matching `src/honestsweep/stats/` module (or a new
+one), export it from `stats/__init__.py` and its `__all__`, and document it in `docs/api.md` and
+`docs/statistics.md`. Follow the per-period, non-excess-kurtosis conventions and decide how it
+behaves on NaN or tiny input. To surface it in results, add a field to the `Honest` dataclass and
+compute it in `Results.honest()` (keep it `None` when its minimum data requirements are not met),
+then show it in the `kv` list in `report`. Add known-value tests and a hypothesis property test.
+
+**A new backend.** Write a generator in `src/honestsweep/backends/` with the signature
+`(fn, data, tasks, ...) -> Iterator[(index, returns | None, error | None, duration)]`. Call
+`evaluate` for the per-trial work so failure handling is identical, never touch the ledger, and
+clean up in a `finally` (the caller calls `.close()` on the generator when a run is interrupted).
+Import heavy optional dependencies lazily with a helpful error. Add the name to the backend
+check and dispatch in `Study.run`, reject options it does not support there, and add it as an
+optional extra in `pyproject.toml` (new dependencies need maintainer agreement). Test against a
+fake of the library as `tests/test_ray_backend.py` does, and mark real-library tests so they skip
+when it is absent.
+
+**A new CLI command.** Add a `sub.add_parser(...)` in `main()` in `src/honestsweep/cli.py` and a
+branch that returns an int exit code. `main(argv)` takes an argument list, so test it by calling
+it directly and capturing output (see `tests/test_qa_report_cli.py`). Document it in the guide.
+
+**A new ledger column.** See [Adding a ledger column with a migration](#adding-a-ledger-column-with-a-migration).
+
+**A new search adapter.** Follow `adapters/optuna.py`: drive `Study.run([params], n_jobs=1)` per
+proposal so you inherit caching and hashing, import the library lazily, and add the hook in
+`Study.run` next to `sampler=`.
