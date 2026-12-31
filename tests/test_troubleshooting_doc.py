@@ -161,7 +161,9 @@ def test_portability_limits_are_real_and_documented():
         return f
     assert code_hash(make(np.zeros(2))) == code_hash(make(np.zeros(3)))
     assert code_hash(make([1, 2])) != code_hash(make([1, 2, 3]))
-    # The index unit changes the data hash.
+    # The index unit changes the data hash (units need pandas >= 2.0).
+    if not hasattr(pd.DatetimeIndex([]), "as_unit"):
+        pytest.skip("DatetimeIndex.as_unit needs pandas >= 2.0; ns-vs-us part not testable here")
     idx = pd.bdate_range("2020-01-01", periods=5)
     ns = pd.DataFrame({"r": range(5)}, index=idx.as_unit("ns"))
     us = pd.DataFrame({"r": range(5)}, index=idx.as_unit("us"))
