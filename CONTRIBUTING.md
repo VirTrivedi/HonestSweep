@@ -3,13 +3,24 @@
 ## Dev setup
 
 ```bash
-git clone https://github.com/VirTrivedi/honestsweep
-cd honestsweep
+git clone https://github.com/VirTrivedi/HonestSweep
+cd HonestSweep
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 ```
 
-Python 3.11+ is required.
+Python 3.11+ is required. Optional extras: `optuna` (Optuna adapter tests), `ray` (real Ray
+tests) and `docs` (building the documentation site).
+
+## Before you open a pull request
+
+- Open an issue first for anything larger than a small fix, so we can agree on scope.
+- Branch from `main`, keep one change per pull request, and fill in the PR template.
+- Add tests for behavior changes, including edge cases.
+- Do not edit `CHANGELOG.md` for routine changes; put the line you would like in the PR
+  description and the maintainer will batch it.
+- Avoid adding dependencies. If a change needs one, raise it in the issue first.
+- Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Lint and test
 
@@ -22,6 +33,29 @@ python -m pytest -q -p no:cacheprovider
 The full suite takes a couple of minutes: it includes concurrency tests (several writer
 processes on one ledger) and a kill-mid-sweep resume test, which is skipped on Windows.
 CI runs both commands on Linux, macOS and Windows for Python 3.11, 3.12 and 3.13.
+
+Tests that need a real Ray install are marked `ray` and are skipped when Ray is missing.
+To run them locally:
+
+```bash
+pip install -e ".[dev,ray]"
+python -m pytest -q -p no:cacheprovider -m ray
+```
+
+CI runs the Ray tests in a separate job
+(`tests/test_ray_backend.py` and `tests/test_ray_real.py`).
+
+## Docs
+
+If you touch `docs/` or `mkdocs.yml`, build the site with warnings as errors, as CI does:
+
+```bash
+pip install -e ".[docs]"
+mkdocs build --strict
+```
+
+Optionally, install [pre-commit](https://pre-commit.com) yourself (it is not a project
+dependency) and run `pre-commit install` to run the same `ruff check` before each commit.
 
 ## How the stats are tested
 
