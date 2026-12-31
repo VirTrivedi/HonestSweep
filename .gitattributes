@@ -1,0 +1,12 @@
+# Normalise line endings to LF in the repository and in working trees, so that
+# Windows checkouts (core.autocrlf) do not break byte-exact docs/README tests.
+* text=auto eol=lf
+
+# Binary files: never touch line endings or produce text diffs.
+*.png binary
+*.parquet binary
+*.sqlite binary
+*.db binary
+
+# Notebooks are JSON text; keep LF so diffs stay line-based.
+*.ipynb text eol=lf

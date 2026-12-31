@@ -1,5 +1,8 @@
 # honestsweep
 
+[![PyPI](https://img.shields.io/pypi/v/honestsweep)](https://pypi.org/project/honestsweep/)
+[![CI](https://github.com/VirTrivedi/HonestSweep/actions/workflows/ci.yml/badge.svg)](https://github.com/VirTrivedi/HonestSweep/actions/workflows/ci.yml)
+
 Parameter sweeps that count their trials. honestsweep keeps a permanent ledger of every
 configuration you try, caches finished runs, and reports the best result with statistics that
 correct for how many things you tried (deflated Sharpe, PBO, MinTRL).
@@ -17,11 +20,17 @@ study = hs.Study("momentum", data=prices)   # ./.honestsweep/momentum/ (SQLite +
 def momentum(data, lookback, hold):
     ...                                     # return a pd.Series of per-period returns
 
-res = study.run({"lookback": range(5, 100, 5), "hold": [1, 5, 10]})
-res.best()                                  # best config by in-sample Sharpe
-print(res.honest())                         # DSR (raw / effective N), PSR, PBO, MinTRL, verdict
-res.report("report.html")                   # self-contained HTML report
+if __name__ == "__main__":                  # required in scripts on macOS/Windows (see below)
+    res = study.run({"lookback": range(5, 100, 5), "hold": [1, 5, 10]})
+    res.best()                              # best config by in-sample Sharpe
+    print(res.honest())                     # DSR (raw / effective N), PSR, PBO, MinTRL, verdict
+    res.report("report.html")               # self-contained HTML report
 ```
+
+Put `study.run(...)` under an `if __name__ == "__main__":` guard when you run a script. The
+default local backend uses worker processes, which on macOS and Windows re-import your script;
+without the guard you get a `RuntimeError` ("A worker process died...") instead of results. In a
+notebook or REPL no guard is needed.
 
 CLI: `honestsweep ls`, `honestsweep show <study>`, `honestsweep report <study> -o report.html`.
 
@@ -40,6 +49,9 @@ renaming the function do not.
   statistics work, API reference, FAQ and limitations). No hosted site yet.
 - Notebook: [`examples/flagship_null_momentum.ipynb`](examples/flagship_null_momentum.ipynb)
   sweeps 240 momentum configurations on a random walk and shows the winner failing deflation.
+- Scripts: [`examples/optuna_demo.py`](examples/optuna_demo.py) (Optuna adapter) and
+  [`examples/ray_demo.py`](examples/ray_demo.py) (Ray backend), modeled on `examples/null_demo.py`.
+- Scripts: [`examples/mean_reversion_demo.py`](examples/mean_reversion_demo.py) (many near-duplicate configs, small N_eff) and [`examples/breakout_demo.py`](examples/breakout_demo.py) (channel length x holding period grid), both on seeded noise.
 
 Optional Ray backend: `backend="ray"` tested on a real single-machine Ray, not yet on a multi-node cluster. Per-trial
 `timeout=` is local-backend only. Optuna adapter:
