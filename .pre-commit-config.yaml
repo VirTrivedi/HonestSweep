@@ -1,0 +1,8 @@
+# Mirrors the CI lint step (`ruff check src tests examples`).
+# `ruff format` is deliberately not enabled: the repo is not ruff-format clean yet.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+        files: ^(src|tests|examples)/
