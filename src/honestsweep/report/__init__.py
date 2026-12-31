@@ -50,17 +50,21 @@ def effective_n_summary(h) -> tuple[list[tuple[str, str]], str]:
     rows = [("N (raw, every distinct trial ever run)", str(n_raw)),
             ("N (successful, on current data)", str(n_ok))]
     if eff is None:
-        rows.append(("Effective N (used for DSR)", "not computed"))
+        rows.append(("Effective N (diagnostic; the verdict uses raw N)", "not computed"))
         note = ("Method: none. Effective N needs at least 3 successful trials and 10 shared "
-                "observations, so the deflated Sharpe uses only the raw N.")
+                "observations, so only the raw-N deflated Sharpe, which the verdict uses, is available.")
     else:
-        rows.append(("Effective N (used for DSR)", f"{eff:.0f} (clustering)"))
+        rows.append(("Effective N (diagnostic; the verdict uses raw N)", f"{eff:.0f} (clustering)"))
         note = (f"Method: correlation clustering (ONC-style KMeans, silhouette-selected k) found "
                 f"{eff:.0f} effectively independent trial(s) among {n_ok} successful.")
         if n_ok and eff >= n_ok:
             note += " The trials are close to uncorrelated, so deflation is barely reduced."
         elif eff <= 1:
             note += " The trials are nearly identical, so they count as one."
+        note += (" Caution: the effective-N deflated Sharpe is a diagnostic, not part of the verdict, "
+                 "and it can pass pure noise (in the repository's null calibration, 85-99% of "
+                 "independent-noise grids of 250 trials passed it because clustering collapsed the "
+                 "count to about 2). The verdict uses the raw-N deflated Sharpe.")
     if simple is not None:
         rows.append(("Effective N, simple fallback (mean correlation)", f"{simple:.1f}"))
     return rows, note
@@ -209,10 +213,10 @@ def write_report(res, path: str) -> str:
           ("Sharpe (annualized)", fmt(h.best_sharpe_ann)),
           ("Trials N (raw, ever run)", h.n_trials_raw),
           *([("  of which external", f"{h.n_trials_external} ({ext_reasons})")] if h.n_trials_external else []),
-          ("Effective N (ONC-style approx.)", fmt(h.n_trials_effective)),
-          ("Effective N (simple)", fmt(h.n_trials_effective_simple)),
-          ("PSR (vs 0)", fmt(h.psr)), ("DSR, raw N", fmt(h.dsr_raw_n)),
-          ("DSR, effective N", fmt(h.dsr_effective_n)), ("PBO", fmt(h.pbo)),
+          ("Effective N (ONC-style approx.; diagnostic)", fmt(h.n_trials_effective)),
+          ("Effective N (simple; diagnostic)", fmt(h.n_trials_effective_simple)),
+          ("PSR (vs 0)", fmt(h.psr)), ("DSR, raw N (used by the verdict)", fmt(h.dsr_raw_n)),
+          ("DSR, effective N (diagnostic only; can pass pure noise)", fmt(h.dsr_effective_n)), ("PBO", fmt(h.pbo)),
           ("MinTRL", _periods(h.mintrl_periods, ppy))]
     kvh = "".join(f"<tr><td>{html.escape(str(a))}</td><td><b>{html.escape(str(b))}</b></td></tr>" for a, b in kv)
     bad = bool(h.flags) and "overfit" in h.verdict

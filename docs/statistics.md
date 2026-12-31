@@ -56,8 +56,13 @@ configuration. The statistic is computed twice:
 
 - **Raw N:** \(N\) is the count of distinct (code hash, parameters) pairs ever run, and \(V\) is
   the variance of the Sharpes of all successful trials on the current data.
-- **Effective N:** \(N\) is the effective number of trials below, and \(V\) is the variance of
-  the Sharpes of one representative series per cluster.
+- **Effective N (diagnostic only):** \(N\) is the effective number of trials below, and \(V\) is the
+  variance of the Sharpes of one representative series per cluster. The verdict does not use it,
+  and it **can pass pure noise**: in `benchmarks/results/null_calibration_reps300.md`, on grids of
+  250 independent noise trials the clustering gave \(N_{\text{eff}} \approx 2\) and this DSR
+  exceeded 0.95 in 85 to 99 percent of sweeps (raw-N DSR: 0 percent). On smooth grids of 20
+  trials it did so 18 to 20 percent of the time. Read it as the most generous reading, never as
+  evidence of skill.
 
 A DSR below 0.95 means that, at the 5 percent level, you cannot reject that the best Sharpe is
 what luck alone would produce given this much searching.
@@ -66,7 +71,8 @@ what luck alone would produce given this much searching.
 
 Trials are not independent: neighbouring parameter values trade almost the same positions, and
 adaptive searches concentrate near earlier winners. Counting 240 correlated configurations as 240
-independent bets over-penalizes the winner. honestsweep estimates the effective \(N\) two ways.
+independent bets over-penalizes the winner. honestsweep estimates the effective \(N\) two ways, both reported as diagnostics (the verdict
+uses the raw \(N\)).
 
 **Clustering (main method, an ONC-style approximation).** Inspired by the optimal number of
 clusters (ONC) algorithm of López de Prado and Lewis (2019), the

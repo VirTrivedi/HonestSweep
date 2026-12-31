@@ -224,8 +224,9 @@ A runnable version is [`examples/optuna_demo.py`](https://github.com/VirTrivedi/
 proposal depends on earlier results, so later trials concentrate near earlier winners and are
 highly correlated with them. The raw count then overstates the number of independent bets,
 and the variance of trial Sharpes is a poor description of what the search explored. The
-effective N from clustering partly accounts for this, which is why `honest()` reports DSR under
-both counts. Neither is exact for adaptive search; see [FAQ and limitations](faq.md).
+effective N from clustering is reported as a diagnostic (the verdict uses the raw count, because
+the effective-N DSR can pass pure noise). Neither is exact for adaptive search; see
+[FAQ and limitations](faq.md).
 
 ## Results and `honest()`
 
@@ -252,7 +253,7 @@ fields):
 | `n_trials_effective_simple` | simple fallback estimate (see the [status note](faq.md#effective-n-fallback-formula)) |
 | `var_sharpe` | variance of trial Sharpes used for SR0 with raw N |
 | `psr` | probabilistic Sharpe ratio against 0 |
-| `dsr_raw_n`, `dsr_effective_n` | deflated Sharpe ratio under each N |
+| `dsr_raw_n`, `dsr_effective_n` | deflated Sharpe ratio under each N; the verdict uses raw N, the effective-N one is a diagnostic that can pass pure noise |
 | `pbo` | probability of backtest overfitting (CSCV, `S` blocks) |
 | `mintrl_periods`, `mintrl_years` | minimum track record length |
 | `verdict`, `flags` | plain-language summary and warnings |

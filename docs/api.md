@@ -94,7 +94,7 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 | `n_trials_effective_simple` | float or None | simple fallback (Bailey and López de Prado 2014, App. A.3) |
 | `var_sharpe` | float | variance of trial Sharpes (raw-N SR0) |
 | `psr` | float | PSR against 0 |
-| `dsr_raw_n`, `dsr_effective_n` | float, float or None | deflated Sharpe ratio |
+| `dsr_raw_n`, `dsr_effective_n` | float, float or None | deflated Sharpe ratio; `dsr_raw_n` drives the verdict, `dsr_effective_n` is a diagnostic only and can pass pure noise |
 | `pbo` | float or None | probability of backtest overfitting; `None` if fewer than 2 trials |
 | `mintrl_periods`, `mintrl_years` | float | minimum track record length |
 | `verdict` | str | one-line summary |

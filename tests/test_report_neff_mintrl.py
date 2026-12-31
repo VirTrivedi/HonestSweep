@@ -114,9 +114,10 @@ def test_mintrl_summary_branches():
 
 def test_effective_n_summary_variants():
     rows, note = effective_n_summary(H(n_trials_effective=None, n_trials_effective_simple=None))
-    assert "not computed" in dict(rows)["Effective N (used for DSR)"] and "Method: none" in note
+    assert "not computed" in dict(rows)["Effective N (diagnostic; the verdict uses raw N)"] and "Method: none" in note
     rows, note = effective_n_summary(H(n_trials_effective=float("nan"), n_trials_effective_simple=float("nan")))
     assert "Method: none" in note
     rows, note = effective_n_summary(H(n_trials_effective=10.0, n_trials_ok=10))
-    assert "barely reduced" in note and "clustering" in dict(rows)["Effective N (used for DSR)"]
+    assert "barely reduced" in note and "clustering" in dict(rows)["Effective N (diagnostic; the verdict uses raw N)"]
+    assert "can pass pure noise" in note
     assert any("simple fallback" in a for a, _ in rows)
