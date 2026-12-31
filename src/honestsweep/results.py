@@ -132,6 +132,9 @@ class Results:
             flags.append(f"probability of backtest overfitting {pbo:.2f} > 0.5")
         if len(sharpes) < 20:
             flags.append("few trials: statistics are rough")
+        if n_ext:
+            flags.append(f"{n_ext} external trials count toward raw N only; effective N is "
+                         "estimated from locally recorded trials")
         verdict = (f"best Sharpe {best['sharpe_annualized']:.2f} (annualized) after {n_raw} trials"
                    + (f" ({n_ext} run externally)" if n_ext else "") + "; "
                    f"deflated Sharpe probability {dsr_raw:.2f}"

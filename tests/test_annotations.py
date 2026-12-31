@@ -96,6 +96,8 @@ def test_external_counts_toward_n_cumulatively(study):
     h = res.honest()
     assert h.n_trials_raw == 27 and h.n_trials_external == 15
     assert "15 run externally" in h.verdict
+    assert any("15 external trials count toward raw N only" in f for f in h.flags)
+    assert not any("external" in f for f in base.flags)
     assert h.dsr_raw_n <= base.dsr_raw_n
     ext = study.external_trials()
     assert list(ext["n"]) == [10, 5] and list(ext["reason"]) == ["other notebook", "grid on the cluster"]
