@@ -3,7 +3,7 @@
 Hand-written reference for the public API. Everything here is importable from `honestsweep` or
 `honestsweep.stats`.
 
-`honestsweep.__version__` is the installed version string (`"0.1.0"`).
+`honestsweep.__version__` is the installed version string (`"0.2.0"`).
 
 ## `honestsweep.Study`
 
@@ -103,6 +103,17 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 | `autocorr_warning` | bool | true when the VIF is above 2; adds a `caution` entry to `flags`; does not change the verdict (default `False`) |
 | `verdict` | str | one-line summary |
 | `flags` | list[str] | warnings |
+
+## `honestsweep.ledger`
+
+Mostly internal; these names are public because they appear in errors and behaviour you can observe.
+
+| Name | Meaning |
+|---|---|
+| `LedgerError` | `RuntimeError` subclass raised when the ledger on disk lost history it should have (an empty `trials` table next to `returns/*.parquet` files) or cannot be used (a read-only open refused because a non-empty `-wal` file exists). Import it from `honestsweep.ledger` |
+| `Ledger.readonly` | `True` when the study folder or database is not writable; the ledger is then opened for reading only (SQLite `immutable=1`) and writing raises `PermissionError` |
+| `Ledger.returns_file_ok(cache_key, n_obs)` | `True` if the Parquet file for `cache_key` exists, has a `returns` column and as many rows as the ledger records; a failing file is re-run by `Study.run` rather than treated as cached |
+| `Ledger.add(row, returns=None, replace=False)` | records one trial; keeps one `ok` row per `cache_key` unless `replace=True` (used by `force=True`, the latest `ok` row wins) |
 
 ## `honestsweep.stats`
 

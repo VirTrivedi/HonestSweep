@@ -44,6 +44,10 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: python .github/scripts/check_release_version.py "$TAG" .
+      - name: CHANGELOG.md has a non-empty section for the tag (becomes the release notes)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python .github/scripts/extract_changelog.py "$TAG" CHANGELOG.md > /dev/null
       - name: Artifact filenames carry the tag's version, metadata passes twine check
         env:
           TAG: ${{ github.ref_name }}
@@ -141,10 +145,17 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Create the release with generated notes
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            CHANGELOG.md
+            .github/scripts
+          sparse-checkout-cone-mode: false
+      - name: Create the release with the CHANGELOG.md section as notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          python3 .github/scripts/extract_changelog.py "$TAG" CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "$TAG" --generate-notes
+            --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"

@@ -21,7 +21,7 @@ the git history and the one release so far (v0.1.0). Replace `X.Y.Z` with the ne
 What the workflow does now (added after v0.1.0, not yet exercised by a real tag): a `verify` job
 sits between `build` and `publish` and must pass before the `pypi` approval prompt appears; after
 `publish` succeeds, `smoke` runs the post-publish install test and `github-release` creates the
-GitHub Release with generated notes. It still does not run lint (CI does) or compare the changelog.
+GitHub Release whose notes are the tag's `CHANGELOG.md` section (`.github/scripts/extract_changelog.py`). It still does not run lint (CI does).
 
 ## 1. Pre-release checklist
 
@@ -30,7 +30,9 @@ GitHub Release with generated notes. It still does not run lint (CI does) or com
       Linux/macOS/Windows with Python 3.11, 3.12 and 3.13, plus a real-Ray job.
 - [ ] The `Docs` workflow is green on `main`, or locally: `pip install ".[docs]" && mkdocs build --strict`.
 - [ ] `CHANGELOG.md`: move the Unreleased notes under a new `## [X.Y.Z] - YYYY-MM-DD` heading
-      with the real release date.
+      with the real release date. The section must exist and be non-empty: it becomes the GitHub
+      Release notes, and the `verify` job fails the release before publishing if it is missing
+      (`python .github/scripts/extract_changelog.py vX.Y.Z` prints what will be used).
 - [ ] Version bumped in **both** `pyproject.toml` (`version = "X.Y.Z"`) and
       `src/honestsweep/__init__.py` (`__version__ = "X.Y.Z"`). Nothing reads one from the other,
       so they can drift. Also update the version mentioned in `docs/index.md`
@@ -45,7 +47,7 @@ GitHub Release with generated notes. It still does not run lint (CI does) or com
 
 The `verify` job (`release.yml`, script `.github/scripts/check_release_version.py`) fails the
 release before anything is uploaded unless: the tag `vX.Y.Z` equals `version` in `pyproject.toml`,
-`honestsweep.__version__` and the "alpha software (`X.Y.Z`)" phrase in `docs/index.md`; `dist/` holds
+`honestsweep.__version__` and the "alpha software (`X.Y.Z`)" phrase in `docs/index.md`; `CHANGELOG.md` has a non-empty `## [X.Y.Z]` section; `dist/` holds
 exactly the `X.Y.Z` sdist and wheel; `twine check --strict` passes; and the full test suite passes in a
 clean venv against the installed wheel (not the checkout's `src/`). If it fails, nothing is on PyPI:
 fix on `main` and move the tag only because no workflow has published from it.
@@ -128,8 +130,8 @@ honestsweep report smoke -o report.html
 ```
 
 Finally: the `github-release` job creates the GitHub Release automatically after publish
-(`gh release create --verify-tag --generate-notes`, the only job with `contents: write`). To replace
-the generated notes with the changelog section:
+(`gh release create --verify-tag --notes-file`, with the `CHANGELOG.md` section for the tag as the
+notes; the only job with `contents: write`). To change the notes afterwards:
 `gh release edit vX.Y.Z --notes-file <file>`. If that job failed, create it by hand with
 `gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" --notes-file <file>`. Check the PyPI project
 page renders the README.

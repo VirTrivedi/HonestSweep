@@ -67,5 +67,5 @@ Next steps:
 [nb]: https://github.com/VirTrivedi/HonestSweep/blob/main/examples/flagship_null_momentum.ipynb
 
 !!! warning "Status"
-    honestsweep is alpha software (`0.1.0`). The statistics are diagnostics, not proofs; see
+    honestsweep is alpha software (`0.2.0`). The statistics are diagnostics, not proofs; see
     [FAQ and limitations](faq.md) for what is and is not verified.
