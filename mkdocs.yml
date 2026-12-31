@@ -41,6 +41,7 @@ nav:
   - Security audit: security-audit.md
   - Recipes: recipes.md
   - Ledger format: ledger-format.md
+  - Troubleshooting: troubleshooting.md
   - Contributing:
       - Architecture: architecture.md
 
