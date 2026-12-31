@@ -74,7 +74,7 @@ Step by step, with the code that does it:
 3. **Cache pre-check.** `cache_key = sha256(code_hash | data_hash | canonical_params)`.
    A config is skipped when `Ledger.has_ok(key)` is true: an `ok` row exists *and* the Parquet
    file for that key exists. Failed rows never count as cached, so a failing config is retried on
-   every run. `force=True` bypasses the check.
+   every run. `force=True` bypasses the check, and the new result replaces the old one on read.
 4. **Run id.** `next_run_id()` is `MAX(run_id) + 1`. It is assigned even if every config was
    cached (no rows are then written under it).
 5. **Backend dispatch.** `backend="local"` calls `run_local(fn, data, todo, n_jobs, timeout)`;
@@ -134,9 +134,11 @@ Invariants, and where each is enforced:
 - **Returns before row.** `Ledger.add` writes the Parquet file first and the row second, so an
   `ok` row always has its Parquet file. `has_ok` additionally checks that the file exists.
 - **Dedupe by `cache_key`.** The ledger may hold several rows for one `cache_key` (a retried
-  failure, a forced rerun of a failed config, a rerun after the Parquet file was deleted). A
-  forced rerun of a config that is already `ok` writes no new row at all. `Results.trials`
-  keeps one row per `cache_key`: an `ok` row if any exists, else the earliest failed one.
+  failure, a forced rerun of a failed config, a rerun after the Parquet file was deleted, a forced
+  rerun of a config that is already `ok`). `Results.trials` keeps one row per `cache_key`: the
+  latest `ok` row if any exists (so a forced rerun wins and the Parquet file it overwrote
+  matches it), else the latest failed one. N is unaffected: it counts distinct
+  `(code_hash, params)`.
 - **Ordering.** `Results.trials` is ordered by `run_id`, then `grid_pos`, then `trial_id`
   (null `run_id` counts as 0, null `grid_pos` falls back to `trial_id`), not by completion
   order. Completion order depends on `n_jobs`; this ordering is what makes the running-best and

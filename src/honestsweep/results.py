@@ -37,7 +37,7 @@ class Honest:
 
 
 class Results:
-    """View of a study's current-data trials, deduplicated by cache_key, in run order."""
+    """View of a study's current-data trials, deduplicated by cache_key (latest ok row wins), in run order."""
 
     def __init__(self, study, periods_per_year: int = 252):
         self.study = study
@@ -56,7 +56,7 @@ class Results:
         df = self.all_trials
         df = df[df["data_hash"] == self.study._data_hash]
         df = df.assign(_ok=(df["status"] == "ok").astype(int))
-        df = df.sort_values(["_ok", "trial_id"], ascending=[False, True]).drop_duplicates("cache_key")
+        df = df.sort_values(["_ok", "trial_id"], ascending=[False, False]).drop_duplicates("cache_key")  # latest ok row wins
         # run order: by sweep, then by position in that sweep's grid (not completion order,
         # which varies with n_jobs), so the running-best/SR0 curve is reproducible
         df = df.assign(_run=df["run_id"].fillna(0), _pos=df["grid_pos"].fillna(df["trial_id"]))

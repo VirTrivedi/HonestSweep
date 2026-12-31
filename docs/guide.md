@@ -119,7 +119,8 @@ strings are sorted before hashing.
   parent process only, one trial at a time, so an interruption loses at most the trials in
   flight.
 - **`force=True`** reruns cached configurations. A forced rerun of a configuration that already
-  succeeded is not recorded as a new trial.
+  succeeded is not a new trial (N is unchanged), but its result replaces the stored one: reads use
+  the latest `ok` row, and the old row stays in the ledger as history.
 - Failed trials are not cache hits: they are retried on the next run, but the ledger row and its
   contribution to N from the first failure remain (a retry does not double count the pair).
 - The data hash covers the values and index (and column names) of the DataFrame or Series you

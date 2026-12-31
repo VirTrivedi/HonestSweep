@@ -275,8 +275,9 @@ Not guaranteed:
 * **Atomic Parquet writes.** The file is written directly to its final name. A crash in the
   middle can leave a partial file, and a Parquet file can exist without a row (if the process
   died between the two writes). Orphans do not affect N.
-* **Forced reruns are not recorded.** `run(..., force=True)` on a configuration that already has
-  an `ok` row computes it again but inserts nothing, and leaves the stored Parquet file as is.
+* **Forced reruns append.** `run(..., force=True)` on a configuration that already has an `ok`
+  row inserts a new `ok` row and overwrites the Parquet file; readers take the latest `ok` row
+  per `cache_key`. Older rows keep their metrics but their returns are gone.
 * **Real start times.** `started_at` equals `finished_at`; use `duration`.
 * **Stable text formats.** `error` is whatever Python produced, and `params` for objects with no
   JSON form falls back to `repr`.

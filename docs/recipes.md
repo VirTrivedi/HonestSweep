@@ -220,6 +220,6 @@ Details checked:
   with cloudpickle. Pass large inputs through `data` instead (it is shipped once per worker).
 - **Same code, same hash.** honestsweep hashes the function source, not the libraries it calls.
   Upgrading vectorbt or backtesting.py can change results without changing the code hash, so
-  cached trials would still be served. `force=True` does not help here (a forced rerun of an
-  already-successful configuration is not recorded), so start a new study (new name or `root`)
-  after upgrading a library.
+  cached trials would still be served. `force=True` refreshes the stored results, but the
+  library change is still not recorded in the hashes, so prefer a new study (new name or
+  `root`) after upgrading a library.

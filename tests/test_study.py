@@ -37,11 +37,13 @@ def test_rerun_is_cache_hit_logic_edit_adds_trials(tmp_path, data):
     assert res.honest().n_trials_raw == 24
 
 
-def test_force_does_not_add_trials(tmp_path, data):
+def test_force_does_not_grow_n(tmp_path, data):
     s = mk(tmp_path, data, S.momentum)
     s.run(GRID, n_jobs=1, progress=False)
     s.run(GRID, n_jobs=1, progress=False, force=True)
-    assert len(s.trials()) == 12
+    assert len(s.trials()) == 24  # history appended
+    assert len(s.results().ok()) == 12
+    assert s.honest().n_trials_raw == 12
 
 
 def test_failures_recorded_and_sweep_continues(tmp_path, data):

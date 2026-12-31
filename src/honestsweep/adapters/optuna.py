@@ -122,6 +122,6 @@ def _sharpe_for(study, params: dict) -> float | None:
     from ..hashing import cache_key
     key = cache_key(study._code_hash, study._data_hash, params)
     r = study.ledger.con.execute(
-        "SELECT sharpe FROM trials WHERE cache_key=? AND status='ok' ORDER BY trial_id LIMIT 1",
+        "SELECT sharpe FROM trials WHERE cache_key=? AND status='ok' ORDER BY trial_id DESC LIMIT 1",
         (key,)).fetchone()
     return None if r is None else float(r[0])
