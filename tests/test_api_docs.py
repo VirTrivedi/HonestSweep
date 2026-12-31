@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import inspect
 import re
 from pathlib import Path
@@ -65,6 +66,8 @@ def test_doc_snippets_reference_existing_names(path):
             missing.append(f"honestsweep.stats.{name}")
     for name in re.findall(r"\b(?:hs|honestsweep)\.(?!stats\b)([A-Za-z_]\w*)", text):
         if name in ("results", "study") or hasattr(honestsweep, name):
+            continue
+        if importlib.util.find_spec(f"honestsweep.{name}") is not None:  # a submodule, e.g. honestsweep.cli
             continue
         if name in ("com", "org", "io"):
             continue

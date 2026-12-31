@@ -87,8 +87,9 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 |---|---|---|
 | `best_params` | dict | winning configuration |
 | `best_sharpe`, `best_sharpe_ann` | float | per-period and annualized Sharpe |
-| `n_trials_raw` | int | distinct (code hash, params) pairs ever run, failures included |
+| `n_trials_raw` | int | distinct (code hash, params) pairs ever run, failures included, plus external trials |
 | `n_trials_ok` | int | successful trials on the current data |
+| `n_trials_external` | int | trials recorded with `Study.add_external_trials`; already included in `n_trials_raw` (default 0) |
 | `n_trials_effective` | float or None | clusters of similar trials; `None` if fewer than 3 trials or 10 rows |
 | `n_trials_effective_simple` | float or None | simple fallback (Bailey and López de Prado 2014, App. A.3) |
 | `var_sharpe` | float | variance of trial Sharpes (raw-N SR0) |
