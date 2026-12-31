@@ -1,6 +1,8 @@
 """Security regression tests (see docs/security-audit.md)."""
+import html
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -58,13 +60,66 @@ def test_report_hostile_strings_cannot_break_out(tmp_path):
     assert not any("\u2028" in s or "\u2029" in s for s in scripts)
 
 
-@pytest.mark.xfail(strict=True, reason="report/ does not escape param names/values used as plotly "
-                   "axis titles and tick labels; plotly.js renders <a href> in them (docs/security-audit.md, F1)")
 def test_report_plotly_labels_do_not_carry_markup(tmp_path):
     link = '<a href="https://example.invalid/">click</a>'
     page = _hostile_report(tmp_path, param_names=("a" + link, "b" + link))
     # plotly.js interprets a small HTML subset in titles/labels; markup must arrive escaped
     assert "\\u003ca href" not in page
+    assert "\\u0026lt;a href" in page or "&lt;a href" in page  # present, but escaped
+
+
+def _heatmap_json(page):
+    """The Plotly.newPlot(...) payload of the parameter heatmap, as python objects."""
+    import json
+    for m in re.finditer(r"Plotly\.newPlot\(\s*\"[^\"]+\",\s*(\[.*?\]),\s*(\{.*?\})\s*,\s*\{", page, re.DOTALL):
+        try:
+            data = json.loads(m.group(1))
+            layout = json.loads(m.group(2))
+        except ValueError:
+            continue
+        if data and data[0].get("type") == "heatmap" and "colorscale" in data[0] and len(data[0].get("x", [])) != 0 \
+                and "xaxis" in layout and "title" in layout["xaxis"]:
+            return data[0], layout
+    raise AssertionError("parameter heatmap not found")
+
+
+HOSTILE = ["<b>x</b> & \"q\" 'z' " + XSS, "a&b", "<br>"]
+
+
+def test_report_hostile_param_names_values_and_study_name_escaped(tmp_path):
+    def strat(data, **kw):
+        return data["ret"].rolling(5).mean().dropna() + 0.0001 * (len(str(kw)) % 7)
+
+    n1, n2 = "n1<b>&" + XSS, "n2\"'&<br>"
+    s = hs.Study("st" + XSS + "&\"'", data=_data(), root=tmp_path / "st")
+    s.strategy(strat)
+    res = s.run({n1: HOSTILE, n2: [XSS, "p&q", "r"]}, n_jobs=1, progress=False)
+    page = Path(res.report(str(tmp_path / "r.html"))).read_text(encoding="utf-8")
+    assert "<img src=x" not in page and "onerror=alert(1)>" not in page.replace("&gt;", "")
+    t = _Tags()
+    t.feed(page)
+    assert not any(k.startswith("on") for _, a in t.tags for k in a)
+    assert not any(tag in ("img", "a", "br") for tag, _ in t.tags)
+    data, layout = _heatmap_json(page)
+    texts = [layout["xaxis"]["title"]["text"], layout["yaxis"]["title"]["text"], *data["x"], *data["y"]]
+    for text in texts:
+        assert "<" not in text and ">" not in text  # no markup reaches plotly.js
+    assert {n1, n2} == {html.unescape(layout["xaxis"]["title"]["text"]),
+                        html.unescape(layout["yaxis"]["title"]["text"])}
+    assert set(map(html.unescape, data["y"] + data["x"])) >= {"a&b", "<br>", "p&q", "r", XSS}
+
+
+def test_report_plain_heatmap_labels_not_double_escaped(tmp_path):
+    def strat(data, **kw):
+        return data["ret"].rolling(5).mean().dropna() + 0.0001 * kw["fast"]
+
+    s = hs.Study("plain", data=_data(), root=tmp_path / "st")
+    s.strategy(strat)
+    res = s.run({"fast": [1, 2, 3], "slow_window": ["a b", "c-d", "e_f"]}, n_jobs=1, progress=False)
+    page = Path(res.report(str(tmp_path / "r.html"))).read_text(encoding="utf-8")
+    data, layout = _heatmap_json(page)
+    assert sorted(data["x"] + data["y"]) == sorted(["a b", "c-d", "e_f", "1", "2", "3"])
+    assert {layout["xaxis"]["title"]["text"], layout["yaxis"]["title"]["text"]} == {"fast", "slow_window"}
 
 
 def test_ledger_rejects_traversal_cache_key(tmp_path):

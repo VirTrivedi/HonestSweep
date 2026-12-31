@@ -513,8 +513,10 @@ ledger rows: 6  failed rows: 4  N = 4
 ### `force=True`
 
 `force=True` reruns configurations that already have an `ok` trial. A forced rerun is **not**
-a new trial: no ledger row is written and the stored return series is **not** overwritten, so
-the original result stands even if the strategy is nondeterministic.
+a new trial (N does not grow), but the **latest result wins**: a new `ok` row is appended, the
+stored return series is overwritten, and `results()`, `honest()`, the report and the CLI all read
+the latest `ok` row per configuration. The older rows stay in the ledger as history (visible in
+`study.trials()` and `honestsweep export`), though their return series are gone.
 
 <!-- runnable -->
 ```python
@@ -532,15 +534,19 @@ stored = res.best()["sharpe"]
 rows = len(dr.trials())
 res = run(dr, drifting, {"k": [5, 10]}, force=True)
 print("strategy was called again:", calls["n"] == 4)
-print("ledger rows unchanged:", len(dr.trials()) == rows)
-print("stored Sharpe unchanged:", res.best()["sharpe"] == stored)
+print("history rows appended:", len(dr.trials()) == 2 * rows)
+print("one row per configuration on read:", len(res.ok()) == 2)
+print("stored Sharpe replaced:", res.best()["sharpe"] != stored)
+print("N unchanged:", res.honest().n_trials_raw == 2)
 ```
 
 <!-- output -->
 ```text
 strategy was called again: True
-ledger rows unchanged: True
-stored Sharpe unchanged: True
+history rows appended: True
+one row per configuration on read: True
+stored Sharpe replaced: True
+N unchanged: True
 ```
 
 `force` on a configuration that previously **failed** reruns it as usual (failures are always
@@ -554,7 +560,7 @@ print("ledger rows:", len(f.trials()), " N =", res.honest().n_trials_raw)
 
 <!-- output -->
 ```text
-ledger rows: 8  N = 4
+ledger rows: 10  N = 4
 ```
 
 ### `reset(confirm=True)`
@@ -598,7 +604,7 @@ If you want to start over without the trail, nothing stops you; see the next sec
 | Comment, docstring, whitespace, decorator, function name edited | unchanged | all cache hits |
 | Data changed (any value, index, column, dtype) | new data hash | everything reruns, but N is not increased (see below) |
 | Grid grows | new params only | only the new configurations run and count |
-| `force=True` | ignored for `ok` hits | rerun, no new row, stored returns kept |
+| `force=True` | ignored for `ok` hits | rerun, new `ok` row appended, stored returns replaced, N unchanged |
 
 ## What this does NOT detect
 
@@ -645,7 +651,7 @@ print(buf.getvalue().splitlines()[0])
 
 <!-- output -->
 ```text
-failures: 8 ledger rows, 4 distinct trials, 6 failed, 1 code version(s)
+failures: 10 ledger rows, 4 distinct trials, 6 failed, 1 code version(s)
 ```
 
 ### Data-snooping before the ledger
@@ -662,21 +668,34 @@ N is the number of distinct (code hash, params) pairs, and the **data hash is no
 Run the same grid on ten different periods and N stays at the grid size, while the ledger holds
 ten times as many rows. Picking the best period is a search that N does not see.
 
+honestsweep does not count these windows, by design, but it warns: when the ledger holds the
+same (code hash, params) trials on more than one data hash, `honest()` emits a `UserWarning`,
+adds a line to `flags`, sets `n_data_windows` (the most data hashes seen for one trial) and
+`n_trials_multi_window` (how many trials were run on more than one), and the report and
+`honestsweep show` print the same notice. N itself is unchanged.
+
 <!-- runnable -->
 ```python
+import warnings
+
 w = Study("windows", data=data.iloc[:250])
 run(w, v1)
 w2 = Study("windows", data=data.iloc[250:])
 res = run(w2, v1)
 t = w2.trials()
 print("ledger rows:", len(t), " distinct data hashes:", t["data_hash"].nunique())
-h2 = res.honest()
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    h2 = res.honest()
+print("warned:", any("data windows" in str(c.message) for c in caught),
+      " windows:", h2.n_data_windows)
 print("N =", h2.n_trials_raw, " ok trials on current window =", h2.n_trials_ok)
 ```
 
 <!-- output -->
 ```text
 ledger rows: 6  distinct data hashes: 2
+warned: True  windows: 2
 N = 3  ok trials on current window = 3
 ```
 
@@ -753,9 +772,9 @@ print("closed-over config 1 vs 2 gives different hashes:",
 closed-over config 1 vs 2 gives different hashes: True
 ```
 
-`force=True` does not rescue this: it would rerun the strategy, but a forced rerun of a
-configuration that already has an `ok` trial is discarded (see above), so neither the count nor
-the stored results change.
+`force=True` does not rescue this: it refreshes the stored results, but the count does not
+change and the hidden input is still not recorded, so the rerun leaves no trace of why the
+numbers moved.
 
 ### Parameters outside the grid
 
@@ -805,6 +824,9 @@ rows after deleting the folder: 0
 Remedy: commit or archive the ledger folder, and treat it as part of the research record.
 
 ### Other limits
+
+For Optuna, the `space(trial)` call shape and the required `n_trials` are deliberate; see the
+[design notes](guide.md#design-notes).
 
 The statistics (variance of trial Sharpes, effective N, PBO) use only successful trials on the
 current data; the [FAQ](faq.md) lists the remaining caveats of the deflation itself.

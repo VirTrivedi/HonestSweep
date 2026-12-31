@@ -49,7 +49,7 @@ So today: any minor-version upgrade changes essentially every hash. Patch releas
 
 Compared `ast.dump` of single constructs across versions.
 
-1. **3.11 to 3.12: `type_params=[]` appears.** PEP 695 added a `type_params` field to `FunctionDef`, `AsyncFunctionDef` and `ClassDef`. `ast.dump` prints it even when empty, so every function that contains a `def` or `class` changes. The 2 of 60 that did not change are the ones with no `FunctionDef` in the parsed fragment (an inline lambda, and the unparseable lambda whose bytecode happened to match between 3.11 and 3.12).
+1. **3.11 to 3.12: `type_params=[]` appears.** PEP 695 added a `type_params` field to `FunctionDef`, `AsyncFunctionDef` and `ClassDef`. `ast.dump` prints it even when empty, so every function that contains a `def` or `class` changes. The 2 of 60 that did not change (`lambda_fragment_bytecode` and `closure_loop_default`) are the ones whose source fragment does not parse, so they take the bytecode path, and their bytecode happened to match between 3.11 and 3.12.
 2. **3.12 to 3.13: `ast.dump` stops printing empty fields.** 3.13 added `show_empty=False` to `ast.dump`: `args=[]`, `keywords=[]`, `decorator_list=[]`, `type_params=[]`, `kw_defaults=[]`, `posonlyargs=[]` and `None`-valued fields (`kind`, `returns`, ...) are omitted. Example: `ClassDef(name='A', bases=[], keywords=[], body=[Pass()], decorator_list=[], type_params=[])` on 3.12 becomes `ClassDef(name='A', body=[Pass()])` on 3.13. This touches every function, hence 100%.
 3. **3.12.2 vs later 3.12.x (patch level): stray empty constant.** A nested format spec such as `f"{n:{w}.{w}}"` parses on 3.12.2 with a trailing `Constant(value='')` inside the spec's `JoinedStr`; 3.12.9 and 3.11 do not emit it. Only `fstring_nested` differs. This is a parser bug fix in a patch release, so even same-minor upgrades can change hashes for f-string users.
 4. **Bytecode fallback (lambdas whose source fragment does not parse).** `co_code` changes essentially every minor release (3.13 differs from 3.12; 3.11 vs 3.12 matched only by coincidence for the tiny corpus lambda). This path is inherently unstable and cannot be fixed by tweaking `ast.dump`.
@@ -72,7 +72,7 @@ Both are implemented in the benchmark so they can be measured. Neither can repro
 
 **tok: normalized token stream** (strip comments, blank lines, docstring, top decorators and the function name; re-join 3.12 f-string tokens into one string). Also 0 differences across versions, but:
 - It is sensitive to formatting that the AST ignores (`(a)` vs `a`, quote style, trailing commas), so it would count harmless edits as new trials. That inflates N in the other direction.
-- My implementation only strips top-level decorators and renames only the top function, unlike v1/v2 which also handle nested ones. Matching v1 semantics would need a parser anyway.
+- My implementation strips only the leading decorator stack of the outer function (all of it, including stacked decorators) but renames every `def` name, nested ones included. v1/v2 also strip nested decorators, which tok does not. Matching v1 semantics fully would need a parser anyway.
 - Tokenizer behaviour itself changed in 3.12 (item 5).
 Recommendation: v2, not tok.
 

@@ -37,6 +37,19 @@ If you copy a ledger while a process is writing, copy the `-wal` and `-shm` file
 database, or use `sqlite3 ledger.sqlite ".backup copy.sqlite"`. A copy of `ledger.sqlite` alone
 can miss recent rows.
 
+**Lost history is detected.** If `ledger.sqlite` has no trial rows but `returns/` holds Parquet
+files, opening the study raises `LedgerError` instead of starting an empty study with N = 0. The
+usual causes are a zero-byte or replaced `ledger.sqlite`, a dropped `trials` table, or a `-wal`
+file deleted after a crash (the newest rows lived only in the WAL). Restore the database (with its
+`-wal`) from a backup, or delete `returns/*.parquet` to start over on purpose. `Study.reset()`
+leaves a state that opens fine. One exception avoids a false alarm: `Ledger.add` writes the Parquet before the row, so a second process opening a brand-new study in that gap would see a returns file and no rows. If the newest returns file is under 3 seconds old, the check waits up to 3 seconds for the first row to appear before raising; a file that old with no row is treated as lost history. The check cannot see a *partial* loss: if some rows survive,
+orphan Parquet files are indistinguishable from the harmless ones left by a crash.
+
+**Rows with an unsafe `cache_key` are skipped, not fatal.** A row whose `cache_key` is not a
+short `[A-Za-z0-9_-]` token (possible in a merged or shared ledger) cannot name a returns file.
+`Results` ignores such a row with a `UserWarning` and a flag in `honest().flags`; the row still
+counts toward raw N, so the skip can only make the verdict more conservative.
+
 ## SQLite database
 
 `ledger.sqlite` has three tables and one index.
@@ -129,7 +142,7 @@ A free-text log. `ts` defaults to `CURRENT_TIMESTAMP` (UTC, `YYYY-MM-DD HH:MM:SS
 | `ts` | TEXT | When the event was logged. |
 | `message` | TEXT | Event text. |
 
-Events written today: `study reset: history wiped`, logged by `Study.reset(confirm=True)`, and
+Events written today: `study reset: history wiped`, logged by `Study.reset(confirm=True)`; `run N: this ledger was written under a different environment ...`, logged by a run under a changed Python or pandas (see `meta`); and
 `external trials added: N (reason)`, logged by `Study.add_external_trials`. A ledger that was never reset and had no external trials added has an empty `events` table. Because
 `reset()` empties `trials` but keeps `events`, this table is how you can tell that a history was
 wiped.
@@ -148,6 +161,26 @@ annualize Sharpe ratios. It is set at the end of every `Study.run` (to the `peri
 argument, or inferred from the data's index, falling back to 252), so it reflects the latest run.
 The `honestsweep report` command reads it. The ledger does not store the annualized Sharpe;
 annualize with `sharpe * sqrt(periods_per_year)`.
+
+Written only when the ledger gets its first trial, and never overwritten (`INSERT OR IGNORE`),
+are the environment keys. They say which software created the study:
+
+| Key | Example | Meaning |
+| --- | --- | --- |
+| `env_python` | `3.12` | Python major.minor. |
+| `env_honestsweep` | `0.2.0` | honestsweep version. |
+| `env_pandas` | `2` | pandas major version. |
+| `env_numpy` | `2` | numpy major version. |
+
+When a `Study` is opened under a different Python minor or pandas major than `env_python` /
+`env_pandas`, honestsweep emits a `UserWarning`, adds a line to `honest().flags` and the report,
+and prints a `warning:` line in `honestsweep show`; a run under the mismatch also logs an event.
+`env_honestsweep` and `env_numpy` are recorded for reference and never compared. A ledger
+created before these keys existed has none of them, and no warning: its history cannot be
+attributed to one environment, and nothing is added to it afterwards. `Study.reset(confirm=True)`
+deletes them, so the next run records a new baseline. The `trials` table also keeps the exact
+`python_version` and `honestsweep_version` of each row. A read-only ledger is never written to.
+See [Python or pandas version changed](troubleshooting.md#python-or-pandas-version-changed).
 
 ### Table `external_trials`
 
@@ -200,6 +233,15 @@ On open, if the very first setup hits `database is locked` (several processes cr
 new study), honestsweep retries up to 50 times with a growing sleep of 0.1 s upward before
 giving up. Each write is its own transaction. Readers do not block writers in WAL mode, so
 reading a ledger while a sweep runs is safe.
+
+**Read-only storage.** If the study folder or `ledger.sqlite` is not writable (an archive, a
+read-only mount), honestsweep opens the database with SQLite's `immutable=1`, so `ls`, `show`,
+`export`, `report` and `Results` work. `mode=ro` is not enough: a WAL database needs to create
+its `-shm` file. Because `immutable=1` skips locking and ignores the WAL, the open is refused
+(`LedgerError`) when a non-empty `-wal` file exists; open the study once on writable storage, or
+copy it there, to merge the log. Anything that writes (`run` on uncached configs, annotations,
+external trials) raises `PermissionError` naming the ledger. Do not mount a ledger read-only
+while another process is still writing to it.
 
 ## Parquet returns files
 
@@ -275,8 +317,9 @@ Not guaranteed:
 * **Atomic Parquet writes.** The file is written directly to its final name. A crash in the
   middle can leave a partial file, and a Parquet file can exist without a row (if the process
   died between the two writes). Orphans do not affect N.
-* **Forced reruns are not recorded.** `run(..., force=True)` on a configuration that already has
-  an `ok` row computes it again but inserts nothing, and leaves the stored Parquet file as is.
+* **Forced reruns append.** `run(..., force=True)` on a configuration that already has an `ok`
+  row inserts a new `ok` row and overwrites the Parquet file; readers take the latest `ok` row
+  per `cache_key`. Older rows keep their metrics but their returns are gone.
 * **Real start times.** `started_at` equals `finished_at`; use `duration`.
 * **Stable text formats.** `error` is whatever Python produced, and `params` for objects with no
   JSON form falls back to `repr`.

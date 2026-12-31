@@ -22,8 +22,66 @@ jobs:
           name: dist
           path: dist/
 
-  publish:
+  verify:
+    # Gate for `publish`: nothing is uploaded unless the tag, every version string and the
+    # built artifacts agree and the test suite passes against the installed wheel.
+    name: pre-publish checks
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - name: Tag matches pyproject.toml, __version__ and docs/index.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python .github/scripts/check_release_version.py "$TAG" .
+      - name: CHANGELOG.md has a non-empty section for the tag (becomes the release notes)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python .github/scripts/extract_changelog.py "$TAG" CHANGELOG.md > /dev/null
+      - name: Artifact filenames carry the tag's version, metadata passes twine check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          ls dist/
+          test "$(ls dist/ | wc -l)" -eq 2
+          test -f "dist/honestsweep-$VERSION.tar.gz"
+          test -f "dist/honestsweep-$VERSION-py3-none-any.whl"
+          python -m pip install --upgrade twine
+          python -m twine check --strict dist/*
+      - name: Install the built wheel with test extras in a clean venv
+        run: |
+          python -m venv "$RUNNER_TEMP/verify-venv"
+          WHEEL=$(ls "$PWD"/dist/*.whl)
+          "$RUNNER_TEMP/verify-venv/bin/pip" install "$WHEEL[dev,optuna]"
+      - name: Tests run against the installed wheel, not the checkout
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          PY="$RUNNER_TEMP/verify-venv/bin/python"
+          "$PY" - <<'PYEOF'
+          import os
+          import honestsweep
+          assert "site-packages" in honestsweep.__file__, honestsweep.__file__
+          assert honestsweep.__version__ == os.environ["TAG"].removeprefix("v")
+          print("testing", honestsweep.__file__)
+          PYEOF
+          "$PY" -m honestsweep.cli --version
+          "$RUNNER_TEMP/verify-venv/bin/honestsweep" --help
+          "$PY" -m pytest -q -p no:cacheprovider
+
+  publish:
+    needs: [build, verify]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -76,3 +134,28 @@ jobs:
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/smoke-venv/bin/python" smoke_install.py "$VERSION"
           "$RUNNER_TEMP/smoke-venv/bin/honestsweep" --help
+
+  github-release:
+    # Runs only after a successful publish. Separate from `publish` so that job's permissions
+    # stay `id-token: write` only. A failure here cannot undo or affect the PyPI upload.
+    name: create GitHub Release
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            CHANGELOG.md
+            .github/scripts
+          sparse-checkout-cone-mode: false
+      - name: Create the release with the CHANGELOG.md section as notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 .github/scripts/extract_changelog.py "$TAG" CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"

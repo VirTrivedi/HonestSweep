@@ -85,7 +85,7 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
             try:
                 res = study.run(configs, n_jobs=min(batch, len(configs)),
                                 periods_per_year=periods_per_year, force=force,
-                                progress=progress, timeout=timeout)
+                                progress=progress, timeout=timeout, _run_id=run_id)
             finally:
                 # also on KeyboardInterrupt: rows already written get their optuna_trial
                 with study.ledger.con:
@@ -122,6 +122,6 @@ def _sharpe_for(study, params: dict) -> float | None:
     from ..hashing import cache_key
     key = cache_key(study._code_hash, study._data_hash, params)
     r = study.ledger.con.execute(
-        "SELECT sharpe FROM trials WHERE cache_key=? AND status='ok' ORDER BY trial_id LIMIT 1",
+        "SELECT sharpe FROM trials WHERE cache_key=? AND status='ok' ORDER BY trial_id DESC LIMIT 1",
         (key,)).fetchone()
     return None if r is None else float(r[0])

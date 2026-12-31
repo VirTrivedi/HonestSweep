@@ -74,9 +74,11 @@ Step by step, with the code that does it:
 3. **Cache pre-check.** `cache_key = sha256(code_hash | data_hash | canonical_params)`.
    A config is skipped when `Ledger.has_ok(key)` is true: an `ok` row exists *and* the Parquet
    file for that key exists. Failed rows never count as cached, so a failing config is retried on
-   every run. `force=True` bypasses the check.
-4. **Run id.** `next_run_id()` is `MAX(run_id) + 1`. It is assigned even if every config was
-   cached (no rows are then written under it).
+   every run. `force=True` bypasses the check, and the new result replaces the old one on read.
+4. **Run id.** `next_run_id()` reserves the next id under `BEGIN IMMEDIATE` from a
+   `last_run_id` counter in `meta` (floored at the highest `run_id` in `trials`), so two
+   processes never get the same one. It is reserved even if every config was cached (no rows are
+   then written under it), which leaves a gap.
 5. **Backend dispatch.** `backend="local"` calls `run_local(fn, data, todo, n_jobs, timeout)`;
    `"ray"` calls `run_ray`. Both are generators of `(index, returns | None, error | None,
    duration)` in completion order. See [Backends](#backends). Passing `sampler=` diverts to the
@@ -118,8 +120,8 @@ returns/<cache_key>.parquet   one column, "returns", per ok trial
 ```
 
 Tables: `trials` (one row per recorded run of a config; columns listed in `ledger.COLUMNS`
-plus the autoincrement `trial_id`), `events` (free-text log; only `reset()` writes to it), and
-`meta` (key/value; currently `periods_per_year`).
+plus the autoincrement `trial_id`), `events` (free-text log; written by `reset()`, external trials and runs under a changed environment), and
+`meta` (key/value; `periods_per_year`, `last_run_id` and the `env_*` keys recording the Python, pandas, numpy and honestsweep versions that created the study).
 
 Invariants, and where each is enforced:
 
@@ -132,11 +134,15 @@ Invariants, and where each is enforced:
   the same study at once; that is what the WAL mode, the 30 s SQLite timeout and the retry loop
   in `Ledger.__init__` are for.
 - **Returns before row.** `Ledger.add` writes the Parquet file first and the row second, so an
-  `ok` row always has its Parquet file. `has_ok` additionally checks that the file exists.
+  `ok` row always has its Parquet file. `has_ok` additionally reads the file's Parquet footer and
+  requires a `returns` column and as many rows as the ledger's `n_obs`; a missing, truncated or
+  wrong-length file is a cache miss, so the trial is run again (and a new `ok` row is added).
 - **Dedupe by `cache_key`.** The ledger may hold several rows for one `cache_key` (a retried
-  failure, a forced rerun of a failed config, a rerun after the Parquet file was deleted). A
-  forced rerun of a config that is already `ok` writes no new row at all. `Results.trials`
-  keeps one row per `cache_key`: an `ok` row if any exists, else the earliest failed one.
+  failure, a forced rerun of a failed config, a rerun after the Parquet file was deleted, a forced
+  rerun of a config that is already `ok`). `Results.trials` keeps one row per `cache_key`: the
+  latest `ok` row if any exists (so a forced rerun wins and the Parquet file it overwrote
+  matches it), else the latest failed one. N is unaffected: it counts distinct
+  `(code_hash, params)`.
 - **Ordering.** `Results.trials` is ordered by `run_id`, then `grid_pos`, then `trial_id`
   (null `run_id` counts as 0, null `grid_pos` falls back to `trial_id`), not by completion
   order. Completion order depends on `n_jobs`; this ordering is what makes the running-best and

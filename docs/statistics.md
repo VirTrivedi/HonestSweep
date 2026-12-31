@@ -9,6 +9,26 @@ Notation: \(T\) is the number of return observations, \(\widehat{SR}\) the estim
 \(\gamma_4 = 3\)) of the returns, \(\Phi\) the standard normal CDF and \(N\) the number of
 trials.
 
+## Invalid input policy
+
+The functions in `honestsweep.stats` follow one rule:
+
+- **Invalid parameters raise `ValueError`.** Wrong shapes (a 2-D input where a series is
+  expected, `labels` of the wrong length), `n_trials < 1` or not finite, a negative
+  `var_sharpe`, `alpha` outside \((0, 1)\), an odd or non-integer `S`, `max_combinations < 1`.
+- **Bad data gives `NaN`.** `inf` in a returns series (`sharpe` is `nan`, `moments` is
+  `(nan, nan)`, `cscv` has `pbo = nan`, `effective_n_fallback` is `nan`), fewer observations
+  than the statistic needs, a non-finite Sharpe, skewness or kurtosis passed to `psr` or
+  `mintrl`, or a `NaN` `var_sharpe`. `NaN` entries in a returns series are missing
+  observations and are dropped (`cscv` zero-fills them).
+- **A constant series is a defined case, not an error:** `sharpe` is `0.0` and `moments` is
+  `(0.0, 3.0)`. "Constant" means a standard deviation below \(10^{-7}\) of the RMS level; the
+  same test (`honestsweep.stats.core.is_constant`) is used by `sharpe`, `moments` and `cscv`.
+
+`periods_per_year` is checked where it enters: `Study.run` (and so the Optuna adapter),
+`Results(...)` and the value read back from the ledger. It must be a finite number greater than
+zero; `0`, negatives, `nan`, `inf`, `True` and strings such as `"252"` raise `ValueError`.
+
 ## Sharpe ratio
 
 \[
@@ -56,17 +76,61 @@ configuration. The statistic is computed twice:
 
 - **Raw N:** \(N\) is the count of distinct (code hash, parameters) pairs ever run, and \(V\) is
   the variance of the Sharpes of all successful trials on the current data.
-- **Effective N:** \(N\) is the effective number of trials below, and \(V\) is the variance of
-  the Sharpes of one representative series per cluster.
+- **Effective N (diagnostic only):** \(N\) is the effective number of trials below, and \(V\) is the
+  variance of the Sharpes of one representative series per cluster. The verdict does not use it,
+  and it **can pass pure noise**: in `benchmarks/results/null_calibration_reps300.md`, on grids of
+  250 independent noise trials the clustering gave \(N_{\text{eff}} \approx 2\) and this DSR
+  exceeded 0.95 in 85 to 99 percent of sweeps (raw-N DSR: 0 percent). On smooth grids of 20
+  trials it did so 18 to 20 percent of the time. Read it as the most generous reading, never as
+  evidence of skill.
 
 A DSR below 0.95 means that, at the 5 percent level, you cannot reject that the best Sharpe is
 what luck alone would produce given this much searching.
+
+## Serial correlation: the independent-returns assumption
+
+PSR, DSR and MinTRL as implemented here use the standard error \(\sqrt{(1 - \gamma_3 \widehat{SR} +
+\frac{\gamma_4 - 1}{4}\widehat{SR}^2)/(T-1)}\) for the Sharpe estimate. It corrects for skewness
+and kurtosis but treats the \(T\) returns as **independent**: it contains no autocorrelation term.
+(This page does not claim what the original papers assume beyond the formulas quoted above; the
+statement is about the code in `honestsweep.stats`.) When the returns of the best trial are
+positively autocorrelated, the true standard error of its Sharpe is larger than the formula says,
+so PSR and DSR are overconfident and the verdict can say `survives deflation` too often.
+
+honestsweep does **not** adjust any statistic for this. It measures the problem on the best
+trial's returns and warns:
+
+\[
+\mathrm{VIF} = \max\!\Big(1,\; 1 + 2\sum_{k=1}^{q}\Big(1 - \frac{k}{q+1}\Big)\hat\rho_k\Big),
+\qquad q = 20
+\]
+
+with \(\hat\rho_k\) the lag-\(k\) sample autocorrelation (mean-centred). This is the
+Bartlett-weighted variance-inflation factor of a sample mean (the same definition as
+`benchmarks/correlated_grid_fp.py`). It is 1 for independent returns and about \(h\) for a
+\(h\)-period moving average of independent returns. `honest()` reports `best_autocorr_lag1`,
+`best_autocorr_vif` and `autocorr_warning`, which is true when VIF is above 2
+(`AUTOCORR_VIF_FLAG` in `honestsweep.stats.core`); a flag line is added to `flags`, and the report and
+`honestsweep show` print the same caution. The verdict, DSR, PBO and every other number are
+unchanged. `honestsweep.stats.autocorr_vif`, `lag1_autocorr`.
+
+The threshold comes from the null simulations in
+[`benchmarks/results/correlated_grid_fp_reps200.md`](https://github.com/VirTrivedi/honestsweep/blob/main/benchmarks/results/correlated_grid_fp_reps200.md)
+and the same generators rerun for 40 seeds per grid: the winner's VIF stayed at or below 1.9 on
+every grid whose returns are not smoothed (up to 1.5 on null data, up to 1.9 with an injected
+AR(1) signal of coefficient 0.3, where the true VIF is about 1.9), and was between 3.8 and 11.2 (median about 7) on the grid whose trials are independently
+rolling-mean smoothed. On the lookback x hold grid with smoothed P&L, 93 percent of null sweeps
+were above 2 (median 8.1); the other 7 percent had an unsmoothed winner (hold 1), where a VIF of 1
+is correct. Those smoothed grids gave 20 percent false positive verdicts. A cut-off of 2 sits in that gap. It is a heuristic, not a test: a VIF below 2 does not
+certify independence, and the 20-lag window cannot see longer memory. The benchmark's candidate
+corrections (dividing \(T\) by the VIF, scaling every trial's Sharpe) are not implemented.
 
 ## Effective number of trials
 
 Trials are not independent: neighbouring parameter values trade almost the same positions, and
 adaptive searches concentrate near earlier winners. Counting 240 correlated configurations as 240
-independent bets over-penalizes the winner. honestsweep estimates the effective \(N\) two ways.
+independent bets over-penalizes the winner. honestsweep estimates the effective \(N\) two ways, both reported as diagnostics (the verdict
+uses the raw \(N\)).
 
 **Clustering (main method, an ONC-style approximation).** Inspired by the optimal number of
 clusters (ONC) algorithm of López de Prado and Lewis (2019), the

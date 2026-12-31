@@ -5,13 +5,13 @@ import os
 import platform
 import socket
 import sys
+import warnings
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy import stats as sps
 from tqdm.auto import tqdm
 
 from . import __version__
@@ -19,7 +19,8 @@ from .backends.local import check_timeout, run_local
 from .grid import expand_grid
 from .hashing import cache_key, canonical_params, code_hash, data_hash
 from .ledger import Ledger, home
-from .results import Results
+from .results import Results, check_periods_per_year, periods_per_year_from_meta
+from .stats import moments
 
 
 def _now() -> str:
@@ -94,6 +95,9 @@ def _resolve_progress(progress: bool | None) -> bool:
         return False
 
 
+_WARNED: set = set()  # (ledger folder, message) pairs already warned about in this process
+
+
 class Study:
     def __init__(self, name: str, data=None, root: str | Path | None = None):
         if root is None:
@@ -102,6 +106,11 @@ class Study:
         self.data = data
         self.root = Path(root) if root else home() / name
         self.ledger = Ledger(self.root)
+        msg = self.ledger.env_warning()
+        if msg and (str(self.root.resolve()), msg) not in _WARNED:
+            _WARNED.add((str(self.root.resolve()), msg))
+            warnings.warn(f"study {name!r}: {msg} (see docs/troubleshooting.md, 'Python or pandas "
+                          "version changed')", UserWarning, stacklevel=2)
         self._fn: Callable | None = None
         self._code_hash: str | None = None
         self._data_hash = data_hash(data) if data is not None else None
@@ -204,10 +213,10 @@ class Study:
                    & (t["status"] == "ok")]
         if cached.empty:
             raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
-        ppy = self.ledger.get_meta("periods_per_year")
+        ppy = periods_per_year_from_meta(self.ledger.get_meta("periods_per_year"), None)
         if ppy is None:
             ppy = _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
-        return Results(self, int(ppy))
+        return Results(self, ppy)
 
     def honest(self, S: int = 16, seed: int = 0):
         """Shortcut for ``study.results().honest(S, seed)``."""
@@ -219,14 +228,20 @@ class Study:
         self.ledger.log_event("study reset: history wiped")
         with self.ledger.con:
             self.ledger.con.execute("DELETE FROM trials")
+        self.ledger.forget_env()  # the next run records a fresh baseline
         for p in (self.root / "returns").glob("*.parquet"):
             p.unlink()
+        for p in (self.root / "returns").glob(".*.tmp"):  # leftovers of an interrupted write
+            p.unlink(missing_ok=True)
 
     # -- running ---------------------------------------------------------------
     def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
             force: bool = False, progress: bool | None = None, timeout: float | None = None,
-            ray_address: str | None = None, sampler=None, n_trials: int | None = None) -> Results:
+            ray_address: str | None = None, sampler=None, n_trials: int | None = None,
+            _run_id: int | None = None) -> Results:
         progress = _resolve_progress(progress)
+        if periods_per_year is not None:
+            periods_per_year = check_periods_per_year(periods_per_year)
         if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
             if backend != "local":
                 raise ValueError(
@@ -257,7 +272,10 @@ class Study:
             else:
                 todo.append((i, p))
         failed = done = 0
-        run_id = self.ledger.next_run_id()
+        run_id = _run_id if _run_id is not None else self.ledger.next_run_id()
+        self.ledger.record_env()
+        if (msg := self.ledger.env_warning()) and todo:
+            self.ledger.log_event(f"run {run_id}: {msg}")
         bar = tqdm(total=len(configs), disable=not progress, desc=self.name, file=sys.stderr)
         bar.update(cached)
         results = None
@@ -282,19 +300,19 @@ class Study:
                 else:
                     sd = float(ret.std(ddof=1)) if len(ret) > 1 else float("nan")
                     mu = float(ret.mean())
+                    skew, kurt = moments(ret.values)
                     row.update(status="ok", n_obs=len(ret), mean=mu, std=sd,
                                sharpe=mu / sd if sd and sd > 0 else float("nan"),
-                               skew=float(sps.skew(ret.values)),
-                               kurtosis=float(sps.kurtosis(ret.values, fisher=False)))
+                               skew=skew, kurtosis=kurt)
                     if not np.isfinite(row["sharpe"]):
                         row.update(status="failed", error="zero or undefined volatility")
                         failed += 1
                         self.ledger.add(row)
                     else:
-                        if force and self.ledger.has_ok(key):
-                            pass  # forced rerun of a cached config: not a new trial
-                        else:
-                            self.ledger.add(row, ret)
+                        # a forced rerun of an ok config appends a new ok row and overwrites
+                        # the Parquet: the latest ok row wins on read. N is unchanged, it
+                        # counts distinct (code_hash, params).
+                        self.ledger.add(row, ret, replace=True) if force else self.ledger.add(row, ret)
                         done += 1
                 bar.set_postfix(done=done, cached=cached, failed=failed)
                 bar.update(1)
@@ -302,6 +320,6 @@ class Study:
             if results is not None:
                 results.close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
-        ppy = periods_per_year or _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
+        ppy = periods_per_year if periods_per_year is not None else _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
         self.ledger.set_meta("periods_per_year", ppy)
         return Results(self, ppy)

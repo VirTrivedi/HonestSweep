@@ -19,8 +19,8 @@ best Sharpe 1.47 (annualized) after 200 trials; deflated Sharpe probability 0.75
 The verdict is one sentence in that form. The part after the final colon is either
 `likely overfit` or `survives deflation`. It says `likely overfit` when the deflated Sharpe
 probability computed with the raw N is below 0.95, or when the probability of backtest overfitting
-is above 0.5. Otherwise it says `survives deflation`. The effective N is reported but is not used
-for the verdict or the flags. If there are too few trials to compute the PBO (fewer than two
+is above 0.5. Otherwise it says `survives deflation`. The effective-N DSR is a diagnostic only: it is
+not used for the verdict, and its single flag (below) does not change it. If there are too few trials to compute the PBO (fewer than two
 successful trials with enough aligned rows), the PBO clause is left out of the sentence.
 
 `flags` is a list of the reasons, each one produced when its condition holds:
@@ -29,9 +29,14 @@ successful trials with enough aligned rows), the PBO clause is left out of the s
 deflated Sharpe probability 0.75 < 0.95 at N=200
 probability of backtest overfitting 0.69 > 0.5
 few trials: statistics are rough
+3 trial(s) were run on up to 2 different data hashes (windows or universes). The multiple-testing count N does not grow with data windows, so it may understate the search; make the window a parameter to count it.
 ```
 
-The third flag appears when fewer than 20 trials succeeded. The 0.95 and 0.5 cut-offs are
+A fourth flag, `effective-N deflated Sharpe probability 0.98 is a diagnostic only (it can pass pure
+noise); the verdict uses the raw-N figure`, appears when the effective-N DSR is at least 0.95 but the
+raw-N DSR is below it, so the two disagree in the flattering direction.
+
+The third flag appears when fewer than 20 trials succeeded, and the last one when the same trials ran on more than one data hash. The 0.95 and 0.5 cut-offs are
 conventions built into the code: 0.95 corresponds to the 5 percent level described in
 [How the statistics work](statistics.md#deflated-sharpe-ratio-dsr-and-sr0), and 0.5 is the point
 where the in-sample winner is as likely to land below the out-of-sample median as above it. They
@@ -52,6 +57,9 @@ dsr_effective_n
 pbo
 mintrl_periods
 mintrl_years
+best_autocorr_lag1
+best_autocorr_vif
+autocorr_warning
 ```
 
 ## The statistics in practice
@@ -64,7 +72,12 @@ upward by construction. Treat it as the headline the other numbers are trying to
 sample length, skewness and fat tails (Bailey and López de Prado, 2012). It ignores that you
 chose this backtest out of many. It is nearly always the most flattering number on the page.
 
-**DSR (`dsr_raw_n`, `dsr_effective_n`).** The PSR against a bar that rises with the number of
+**DSR (`dsr_raw_n`, `dsr_effective_n`).** `dsr_raw_n` is the number the verdict uses.
+`dsr_effective_n` is a **diagnostic that can pass pure noise**: in the repository's null
+calibration (`benchmarks/results/null_calibration_reps300.md`), on grids of 250 independent noise
+trials the clustering collapsed the effective N to about 2 and the effective-N DSR exceeded 0.95
+in 85 to 99 percent of sweeps, while the raw-N DSR never did. Do not treat a high effective-N DSR
+as evidence of skill. The PSR against a bar that rises with the number of
 trials: the Sharpe the best of N unskilled trials would be expected to reach (Bailey and López de
 Prado, 2014). Read it as "how plausible is it that this is not just the lucky maximum". Low means
 luck alone could plausibly produce this result given this much searching. High means luck alone
@@ -76,7 +89,11 @@ number of clusters of similar return series (a simplified clustering in the spir
 Prado and Lewis, 2019); `n_trials_effective_simple` is an alternative formula from Bailey and
 López de Prado (2014), reported but not used for any DSR. The truth about how many independent
 bets you made lies somewhere between "all of them" and "the number of genuinely different ideas",
-and neither estimate is exact. That is why two DSRs are reported.
+and neither estimate is exact. The raw count is the conservative one and drives the verdict;
+the effective count is reported as a diagnostic, because it is not calibrated: clustering can
+merge unrelated trials, and it did so on independent noise (see above). The silhouette score that
+selects the cluster count is not currently exposed, so honestsweep cannot yet say how stable the
+chosen N_eff is.
 
 **PBO (`pbo`).** The fraction of in-sample/out-of-sample splits in which the configuration that
 was best in-sample ranked at or below the median out of sample (Bailey, Borwein, López de Prado
@@ -101,7 +118,7 @@ rows):
 | N_eff (`n_trials_effective`) / simple fallback | 41 / about 105 |
 | PSR | 0.998 |
 | DSR, raw N | 0.75 |
-| DSR, effective N | 0.85 |
+| DSR, effective N (diagnostic only) | 0.85 |
 | PBO | 0.69 |
 | MinTRL | 314 periods (1.25 years) |
 
@@ -110,7 +127,7 @@ How to read it:
 - A Sharpe of 1.47 looks attractive, and the PSR of 0.998 agrees, because the PSR does not know
   there were 200 attempts. That is the selection bias the tool exists to expose.
 - The DSR of 0.75 is below 0.95, so the first flag fires. With effective N the DSR is 0.85, which
-  is higher but still below 0.95. In this run both counts lead to the same conclusion.
+  is higher but still below 0.95. In this run the diagnostic agrees with the verdict.
 - The PBO of 0.69 is above 0.5: in most splits the in-sample winner did worse than the median out
   of sample. This is the pattern you expect when the ranking is mostly noise.
 - MinTRL is 1.25 years, shorter than the roughly four years of data. Read alone, that sounds
@@ -128,16 +145,16 @@ below are those the notebook reports.
 | Best Sharpe (annualized) | 0.44 (lookback 25, hold 1) |
 | N / N_eff | 240 / about 3 |
 | PSR | 0.99 |
-| DSR, raw N / effective N | 0.62 / 0.98 |
+| DSR, raw N / effective N (diagnostic only) | 0.62 / 0.98 |
 | PBO | 0.82 |
 | MinTRL | about 13.8 years, against 28 years of data |
 
 How to read it:
 
 - The verdict is `likely overfit`, driven by the raw-N DSR (0.62) and the PBO (0.82).
-- The diagnostics disagree. With N_eff of about 3 the DSR is 0.98, above 0.95. Whether the winner
-  survives depends on whether you believe the grid holds 240 independent bets or about 3. The
-  tool reports both and the verdict uses the raw count, so it is the conservative reading.
+- The two DSRs disagree. With N_eff of about 3 the DSR is 0.98, above 0.95, but that diagnostic
+  can pass pure noise (clustering can collapse an independent-noise grid to about 2), so it is not
+  evidence the winner survives. The verdict uses the raw count.
 - A PBO of 0.82 says the in-sample winner of this grid is a poor guide to out-of-sample
   performance (in the notebook, the mean in-sample winner Sharpe was 0.70 and the mean
   out-of-sample 0.04, annualized). It does not say the family of strategies has no return.
@@ -170,11 +187,15 @@ returns are positive.
 pairs *in the ledger*. Trials run outside the ledger (other notebooks, earlier projects, ideas
 discarded by eye, other assets or data windows you looked at) are not counted, so N is a lower
 bound on your real search. Running the same grid over many data windows also leaves N at the grid
-size; see the [FAQ](faq.md).
+size (see the [FAQ](faq.md)); honestsweep warns about this but does not count it. When the ledger
+holds the same trials on more than one data hash, `honest()` emits a `UserWarning`, adds a flag,
+and sets `n_data_windows` and `n_trials_multi_window`; the report and `honestsweep show` say so
+too. Read N as understated in that case, or make the window a parameter so each window is counted.
 
-**"Effective N is the true N, so use the higher DSR."** Neither count is exact. A smaller
-effective N lowers the bar, but it also rests on a clustering estimate that can be wrong. When the
-two DSRs disagree, as in the real-data example, say so rather than choosing the flattering one.
+**"Effective N is the true N, so use the higher DSR."** No. The effective-N DSR is a diagnostic,
+not a corrected verdict. A smaller effective N lowers the bar, and the estimate behind it can
+be far too small: on independent noise it passed 85 to 99 percent of the time at 250 trials. When
+the two DSRs disagree, as in the real-data example, report both and rely on the raw-N one.
 
 **"MinTRL is shorter than my sample, so the Sharpe is significant."** MinTRL treats the Sharpe as
 true. The best of N trials is biased upward, so MinTRL understates the history needed. See the
@@ -191,6 +212,18 @@ detect lookahead, survivorship, costs, or selection done outside the study.
   checking that. Serial correlation, volatility clustering or changing regimes make the true
   sampling error of the Sharpe different from what the formula says, in a direction that depends
   on the data. Estimated skewness and kurtosis are themselves noisy in short samples.
+- **Autocorrelation caution.** As implemented here, PSR, DSR and MinTRL assume independent
+  returns (see [serial correlation](statistics.md#serial-correlation-the-independent-returns-assumption)).
+  When the best trial's returns are autocorrelated, the Sharpe standard error is too small and
+  the deflated Sharpe probability is too high. honestsweep measures the lag-1 autocorrelation
+  and a 20-lag variance-inflation factor (VIF) of the best trial, and when VIF is above 2 it
+  adds a `caution: ... autocorrelated ...` entry to `flags`, a caution line under the verdict in
+  the report, and the same line in `honestsweep show`. This warning does not change the
+  verdict. Typical causes are a rolling mean of the P&L, overlapping holding periods, stale or
+  illiquid prices and smoothed marks. On a simulated null grid whose P&L was smoothed with a
+  rolling mean, 20 percent of sweeps said `survives deflation`
+  (`benchmarks/results/correlated_grid_fp_reps200.md`); treat a flagged `survives deflation` as
+  unreliable.
 - **DSR's SR0.** It uses the variance of the trial Sharpes and an approximation to the expected
   maximum of N normal draws. It assumes that the trials' Sharpes behave like draws from one
   distribution, which correlated grids violate (hence the effective N).
@@ -234,7 +267,8 @@ detect lookahead, survivorship, costs, or selection done outside the study.
 :   Deflated Sharpe ratio: the PSR against the expected maximum Sharpe of N unskilled trials.
 
 **Effective N (N_eff)**
-:   An estimate of how many independent trials a set of correlated trials is worth.
+:   An estimate of how many independent trials a set of correlated trials is worth. Used only for
+    a diagnostic DSR, not the verdict; it can be too small.
 
 **Ledger**
 :   The record of every trial run, which is where N comes from.

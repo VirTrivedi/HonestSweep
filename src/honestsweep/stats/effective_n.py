@@ -46,9 +46,17 @@ def effective_n_fallback(corr_matrix_or_returns_df) -> float:
     we clip to [1, N] because a negative rho_bar can push the raw value above N. Input is a
     square symmetric unit-diagonal matrix (treated as a correlation matrix) or a T x N
     returns frame/array.
+
+    Raises ValueError if the input is not 2-D. Returns NaN for bad data: a returns matrix with
+    fewer than 2 rows or any +-inf value. One column gives 1.0.
     """
     a = np.asarray(corr_matrix_or_returns_df, dtype=float)
-    c = a if _is_corr_matrix(a) else _corr(a)
+    if a.ndim != 2:
+        raise ValueError(f"input must be 2-D (T x N returns or an N x N correlation matrix), got shape {a.shape}")
+    is_corr = _is_corr_matrix(a)
+    if np.isinf(a).any() or (not is_corr and a.shape[0] < 2):
+        return float("nan")
+    c = a if is_corr else _corr(a)
     n = c.shape[0]
     if n < 2:
         return 1.0
@@ -83,8 +91,16 @@ def effective_n_clustering(returns_df, max_trials: int = 2000, seed: int = 0):
     seeded random sample of columns; the rest are assigned to the cluster whose
     equal-weight mean series they correlate with most. labels: int array length N
     (0..k-1); order: column positions sorted by cluster label.
+
+    Raises ValueError if the input is not 2-D or max_trials < 1. +-inf values are treated as
+    missing (their correlations count as 0).
     """
     X = np.asarray(returns_df, dtype=float)
+    if X.ndim != 2:
+        raise ValueError(f"returns_df must be 2-D (T x N), got shape {X.shape}")
+    if isinstance(max_trials, bool) or not isinstance(max_trials, (int, np.integer)) or max_trials < 1:
+        raise ValueError(f"max_trials must be a positive integer, got {max_trials!r}")
+    X = np.where(np.isinf(X), np.nan, X)
     N = X.shape[1]
     ones = np.zeros(N, dtype=int)
     if N < 3:
@@ -224,5 +240,7 @@ def cluster_representatives(returns_df, labels) -> pd.DataFrame:
     """Equal-weight mean return series per cluster (T x n_clusters, columns = labels)."""
     df = returns_df if isinstance(returns_df, pd.DataFrame) else pd.DataFrame(np.asarray(returns_df))
     lab = np.asarray(labels)
+    if lab.ndim != 1 or lab.shape[0] != df.shape[1]:
+        raise ValueError(f"labels must be 1-D with one entry per column ({df.shape[1]}), got shape {lab.shape}")
     out = {int(l): df.loc[:, lab == l].mean(axis=1) for l in np.unique(lab)}
     return pd.DataFrame(out, index=df.index)

@@ -139,6 +139,8 @@ def _run_with_timeout(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs:
                         msg = w["conn"].recv()
                     except (EOFError, OSError):
                         task = w["task"]
+                        w["proc"].join(1)  # let a just-exited worker report its real exit code
+                        code = w["proc"].exitcode
                         kill(w)
                         if task is None:
                             raise RuntimeError(
@@ -146,7 +148,13 @@ def _run_with_timeout(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs:
                                 "`if __name__ == \"__main__\":` guard around Study.run, add one "
                                 "(required on macOS/Windows), or pass n_jobs=1.") from None
                         spawn()
-                        yield task[0], None, "worker process died unexpectedly", time.perf_counter() - w["t0"]
+                        # The worker had already initialised (so the script imported fine): this is
+                        # not a missing `__main__` guard, it is the trial killing the interpreter.
+                        where = f" (exit code {code})" if code is not None else ""
+                        err = (f"worker process died unexpectedly{where}; the strategy probably "
+                               "crashed the interpreter (os._exit, segfault, out of memory). "
+                               "Run with n_jobs=1 and no timeout to see the real error")
+                        yield task[0], None, err, time.perf_counter() - w["t0"]
                         continue
                     if msg == "ready":
                         w["ready"] = True

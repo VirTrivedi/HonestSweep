@@ -3,7 +3,7 @@
 Hand-written reference for the public API. Everything here is importable from `honestsweep` or
 `honestsweep.stats`.
 
-`honestsweep.__version__` is the installed version string (`"0.1.0"`).
+`honestsweep.__version__` is the installed version string (`"0.2.0"`).
 
 ## `honestsweep.Study`
 
@@ -30,8 +30,8 @@ the hash. Returns the function unchanged.
 | `grid` | dict of parameter name to values (Cartesian product), or a list of parameter dicts. With `sampler=`, a function `space(trial) -> dict` |
 | `backend` | `"local"` or `"ray"` |
 | `n_jobs` | worker processes (`None` or `-1` = all CPUs, `1` = in-process); for Ray, cap on in-flight trials. With `sampler=`, the batch size of parallel ask-and-tell, and `None` means 1 (sequential) |
-| `periods_per_year` | annualization factor; inferred from the index frequency if `None` |
-| `force` | rerun cached configurations (not counted as new trials) |
+| `periods_per_year` | annualization factor, a finite number > 0 (`ValueError` otherwise); inferred from the index frequency if `None` |
+| `force` | rerun cached configurations (not counted as new trials; the latest result replaces the stored one) |
 | `progress` | `None` (default): show the tqdm bar only when stderr is a TTY or notebook; `True`/`False` force it. `HONESTSWEEP_PROGRESS=0/1` applies when `None`. The bar goes to stderr |
 | `timeout` | per-trial limit in seconds; local backend only (also with `sampler=`) |
 | `ray_address` | address of an existing Ray cluster |
@@ -90,15 +90,30 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 | `n_trials_raw` | int | distinct (code hash, params) pairs ever run, failures included, plus external trials |
 | `n_trials_ok` | int | successful trials on the current data |
 | `n_trials_external` | int | trials recorded with `Study.add_external_trials`; already included in `n_trials_raw` (default 0) |
+| `n_data_windows` | int | most distinct data hashes seen for any one (code hash, params); 1 if none repeated. N does not grow with it |
+| `n_trials_multi_window` | int | (code hash, params) pairs run on more than one data hash; `honest()` warns and flags when above 0 |
 | `n_trials_effective` | float or None | clusters of similar trials; `None` if fewer than 3 trials or 10 rows |
 | `n_trials_effective_simple` | float or None | simple fallback (Bailey and López de Prado 2014, App. A.3) |
 | `var_sharpe` | float | variance of trial Sharpes (raw-N SR0) |
 | `psr` | float | PSR against 0 |
-| `dsr_raw_n`, `dsr_effective_n` | float, float or None | deflated Sharpe ratio |
+| `dsr_raw_n`, `dsr_effective_n` | float, float or None | deflated Sharpe ratio; `dsr_raw_n` drives the verdict, `dsr_effective_n` is a diagnostic only and can pass pure noise |
 | `pbo` | float or None | probability of backtest overfitting; `None` if fewer than 2 trials |
 | `mintrl_periods`, `mintrl_years` | float | minimum track record length |
+| `best_autocorr_lag1`, `best_autocorr_vif` | float or None | lag-1 autocorrelation and 20-lag variance-inflation factor of the best trial's returns (`None` where undefined, e.g. too few observations) |
+| `autocorr_warning` | bool | true when the VIF is above 2; adds a `caution` entry to `flags`; does not change the verdict (default `False`) |
 | `verdict` | str | one-line summary |
 | `flags` | list[str] | warnings |
+
+## `honestsweep.ledger`
+
+Mostly internal; these names are public because they appear in errors and behaviour you can observe.
+
+| Name | Meaning |
+|---|---|
+| `LedgerError` | `RuntimeError` subclass raised when the ledger on disk lost history it should have (an empty `trials` table next to `returns/*.parquet` files) or cannot be used (a read-only open refused because a non-empty `-wal` file exists). Import it from `honestsweep.ledger` |
+| `Ledger.readonly` | `True` when the study folder or database is not writable; the ledger is then opened for reading only (SQLite `immutable=1`) and writing raises `PermissionError` |
+| `Ledger.returns_file_ok(cache_key, n_obs)` | `True` if the Parquet file for `cache_key` exists, has a `returns` column and as many rows as the ledger records; a failing file is re-run by `Study.run` rather than treated as cached |
+| `Ledger.add(row, returns=None, replace=False)` | records one trial; keeps one `ok` row per `cache_key` unless `replace=True` (used by `force=True`, the latest `ok` row wins) |
 
 ## `honestsweep.stats`
 
@@ -112,6 +127,8 @@ Pure functions, per-period Sharpe throughout. Kurtosis arguments are **not** exc
 | `expected_max_sharpe(n_trials, var_sharpe)` | SR0, the expected maximum Sharpe of `n_trials` unskilled trials |
 | `dsr(sr, T, skew, kurt, n_trials, var_sharpe)` | deflated Sharpe ratio, `psr(..., sr_benchmark=SR0)` |
 | `mintrl(sr, skew, kurt, sr_benchmark=0.0, alpha=0.05)` | minimum track record length in periods |
+| `autocorr_vif(returns, lags=20)` | variance-inflation factor of the mean from serial correlation (Bartlett weights, clipped to at least 1; NaN if fewer than `lags + 2` finite values) |
+| `lag1_autocorr(returns)` | lag-1 sample autocorrelation (NaN for fewer than 3 values or zero variance) |
 | `running_curve(sharpes_in_order, var_sharpe_fn_or_value=None)` | `(running_best, running_SR0)` arrays; `None` uses the expanding variance |
 | `cscv(returns_df, S=16, max_combinations=5000, seed=0)` | returns a `CSCVResult` (also exported) with `pbo`, `logits`, `is_sharpe`, `oos_sharpe`, `n_combinations`, `S` |
 | `effective_n_clustering(returns_df, max_trials=2000, seed=0)` | `(n_clusters, labels, order)` |

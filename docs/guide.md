@@ -119,7 +119,8 @@ strings are sorted before hashing.
   parent process only, one trial at a time, so an interruption loses at most the trials in
   flight.
 - **`force=True`** reruns cached configurations. A forced rerun of a configuration that already
-  succeeded is not recorded as a new trial.
+  succeeded is not a new trial (N is unchanged), but its result replaces the stored one: reads use
+  the latest `ok` row, and the old row stays in the ledger as history.
 - Failed trials are not cache hits: they are retried on the next run, but the ledger row and its
   contribution to N from the first failure remain (a retry does not double count the pair).
 - The data hash covers the values and index (and column names) of the DataFrame or Series you
@@ -218,14 +219,25 @@ work with `sampler=` on the local backend:
 interrupted, trials that finished are kept in the ledger and told to Optuna; the rest are told
 to Optuna as failed so none stays in the running state (they have no ledger row).
 
+### Design notes
+
+The call shape is deliberate. The first argument is a `space(trial)` callable, not a grid, because
+Optuna proposes values through the `trial` object (`suggest_int` and friends), and the adapter
+needs your function to turn each trial into one configuration. `n_trials` is required because an
+adaptive search has no natural end: a grid is finite, an Optuna study is not, so you must say how
+many configurations you are willing to count. The adapter is local-only (no `backend="ray"`)
+because it asks, runs and tells in the parent process, which is also the only process that writes
+the ledger. See also [what counts as a trial](concepts.md#what-counts-as-a-trial).
+
 A runnable version is [`examples/optuna_demo.py`](https://github.com/VirTrivedi/honestsweep/blob/main/examples/optuna_demo.py).
 
 **Why effective N matters here.** In a grid, trials are fixed in advance. With a sampler, each
 proposal depends on earlier results, so later trials concentrate near earlier winners and are
 highly correlated with them. The raw count then overstates the number of independent bets,
 and the variance of trial Sharpes is a poor description of what the search explored. The
-effective N from clustering partly accounts for this, which is why `honest()` reports DSR under
-both counts. Neither is exact for adaptive search; see [FAQ and limitations](faq.md).
+effective N from clustering is reported as a diagnostic (the verdict uses the raw count, because
+the effective-N DSR can pass pure noise). Neither is exact for adaptive search; see
+[FAQ and limitations](faq.md).
 
 ## Results and `honest()`
 
@@ -252,9 +264,10 @@ fields):
 | `n_trials_effective_simple` | simple fallback estimate (see the [status note](faq.md#effective-n-fallback-formula)) |
 | `var_sharpe` | variance of trial Sharpes used for SR0 with raw N |
 | `psr` | probabilistic Sharpe ratio against 0 |
-| `dsr_raw_n`, `dsr_effective_n` | deflated Sharpe ratio under each N |
+| `dsr_raw_n`, `dsr_effective_n` | deflated Sharpe ratio under each N; the verdict uses raw N, the effective-N one is a diagnostic that can pass pure noise |
 | `pbo` | probability of backtest overfitting (CSCV, `S` blocks) |
 | `mintrl_periods`, `mintrl_years` | minimum track record length |
+| `best_autocorr_lag1`, `best_autocorr_vif`, `autocorr_warning` | serial-correlation caution for the best trial (VIF above 2); informational, see [statistics](statistics.md#serial-correlation-the-independent-returns-assumption) |
 | `verdict`, `flags` | plain-language summary and warnings |
 
 The verdict says "likely overfit" if DSR (raw N) is below 0.95 **or** PBO is above 0.5, otherwise

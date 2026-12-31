@@ -185,11 +185,11 @@ def test_study_interrupt_cancels_ray_tasks(ray_up, data, tmp_path, monkeypatch):
     orig = s.ledger.add
     calls = []
 
-    def add(row, *a):
+    def add(row, *a, **kw):
         calls.append(1)
         if len(calls) == 1:
             raise KeyboardInterrupt
-        return orig(row, *a)
+        return orig(row, *a, **kw)
 
     monkeypatch.setattr(s.ledger, "add", add)
     grid = {"a": [0, 1, 2, 3, 4], "mark_dir": [str(marks)]}

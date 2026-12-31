@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 
 from .. import __version__
 from .. import stats as st
+from ..results import autocorr_message
 
 CSS = """body{font-family:system-ui,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1rem;color:#222}
 h1{margin-bottom:.2rem}.verdict{padding:.8rem 1rem;border-radius:6px;margin:1rem 0;font-weight:600}
@@ -50,17 +51,21 @@ def effective_n_summary(h) -> tuple[list[tuple[str, str]], str]:
     rows = [("N (raw, every distinct trial ever run)", str(n_raw)),
             ("N (successful, on current data)", str(n_ok))]
     if eff is None:
-        rows.append(("Effective N (used for DSR)", "not computed"))
+        rows.append(("Effective N (diagnostic; the verdict uses raw N)", "not computed"))
         note = ("Method: none. Effective N needs at least 3 successful trials and 10 shared "
-                "observations, so the deflated Sharpe uses only the raw N.")
+                "observations, so only the raw-N deflated Sharpe, which the verdict uses, is available.")
     else:
-        rows.append(("Effective N (used for DSR)", f"{eff:.0f} (clustering)"))
+        rows.append(("Effective N (diagnostic; the verdict uses raw N)", f"{eff:.0f} (clustering)"))
         note = (f"Method: correlation clustering (ONC-style KMeans, silhouette-selected k) found "
                 f"{eff:.0f} effectively independent trial(s) among {n_ok} successful.")
         if n_ok and eff >= n_ok:
             note += " The trials are close to uncorrelated, so deflation is barely reduced."
         elif eff <= 1:
             note += " The trials are nearly identical, so they count as one."
+        note += (" Caution: the effective-N deflated Sharpe is a diagnostic, not part of the verdict, "
+                 "and it can pass pure noise (in the repository's null calibration, 85-99% of "
+                 "independent-noise grids of 250 trials passed it because clustering collapsed the "
+                 "count to about 2). The verdict uses the raw-N deflated Sharpe.")
     if simple is not None:
         rows.append(("Effective N, simple fallback (mean correlation)", f"{simple:.1f}"))
     return rows, note
@@ -89,6 +94,11 @@ def mintrl_summary(h, n_obs, ppy: int) -> tuple[list[tuple[str, str]], str, str]
                       "to say the true Sharpe exceeds 0 at 95% confidence, before any deflation."), "bad"
     return rows, (f"The sample ({T:.0f} periods) is at least MinTRL ({mt:.0f}). "
                   "This says nothing about selection bias; see the deflated Sharpe above."), "good"
+
+
+def _plotly_text(v) -> str:
+    """Escape ``v`` for plotly titles/tick labels (plotly.js decodes the entities when drawing)."""
+    return html.escape(str(v), quote=False)
 
 
 def _panel(title: str, rows, note: str, cls: str, chart: str) -> str:
@@ -158,9 +168,11 @@ def write_report(res, path: str) -> str:
     if len(varying) == 2:
         pdf["sharpe"] = ok["sharpe"].to_numpy() * ann
         pv = pdf.pivot_table(index=varying[0], columns=varying[1], values="sharpe", aggfunc="max")
-        f = go.Figure(go.Heatmap(z=pv.values, x=[str(c) for c in pv.columns],
-                                 y=[str(i) for i in pv.index], colorscale="Viridis"))
-        f.update_layout(xaxis_title=varying[1], yaxis_title=varying[0])
+        # plotly.js renders a small HTML subset (<b>, <br>, <a href>) in titles and tick labels, and
+        # decodes entities when drawing, so escape user-controlled text (param names/values).
+        f = go.Figure(go.Heatmap(z=pv.values, x=[_plotly_text(c) for c in pv.columns],
+                                 y=[_plotly_text(i) for i in pv.index], colorscale="Viridis"))
+        f.update_layout(xaxis_title=_plotly_text(varying[1]), yaxis_title=_plotly_text(varying[0]))
         figs.append(("Parameter heatmap (annualized Sharpe)", _fig_html(f)))
 
     # 7. equity
@@ -209,20 +221,27 @@ def write_report(res, path: str) -> str:
           ("Sharpe (annualized)", fmt(h.best_sharpe_ann)),
           ("Trials N (raw, ever run)", h.n_trials_raw),
           *([("  of which external", f"{h.n_trials_external} ({ext_reasons})")] if h.n_trials_external else []),
-          ("Effective N (ONC-style approx.)", fmt(h.n_trials_effective)),
-          ("Effective N (simple)", fmt(h.n_trials_effective_simple)),
-          ("PSR (vs 0)", fmt(h.psr)), ("DSR, raw N", fmt(h.dsr_raw_n)),
-          ("DSR, effective N", fmt(h.dsr_effective_n)), ("PBO", fmt(h.pbo)),
-          ("MinTRL", _periods(h.mintrl_periods, ppy))]
+          *([("Data windows (N does not grow with them)",
+              f"{h.n_trials_multi_window} trial(s) on up to {h.n_data_windows} data hashes")]
+            if h.n_trials_multi_window else []),
+          ("Effective N (ONC-style approx.; diagnostic)", fmt(h.n_trials_effective)),
+          ("Effective N (simple; diagnostic)", fmt(h.n_trials_effective_simple)),
+          ("PSR (vs 0)", fmt(h.psr)), ("DSR, raw N (used by the verdict)", fmt(h.dsr_raw_n)),
+          ("DSR, effective N (diagnostic only; can pass pure noise)", fmt(h.dsr_effective_n)), ("PBO", fmt(h.pbo)),
+          ("MinTRL", _periods(h.mintrl_periods, ppy)),
+          ("Best trial lag-1 autocorrelation", fmt(h.best_autocorr_lag1)),
+          ("Best trial variance inflation factor (20 lags)", fmt(h.best_autocorr_vif))]
     kvh = "".join(f"<tr><td>{html.escape(str(a))}</td><td><b>{html.escape(str(b))}</b></td></tr>" for a, b in kv)
     bad = bool(h.flags) and "overfit" in h.verdict
     body = "".join(f"<h2>{html.escape(t)}</h2>{g}" for t, g in figs)
     body += en_panel + mt_panel
     versions = trials["code_hash"].nunique()
+    ac_caution = (f'<div class="verdict warn">{html.escape(autocorr_message(h.best_autocorr_lag1, h.best_autocorr_vif))}</div>'
+                  if h.autocorr_warning else "")
     page = f"""<!doctype html><html><head><meta charset="utf-8"><title>honestsweep report: {html.escape(res.study.name)}</title>
 <style>{CSS}</style></head><body><h1>{html.escape(res.study.name)}</h1>
 <p class="muted">honestsweep {__version__} · {versions} code version(s) seen · {len(trials)} trials on current data</p>
-<div class="verdict {'bad' if bad else 'good'}">{html.escape(h.verdict)}</div>
+<div class="verdict {'bad' if bad else 'good'}">{html.escape(h.verdict)}</div>{ac_caution}
 <table class="kv">{kvh}</table>{''.join(f'<p class="muted">• {html.escape(x)}</p>' for x in h.flags)}
 {body}<h2>All trials</h2>{table}<script>{SORT_JS}</script></body></html>"""
     Path(path).write_text(page, encoding="utf-8")

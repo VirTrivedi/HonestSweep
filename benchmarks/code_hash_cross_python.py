@@ -14,8 +14,8 @@ Three schemes are hashed for every corpus function:
        if honestsweep is importable the script asserts the copy matches the real code_hash.
   v2   candidate: a canonical AST walk that skips None / empty-list fields and whitelists
        nothing else, so fields that exist in only some versions vanish when empty.
-  tok  candidate: sha256 of the token stream (comments, blanks, docstrings, decorators and
-       the function name removed). No parsing, so it survives AST changes, but it is
+  tok  candidate: sha256 of the token stream (comments, blanks, docstrings, the leading
+       decorator stack and every `def` name removed). No parsing, so it survives AST changes, but it is
        sensitive to formatting choices that tokenize shows (parens, quotes, trailing commas).
 
 Constructs that need newer syntax (PEP 695, PEP 701, PEP 750 ...) live in GATED_SOURCES and
@@ -204,6 +204,7 @@ def _tokens(fn):
                                                           (tokenize.NEWLINE, tokenize.NL, tokenize.INDENT, tokenize.DEDENT)):
             while i < n and toks[i].type != tokenize.NEWLINE:
                 i += 1
+            i += 1  # step over the NEWLINE so stacked decorators are all stripped
             continue
         break
     toks = toks[i:]
@@ -684,23 +685,52 @@ def run():
     return result
 
 
+def _version_key(v):
+    # numeric, so 3.12.10 sorts after 3.12.9
+    return tuple(int(x) for x in v.split(".") if x.isdigit())
+
+
 def compare(paths):
+    """Print per-pair differences. Returns True only if nothing was hidden: no hashing
+    errors, no failed v1 cross-check, and every pair had real comparisons."""
     runs = []
     for p in paths:
         with open(p) as fh:
             runs.append(json.load(fh))
-    runs.sort(key=lambda r: tuple(int(x) for x in r["python"].split(".")[:2]) + (r["python"],))
+    runs.sort(key=lambda r: _version_key(r["python"]))
     print(f"interpreters: {', '.join(r['python'] for r in runs)}\n")
+    clean = True
+    for r in runs:
+        if r.get("errors"):
+            clean = False
+            print(f"ERRORS on {r['python']} (these functions are NOT compared):")
+            for k, v in sorted(r["errors"].items()):
+                print(f"  {k}: {v}")
+        if r.get("unsupported"):
+            print(f"unsupported on {r['python']} (skipped, not compared): "
+                  f"{', '.join(r['unsupported'])}")
+        if r.get("v1_matches_real_code_hash") is False:
+            clean = False
+            print(f"WARNING: v1 copy does not match real code_hash on {r['python']}: "
+                  f"{r.get('v1_mismatches')}")
+        elif r.get("v1_matches_real_code_hash") is None:
+            print(f"note: v1 copy not cross-checked on {r['python']} (honestsweep not importable)")
+    print()
     for scheme in SCHEMES:
         print(f"== scheme {scheme} ==")
-        print(f"{'pair':<16}{'compared':>9}{'differ':>8}{'fraction':>10}")
+        print(f"{'pair':<18}{'compared':>9}{'identical':>10}{'differ':>8}{'fraction':>10}{'skipped':>9}")
         for i in range(len(runs)):
             for j in range(i + 1, len(runs)):
                 a, b = runs[i]["schemes"][scheme], runs[j]["schemes"][scheme]
                 common = sorted(set(a) & set(b))
                 diff = [n for n in common if a[n] != b[n]]
+                skipped = len(set(a) ^ set(b))
                 label = f"{runs[i]['python']} vs {runs[j]['python']}"
-                print(f"{label:<16}{len(common):>9}{len(diff):>8}{len(diff) / max(len(common), 1):>10.0%}")
+                frac = f"{len(diff) / len(common):.0%}" if common else "n/a"
+                if not common:
+                    clean = False
+                print(f"{label:<18}{len(common):>9}{len(common) - len(diff):>10}"
+                      f"{len(diff):>8}{frac:>10}{skipped:>9}")
         print()
     # per-function detail for minor-version pairs under v2 and tok
     for scheme in ("v2", "tok"):
@@ -710,12 +740,14 @@ def compare(paths):
                 diff = [n for n in sorted(set(a) & set(b)) if a[n] != b[n]]
                 if diff:
                     print(f"{scheme} still differs {runs[i]['python']} vs {runs[j]['python']}: {diff}")
+    if not clean:
+        print("\nRESULT INCOMPLETE: errors, a failed v1 check, or an empty comparison above.")
+    return clean
 
 
 def main(argv):
     if len(argv) > 1 and argv[1] == "--compare":
-        compare(argv[2:])
-        return
+        sys.exit(0 if compare(argv[2:]) else 1)
     json.dump(run(), sys.stdout, indent=1, sort_keys=True)
     print()
 

@@ -14,7 +14,9 @@ described under [Numbers look wrong](#numbers-look-wrong).
 ### Missing `if __name__ == "__main__":` guard
 
 Seen with `n_jobs` other than 1 on macOS and Windows, where worker processes are started with
-`spawn` and re-import your script. Linux used `fork` by default (before Python 3.14) and did not hit this in testing.
+`spawn` and re-import your script. Linux used `fork` by default before Python 3.14 and did not hit this in testing, but
+Python 3.14 changed the Linux default to `forkserver`, which re-imports your script like `spawn`
+does, so the guard is needed there too.
 
 ```text
         This probably means that you are not using fork to start your
@@ -210,6 +212,33 @@ N is the number of distinct (code hash, parameters) pairs ever run, failures inc
 `honestsweep show <study>` prints the number of code versions seen, which tells you whether
 edits are the reason.
 
+### Python or pandas version changed
+
+```text
+UserWarning: study 'demo': this ledger was written under a different environment
+(Python 3.12 -> 3.13): code_hash, data_hash and cache_key may differ, so earlier cached trials
+can run again and N can inflate
+```
+
+`code_hash` is built from `ast.dump`, whose text changes between Python minor versions
+(3.11, 3.12 and 3.13 all differ; patch releases usually do not). `data_hash` depends on how
+pandas serializes the data, which can change across a pandas major version. Either one changes
+`cache_key`, so after an upgrade every configuration can miss the cache and run again, and
+the rerun counts as a new `(code_hash, params)` pair, so N can roughly double and the deflated
+Sharpe gets harsher for no real reason.
+
+honestsweep records the Python minor, pandas major, numpy major and its own version in the
+ledger when the study gets its first trial. Opening the study under a different Python minor or
+pandas major gives the warning once per process, and the same text appears in `honest().flags`,
+in the report and as a `warning:` line in `honestsweep show`. Ledgers created before 0.2.0
+record nothing and never warn. Nothing about hashing changed: this is only a warning.
+
+What to do: keep running a study under the interpreter and pandas that created it (a pinned
+virtualenv or container), or accept that after the upgrade the old trials are no longer cache
+hits and read N with that in mind. Check `honestsweep show <study>`: the number of code versions
+jumping without any edit is the symptom. To start over deliberately, `reset(confirm=True)`
+re-records the baseline.
+
 ### Stale cache after editing a global
 
 The opposite problem: nothing reruns after you edit something the hash does not see. Editing a
@@ -227,24 +256,25 @@ best sharpe 0.08567360994996215 ledger rows 2
 `depends_on` helpers are hashed. Global variables are not.
 
 **Fix.** Pass it as a parameter (`grid={"scale": [5]}`), make it a default argument, or run with
-`force=True` after changing it, but note that a forced rerun of a configuration that already
-succeeded is not recorded as a new trial, so the old result stays in the ledger. A parameter is
-the honest way, because it is then recorded and counted.
+`force=True` after changing it. A forced rerun replaces the stored result (the latest `ok` row
+wins; the old row stays in the ledger as history) and does not add to N, so the rerun is not
+counted as a new trial. A parameter is the honest way, because it is then recorded and counted.
 
 ## Numbers look wrong
 
 ### Sharpe is `nan` or unexpectedly scaled
 
-`periods_per_year` is only used to annualize and is not validated. It is inferred from the
-index when you leave it out (252 when the index is not a `DatetimeIndex`). Bad values are
-accepted silently:
+`periods_per_year` is only used to annualize. It is inferred from the index when you leave it
+out (252 when the index is not a `DatetimeIndex`). A value that is not a finite number greater
+than zero is rejected before anything runs:
 
 ```text
-periods_per_year=-5   ->  best Sharpe nan (annualized) after 1 trials; ...
-periods_per_year=2.5  ->  best Sharpe 0.10 (annualized) after 1 trials; ...
-periods_per_year=0    ->  falls back to the inferred value (0 is treated as not given)
-periods_per_year='252' -> TypeError: ufunc 'sqrt' not supported for the input types, ...
+ValueError: periods_per_year must be a positive finite number (e.g. 252 for daily bars), got -5
 ```
+
+This covers `0`, negatives, `nan`, `inf`, booleans and strings such as `'252'`. The same check
+applies to the value stored in the ledger, so a hand-edited or corrupt `meta` row makes
+`honestsweep report` exit with a message instead of a traceback.
 
 **Fix.** Pass a positive integer such as 252 (daily bars), 52, 12, or 365 for crypto. The value
 is stored in the ledger, and the CLI uses it for reports.
@@ -277,6 +307,34 @@ honestsweep: error: the following arguments are required: cmd
 honestsweep: error: argument cmd: invalid choice: 'bogus' (choose from ls, show, report)
 honestsweep report: error: the following arguments are required: study
 ```
+
+## Portability limits
+
+These are known and documented, not changed. They matter when a ledger or a study moves between
+machines or library versions.
+
+### `Path` parameters hash differently on Windows and POSIX
+
+A `pathlib.Path` in a parameter grid is hashed by its `repr`, which is `PosixPath('/data/x')` on
+Linux and macOS and `WindowsPath('C:/data/x')` on Windows. The same grid therefore gets different
+cache keys on the two systems, and a ledger copied between them reruns those configurations.
+Pass the path as a string (`str(path)`) if the ledger must be portable.
+
+### Closures hash non-plain captured values as null
+
+A closure variable or default argument is part of the code hash only if it is a plain value (a
+number, string, bool, `None`, or a list, tuple or dict of those). Anything else, such as a NumPy
+array, a DataFrame or your own object, is hashed as null. Two closures that capture different
+non-plain objects get the same code hash, so the second can be a false cache hit and reuse the
+first one's results. Pass such values as parameters, or list the helper in `depends_on`.
+
+### `datetime64[ns]` and `datetime64[us]` indexes change the data hash
+
+pandas 3 can produce `datetime64[us]` indexes where pandas 2 gives `datetime64[ns]`. The index
+unit is part of `data_hash`, so the same data has a different `data_hash` and `cache_key` under
+the two. Moving a ledger across a pandas major version causes silent cache misses: everything
+reruns, and each configuration is counted again in the ledger. Convert the index to one unit
+(for example `df.index = df.index.as_unit("ns")`) before creating the study to keep hashes stable.
 
 ## Not covered
 

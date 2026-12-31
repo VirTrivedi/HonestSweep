@@ -140,3 +140,47 @@ def test_show_json_no_ok_trials_and_unknown(home, capsys):
     assert code == 1 and out == "" and "no successful trials" in err
     code, out, err = run_cli(capsys, "show", "nope", "--json")
     assert code == 1 and out == "" and "no study" in err
+
+
+def test_version_flag(capsys):
+    import honestsweep
+    with pytest.raises(SystemExit) as e:
+        main(["--version"])
+    assert e.value.code == 0
+    assert capsys.readouterr().out == f"honestsweep {honestsweep.__version__}\n"
+
+
+def test_version_flag_subprocess():
+    import honestsweep
+    r = subprocess.run([sys.executable, "-m", "honestsweep.cli", "--version"],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0
+    assert r.stdout.strip() == f"honestsweep {honestsweep.__version__}"
+
+
+def _cli_env(home):
+    from tests.test_qa_report_cli import ENV
+    return {**ENV, "HONESTSWEEP_HOME": str(home)}
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json"])
+def test_export_closed_pipe_is_quiet(home, fmt):
+    _study(home, "big", [_row(i, {"a": i, "pad": "x" * 200}) for i in range(1, 1000)])  # >> pipe buffer
+    p = subprocess.Popen([sys.executable, "-m", "honestsweep.cli", "export", "big", "--format", fmt],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_cli_env(home))
+    assert len(p.stdout.read(100)) == 100
+    p.stdout.close()  # like `| head -c 100`
+    err = p.stderr.read().decode()
+    assert p.wait(timeout=60) == 0
+    assert "BrokenPipe" not in err and "Traceback" not in err, err
+
+
+def test_ls_empty_hint_and_subcommand_help(home, capsys):
+    code, out, err = run_cli(capsys, "ls")
+    assert code == 0 and out == "" and "no studies under" in err
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    helptext = capsys.readouterr().out
+    for cmd in ("ls", "show", "report", "export"):
+        line = next(ln for ln in helptext.splitlines() if ln.strip().startswith(cmd + " "))
+        assert len(line.split()) > 1, f"{cmd} has no help string"

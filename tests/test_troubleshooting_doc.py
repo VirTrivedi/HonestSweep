@@ -139,3 +139,41 @@ def test_stale_global_is_not_hashed():
         ns["SCALE"] = val
         exec(compile(src, fname, "exec"), ns)
     assert code_hash(ns1["f"]) == code_hash(ns2["f"])
+
+
+def test_portability_limits_are_real_and_documented():
+    import pathlib
+
+    from honestsweep.hashing import canonical_params, code_hash, data_hash
+
+    for fragment in ("`Path` parameters hash differently on Windows and POSIX",
+                     "Closures hash non-plain captured values as null",
+                     "`datetime64[ns]` and `datetime64[us]` indexes change the data hash",
+                     "WindowsPath('C:/data/x')", "silent cache misses"):
+        assert fragment in DOC, fragment
+    # Path params hash by repr, which names the concrete class.
+    assert "PosixPath(" in canonical_params({"p": pathlib.Path("/x")}) or "WindowsPath(" in canonical_params(
+        {"p": pathlib.Path("/x")})
+    # Non-plain captured values do not affect the code hash.
+    def make(o):
+        def f(d):
+            return d * len(o)
+        return f
+    assert code_hash(make(np.zeros(2))) == code_hash(make(np.zeros(3)))
+    assert code_hash(make([1, 2])) != code_hash(make([1, 2, 3]))
+    # The index unit changes the data hash (units need pandas >= 2.0).
+    if not hasattr(pd.DatetimeIndex([]), "as_unit"):
+        pytest.skip("DatetimeIndex.as_unit needs pandas >= 2.0; ns-vs-us part not testable here")
+    idx = pd.bdate_range("2020-01-01", periods=5)
+    ns = pd.DataFrame({"r": range(5)}, index=idx.as_unit("ns"))
+    us = pd.DataFrame({"r": range(5)}, index=idx.as_unit("us"))
+    assert data_hash(ns) != data_hash(us)
+
+
+@pytest.mark.parametrize("bad", [-5, 0, float("nan"), "252"])
+def test_invalid_periods_per_year(tmp_path, bad):
+    s = _study(tmp_path)
+    assert "periods_per_year must be a positive finite number (e.g. 252 for daily bars), got -5" in DOC
+    with pytest.raises(ValueError) as ei:
+        s.run({"k": [1]}, periods_per_year=bad, progress=False)
+    assert f"periods_per_year must be a positive finite number (e.g. 252 for daily bars), got {bad!r}" in str(ei.value)

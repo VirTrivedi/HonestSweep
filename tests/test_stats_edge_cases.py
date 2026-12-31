@@ -164,9 +164,14 @@ def test_sr0_n1_zero_n2_matches_closed_form():
     assert st.expected_max_sharpe(2, 0.01) == pytest.approx(expect)
 
 
-@pytest.mark.parametrize("n", [0, -3, 1, None])
-def test_sr0_no_search_means_no_deflation(n):
-    assert st.expected_max_sharpe(n, 0.01) == 0.0
+def test_sr0_no_search_means_no_deflation():
+    assert st.expected_max_sharpe(1, 0.01) == 0.0
+
+
+@pytest.mark.parametrize("n", [0, -3, None])
+def test_sr0_invalid_n_raises(n):
+    with pytest.raises(ValueError):
+        st.expected_max_sharpe(n, 0.01)
 
 
 def test_sr0_fractional_n_between_integers():
@@ -174,13 +179,15 @@ def test_sr0_fractional_n_between_integers():
     assert lo < mid < hi
 
 
-def test_sr0_nan_n_is_nan():
-    assert math.isnan(st.expected_max_sharpe(float("nan"), 0.01))
+def test_sr0_nan_n_raises():
+    with pytest.raises(ValueError):
+        st.expected_max_sharpe(float("nan"), 0.01)
 
 
-@pytest.mark.parametrize("v", [0.0, -1.0])
-def test_sr0_nonpositive_variance_is_zero(v):
-    assert st.expected_max_sharpe(100, v) == 0.0
+def test_sr0_zero_variance_is_zero_negative_raises():
+    assert st.expected_max_sharpe(100, 0.0) == 0.0
+    with pytest.raises(ValueError):
+        st.expected_max_sharpe(100, -1.0)
 
 
 def test_sr0_scales_with_sqrt_variance_extremes():

@@ -14,8 +14,8 @@ drops ``ready.<name>``, then spins until the parent creates ``go``.  The strateg
 little so that the race window (check-cache -> compute -> insert) is wide.  Every wait is
 bounded; on a hang the workers are killed and the test fails with their captured output.
 
-Known-bug tests are ``xfail(strict=True)``: they fail today because of a real race, and
-turn into a hard failure (XPASS) the moment the race is fixed, so the marker gets removed.
+Races found by this suite (non-atomic Parquet writes, duplicate ok rows, shared run_id) are
+fixed; their tests are plain tests now.
 """
 from __future__ import annotations
 
@@ -276,16 +276,6 @@ def _dup_ok_keys(rows) -> dict:
     return {k: n for k, n in c.items() if n > 1}
 
 
-DUP_REASON = (
-    "Study.run checks has_ok(cache_key) once, up front, then computes and inserts later with no "
-    "uniqueness constraint or re-check in Ledger.add. Two processes that start the same grid "
-    "before either has written all (code_hash, params) rows both see 'not cached', both compute, "
-    "and both INSERT: several status='ok' rows share one cache_key (and race on writing the same "
-    "<cache_key>.parquet). Consequence: the append-only ledger over-counts rows (the CLI `show` "
-    "ledger-row count, any COUNT(*) based on rows); honest() stays correct because it dedupes "
-    "on (code_hash, params), and Results.trials dedupes on cache_key.")
-
-
 # ---- scenario fixtures (each scenario runs once per module) ---------------------------
 @pytest.fixture(scope="module")
 def scen_a(tmp_path_factory):
@@ -332,7 +322,6 @@ def test_a_same_grid_consistent(scen_a):
     _check_core(scen_a, expected_n=12)
 
 
-@pytest.mark.xfail(strict=True, reason=DUP_REASON)
 def test_a_same_grid_no_duplicate_ok_rows(scen_a):
     assert _dup_ok_keys(_rows(scen_a["home"])) == {}
 
@@ -342,7 +331,6 @@ def test_b_overlapping_grids_consistent(scen_b):
     _check_core(scen_b, expected_n=20)
 
 
-@pytest.mark.xfail(strict=True, reason=DUP_REASON)
 def test_b_overlapping_grids_no_duplicate_ok_rows(scen_b):
     assert _dup_ok_keys(_rows(scen_b["home"])) == {}
 
@@ -370,13 +358,6 @@ def test_e_new_study_race_consistent(scen_e):
     assert len(rows) == 16 and _dup_ok_keys(rows) == {}  # disjoint grids: no overlap possible
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Ledger.next_run_id() is SELECT MAX(run_id)+1 with no lock and is read at the start of "
-    "Study.run, long before any row is inserted. Two processes starting at once both read "
-    "MAX=0 and both get run_id=1, so rows from two different sweeps share a run_id. run_id is "
-    "the primary sort key of Results.trials (then grid_pos, then trial_id), so the trials of the "
-    "two sweeps interleave by grid_pos instead of being ordered sweep-by-sweep, which changes "
-    "the 'run order' used for the running-best / SR0 curve and the order of Results.ok()."))
 def test_e_run_ids_are_unique_per_sweep(scen_e):
     by_proc = {}
     for r in _rows(scen_e["home"]):
