@@ -29,13 +29,14 @@ successful trials with enough aligned rows), the PBO clause is left out of the s
 deflated Sharpe probability 0.75 < 0.95 at N=200
 probability of backtest overfitting 0.69 > 0.5
 few trials: statistics are rough
+3 trial(s) were run on up to 2 different data hashes (windows or universes). The multiple-testing count N does not grow with data windows, so it may understate the search; make the window a parameter to count it.
 ```
 
 A fourth flag, `effective-N deflated Sharpe probability 0.98 is a diagnostic only (it can pass pure
 noise); the verdict uses the raw-N figure`, appears when the effective-N DSR is at least 0.95 but the
 raw-N DSR is below it, so the two disagree in the flattering direction.
 
-The third flag appears when fewer than 20 trials succeeded. The 0.95 and 0.5 cut-offs are
+The third flag appears when fewer than 20 trials succeeded, and the last one when the same trials ran on more than one data hash. The 0.95 and 0.5 cut-offs are
 conventions built into the code: 0.95 corresponds to the 5 percent level described in
 [How the statistics work](statistics.md#deflated-sharpe-ratio-dsr-and-sr0), and 0.5 is the point
 where the in-sample winner is as likely to land below the out-of-sample median as above it. They
@@ -186,7 +187,10 @@ returns are positive.
 pairs *in the ledger*. Trials run outside the ledger (other notebooks, earlier projects, ideas
 discarded by eye, other assets or data windows you looked at) are not counted, so N is a lower
 bound on your real search. Running the same grid over many data windows also leaves N at the grid
-size; see the [FAQ](faq.md).
+size (see the [FAQ](faq.md)); honestsweep warns about this but does not count it. When the ledger
+holds the same trials on more than one data hash, `honest()` emits a `UserWarning`, adds a flag,
+and sets `n_data_windows` and `n_trials_multi_window`; the report and `honestsweep show` say so
+too. Read N as understated in that case, or make the window a parameter so each window is counted.
 
 **"Effective N is the true N, so use the higher DSR."** No. The effective-N DSR is a diagnostic,
 not a corrected verdict. A smaller effective N lowers the bar, and the estimate behind it can

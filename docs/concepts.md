@@ -668,21 +668,34 @@ N is the number of distinct (code hash, params) pairs, and the **data hash is no
 Run the same grid on ten different periods and N stays at the grid size, while the ledger holds
 ten times as many rows. Picking the best period is a search that N does not see.
 
+honestsweep does not count these windows, by design, but it warns: when the ledger holds the
+same (code hash, params) trials on more than one data hash, `honest()` emits a `UserWarning`,
+adds a line to `flags`, sets `n_data_windows` (the most data hashes seen for one trial) and
+`n_trials_multi_window` (how many trials were run on more than one), and the report and
+`honestsweep show` print the same notice. N itself is unchanged.
+
 <!-- runnable -->
 ```python
+import warnings
+
 w = Study("windows", data=data.iloc[:250])
 run(w, v1)
 w2 = Study("windows", data=data.iloc[250:])
 res = run(w2, v1)
 t = w2.trials()
 print("ledger rows:", len(t), " distinct data hashes:", t["data_hash"].nunique())
-h2 = res.honest()
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    h2 = res.honest()
+print("warned:", any("data windows" in str(c.message) for c in caught),
+      " windows:", h2.n_data_windows)
 print("N =", h2.n_trials_raw, " ok trials on current window =", h2.n_trials_ok)
 ```
 
 <!-- output -->
 ```text
 ledger rows: 6  distinct data hashes: 2
+warned: True  windows: 2
 N = 3  ok trials on current window = 3
 ```
 
