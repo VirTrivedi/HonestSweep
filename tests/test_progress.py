@@ -140,3 +140,22 @@ def test_optuna_path(tmp_path, data, capfd, monkeypatch):
     monkeypatch.setenv("HONESTSWEEP_PROGRESS", "1")
     mk(tmp_path, data, name="o3").run(space, sampler=opt(), n_trials=2)
     assert "o3:" in capfd.readouterr().err
+
+
+def test_notebook_shell_subclass_counts_as_notebook(monkeypatch):
+    import types
+
+    class ZMQInteractiveShell:
+        pass
+
+    class ColabShell(ZMQInteractiveShell):  # like google.colab._shell.Shell
+        pass
+
+    fake = types.ModuleType("IPython")
+    fake.get_ipython = lambda: ColabShell()
+    monkeypatch.setitem(sys.modules, "IPython", fake)
+    monkeypatch.delenv("HONESTSWEEP_PROGRESS", raising=False)
+    assert _resolve_progress(None) is True
+    fake.get_ipython = lambda: object()
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: False, raising=False)
+    assert _resolve_progress(None) is False

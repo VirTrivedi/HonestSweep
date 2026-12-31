@@ -81,7 +81,8 @@ def _resolve_progress(progress: bool | None) -> bool:
         return False
     ipy = sys.modules.get("IPython")
     shell = ipy.get_ipython() if ipy is not None and hasattr(ipy, "get_ipython") else None
-    if shell is not None and type(shell).__name__ == "ZMQInteractiveShell":
+    # match by name anywhere in the MRO so subclasses (e.g. Colab's Shell) count as notebooks
+    if shell is not None and any(c.__name__ == "ZMQInteractiveShell" for c in type(shell).__mro__):
         return True
     try:
         return bool(sys.stderr.isatty())
