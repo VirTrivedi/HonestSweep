@@ -1,10 +1,69 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import io
+import json
+import math
 import sys
+from pathlib import Path
 
 from .ledger import home
 from .study import Study
+
+
+def _check_name(name: str) -> None:
+    # same rule as Study(): a plain folder name, so a study can never resolve outside the home dir
+    if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
+        raise ValueError(f"invalid study name {name!r}: must be a plain folder name")
+
+
+def _finite(o):
+    """Make a value strict-JSON safe: NaN/inf become null (recursively)."""
+    if isinstance(o, float) and not math.isfinite(o):
+        return None
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_finite(v) for v in o]
+    return o
+
+
+def _dumps(obj, **kw) -> str:
+    return json.dumps(_finite(obj), ensure_ascii=False, default=str, allow_nan=False, **kw)
+
+
+def _ledger_rows(study) -> tuple[list[str], list[tuple]]:
+    """Every ledger row (failed trials included), straight from the ledger, in trial_id order."""
+    cur = study.ledger.con.execute("SELECT * FROM trials ORDER BY trial_id")
+    return [d[0] for d in cur.description], cur.fetchall()
+
+
+def _render_export(cols: list[str], rows: list[tuple], fmt: str) -> str:
+    if fmt == "csv":
+        buf = io.StringIO()
+        w = csv.writer(buf, lineterminator="\n")
+        w.writerow(cols)
+        w.writerows(rows)  # params stays the ledger's JSON text
+        return buf.getvalue()
+    out = []
+    for r in rows:
+        d = dict(zip(cols, r))
+        try:
+            d["params"] = json.loads(d["params"])
+        except (TypeError, ValueError):
+            pass  # keep whatever text the ledger holds
+        out.append(d)
+    return _dumps(out, indent=2) + "\n"
+
+
+def _write_bytes_stdout(data: bytes) -> None:
+    # always UTF-8, whatever the console/pipe encoding is (non-ASCII params must round-trip)
+    buf = getattr(sys.stdout, "buffer", None)
+    if buf is not None:
+        buf.write(data); buf.flush()
+    else:
+        sys.stdout.write(data.decode("utf-8"))
 
 
 def main(argv=None) -> int:
@@ -12,6 +71,11 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ls")
     sh = sub.add_parser("show"); sh.add_argument("study")
+    sh.add_argument("--json", action="store_true", help="print the honest() statistics as JSON")
+    ex = sub.add_parser("export", help="dump every ledger row (failed trials included) as CSV or JSON")
+    ex.add_argument("study")
+    ex.add_argument("--format", choices=["csv", "json"], default="csv")
+    ex.add_argument("--out", default=None, help="write to this file (parent dirs are created); default stdout")
     rp = sub.add_parser("report"); rp.add_argument("study"); rp.add_argument("-o", "--output", default="report.html")
     a = ap.parse_args(argv)
     if a.cmd == "ls":
@@ -20,19 +84,51 @@ def main(argv=None) -> int:
             s = Study.open(p.parent.name)
             print(f"{p.parent.name}\t{len(s.trials())} trials")
         return 0
-    s = Study.open(a.study)
+    try:
+        _check_name(a.study)
+        s = Study.open(a.study)
+    except ValueError as e:
+        print(f"honestsweep: {e}", file=sys.stderr); return 2
+    except FileNotFoundError as e:
+        print(f"honestsweep: {e}", file=sys.stderr); return 1
+    if a.cmd == "export":
+        cols, rows = _ledger_rows(s)
+        data = _render_export(cols, rows, a.format).encode("utf-8")
+        if a.out is None:
+            _write_bytes_stdout(data)
+        else:
+            out = Path(a.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(data)
+            print(f"wrote {len(rows)} ledger rows to {out}", file=sys.stderr)
+        return 0
     t = s.trials()
+    if a.cmd == "show" and a.json:
+        ok = t[t.status == "ok"]
+        if ok.empty:
+            print("no successful trials", file=sys.stderr); return 1
+        from .results import Results
+        s._data_hash = ok.iloc[-1]["data_hash"]
+        h = Results(s, int(s.ledger.get_meta("periods_per_year", 252))).honest()
+        _write_bytes_stdout((_dumps(h.to_dict(), indent=2) + "\n").encode("utf-8"))
+        return 0
     if a.cmd == "show":
         print(f"{a.study}: {len(t)} ledger rows, {t[['code_hash','params']].drop_duplicates().shape[0]} distinct trials, "
               f"{(t.status == 'failed').sum()} failed, {t.code_hash.nunique()} code version(s)")
+        n_ext = s.ledger.external_total()
+        if n_ext:
+            print(f"{n_ext} external trial(s) recorded; they count toward N")
         print(t.tail(10)[["trial_id", "params", "status", "sharpe"]].to_string(index=False))
         return 0
     # report needs the data hash of the latest ok trial; reopen without data via ledger only
     from .results import Results
+    if t.empty:
+        print(f"{a.study}: no trials recorded; nothing to report", file=sys.stderr); return 1
     ok = t[t.status == "ok"]
+    s._data_hash = (ok if not ok.empty else t).iloc[-1]["data_hash"]
     if ok.empty:
-        print("no successful trials", file=sys.stderr); return 1
-    s._data_hash = ok.iloc[-1]["data_hash"]
+        print("warning: no successful trials; writing a report of the failures only "
+              "(no statistics)", file=sys.stderr)
     print(Results(s, int(s.ledger.get_meta("periods_per_year", 252))).report(a.output))
     return 0
 

@@ -24,7 +24,10 @@ def _sharpe_from_sums(n, s, ss):
     var = (ss - n * mean**2) / (n - 1)
     sd = np.sqrt(np.clip(var, 0, None))
     with np.errstate(invalid="ignore", divide="ignore"):
-        sr = np.where(sd > 1e-12 * (1 + np.abs(mean)), mean / sd, 0.0)
+        # volatility floor relative to the RMS level: scale-free, and flags constant
+        # columns (var from sums carries ~1e-8 relative round-off noise)
+        rms = np.sqrt(ss / n)
+        sr = np.where(sd > 1e-7 * rms, mean / sd, 0.0)
     return sr
 
 

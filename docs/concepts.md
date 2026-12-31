@@ -1,0 +1,825 @@
+# What counts as a trial
+
+The deflated Sharpe ratio is only as honest as the trial count N that goes into it. This page
+says exactly what honestsweep counts as one trial, what it counts as the same trial, and, just
+as important, what it cannot see. Every claim below has a snippet next to it, and every snippet is
+run by the test suite (see [How this page is tested](#how-this-page-is-tested)), so the printed
+output is what the current code does.
+
+!!! note "Scope"
+    This page describes honestsweep as released on `main`. The hashing helpers used below
+    (`code_hash`, `data_hash`, `cache_key`, `canonical_params`) live in `honestsweep.hashing`.
+    They are what the engine uses internally; you do not need to call them in normal use, but
+    calling them is the quickest way to see what changes a hash.
+
+## The rule
+
+A **trial** is a distinct *(code hash, canonical parameters)* pair. N, as used by `honest()`, is the
+number of such pairs ever recorded in the study's ledger, **failed ones included**. The data hash
+is part of the *cache key* (so new data reruns everything) but **not** part of the count (more on
+that [below](#different-data-windows)).
+
+Setup used by every example on this page: a small null-return data set and a one-line strategy.
+
+<!-- runnable -->
+```python
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from honestsweep import Study
+from honestsweep.hashing import cache_key, canonical_params, code_hash, data_hash
+
+rng = np.random.default_rng(0)
+idx = pd.bdate_range("2020-01-01", periods=500)
+data = pd.DataFrame({"ret": rng.normal(0, 0.01, 500)}, index=idx)
+
+
+def run(study, fn, grid=None, **kw):
+    """Register `fn` as the strategy and run the grid in-process (n_jobs=1 keeps docs simple)."""
+    study.strategy(fn)
+    return study.run(grid or {"k": [5, 10, 20]}, n_jobs=1, progress=False, **kw)
+
+
+def v1(data, k):
+    # first version
+    return data["ret"].rolling(k).mean().shift(1).fillna(0)
+```
+
+Strategy functions must live in a `.py` file (honestsweep reads their source), which is why the
+snippets here are run from a script rather than typed into a bare REPL. The docs test runs them
+under `if __name__ == "__main__":`; do the same in your own scripts when you use `n_jobs > 1`,
+because worker processes re-import the main module.
+
+## What goes into `code_hash`
+
+`code_hash(fn, depends_on=None)` is a 16-hex-digit SHA-256 prefix over the **normalized AST** of the
+strategy's source plus its captured closure values and default arguments.
+
+### Normalized away: these do not change it
+
+Comments, docstrings, whitespace and layout, decorators, and the function's own name.
+
+<!-- runnable -->
+```python
+def v1_reformatted(data, k):
+    """A docstring that was not there before."""
+    return (
+        data["ret"]  # comment
+        .rolling(k).mean()
+        .shift(1).fillna(0)
+    )
+
+
+def dec(fn):
+    return fn
+
+
+@dec
+def v1_decorated(data, k):
+    return data["ret"].rolling(k).mean().shift(1).fillna(0)
+
+
+h = code_hash(v1)
+print("reformatted/docstring:", code_hash(v1_reformatted) == h)
+print("decorated:", code_hash(v1_decorated) == h)
+```
+
+<!-- output -->
+```text
+reformatted/docstring: True
+decorated: True
+```
+
+### Changes it: any real edit, even a no-op one
+
+Changing a constant, an argument name, a type annotation, or even `0` to `0.0` produces a new hash.
+That is deliberate: honestsweep cannot know that your edit was harmless, and it errs on the side
+of counting.
+
+<!-- runnable -->
+```python
+def v1_float_zero(data, k):
+    return data["ret"].rolling(k).mean().shift(1).fillna(0.0)
+
+
+def v1_renamed_arg(data, n):
+    return data["ret"].rolling(n).mean().shift(1).fillna(0)
+
+
+def v1_annotated(data, k: int):
+    return data["ret"].rolling(k).mean().shift(1).fillna(0)
+
+
+print("0 -> 0.0:", code_hash(v1_float_zero) != h)
+print("k -> n:", code_hash(v1_renamed_arg) != h)
+print("annotation:", code_hash(v1_annotated) != h)
+```
+
+<!-- output -->
+```text
+0 -> 0.0: True
+k -> n: True
+annotation: True
+```
+
+### Closure values and default arguments are logic
+
+A factory that builds `make(5)` and `make(7)` gives two different strategies, and so do two
+different default arguments.
+
+<!-- runnable -->
+```python
+def make(w):
+    def f(data, k):
+        return data["ret"].rolling(k).mean().shift(1).fillna(0) * w
+    return f
+
+
+def with_default(data, k, w=1):
+    return data["ret"].rolling(k).mean().shift(1).fillna(0) * w
+
+
+def with_other_default(data, k, w=2):
+    return data["ret"].rolling(k).mean().shift(1).fillna(0) * w
+
+
+print("make(5) vs make(5):", code_hash(make(5)) == code_hash(make(5)))
+print("make(5) vs make(7):", code_hash(make(5)) == code_hash(make(7)))
+print("w=1 vs w=2 default:", code_hash(with_default) == code_hash(with_other_default))
+```
+
+<!-- output -->
+```text
+make(5) vs make(5): True
+make(5) vs make(7): False
+w=1 vs w=2 default: False
+```
+
+The limit: only simple values are hashed (numbers, strings, booleans, `None`, and lists, tuples
+and dicts of those). Anything else, such as a NumPy array or a model object, is skipped because
+its `repr` could differ between processes. A list captured in a closure is covered; the same
+numbers in an array are not:
+
+<!-- runnable -->
+```python
+def make_from(w):
+    def f(data, k):
+        return data["ret"].rolling(k).mean().shift(1).fillna(0) * w[0]
+    return f
+
+
+print("list [1,2] vs [1,9]:", code_hash(make_from([1, 2])) == code_hash(make_from([1, 9])))
+print("array [1,2] vs [1,9]:",
+      code_hash(make_from(np.array([1, 2]))) == code_hash(make_from(np.array([1, 9]))))
+```
+
+<!-- output -->
+```text
+list [1,2] vs [1,9]: False
+array [1,2] vs [1,9]: True
+```
+
+The second line is a blind spot (`True` means "treated as the same code"). See
+[what this does not detect](#what-this-does-not-detect).
+
+### Helpers: only if you list them with `depends_on`
+
+Functions your strategy calls, and module-level constants it reads, are **not** hashed. Edit a
+helper and `code_hash(strategy)` does not move. List the helper in `depends_on` and its source,
+closure values and defaults are folded into the hash (the order of the list matters).
+
+<!-- runnable -->
+```python
+def helper_a(x):
+    return x + 1
+
+
+def helper_b(x):
+    return x + 2
+
+
+helper = helper_a
+
+
+def uses_helper(data, k):
+    return data["ret"].rolling(k).mean().shift(1).fillna(0) + helper(0) * 0
+
+
+before_plain = code_hash(uses_helper)
+before_listed = code_hash(uses_helper, depends_on=[helper])
+helper = helper_b  # "edit" the helper
+print("helper edited, not listed:", code_hash(uses_helper) == before_plain)
+print("helper edited, listed in depends_on:",
+      code_hash(uses_helper, depends_on=[helper]) == before_listed)
+```
+
+<!-- output -->
+```text
+helper edited, not listed: True
+helper edited, listed in depends_on: False
+```
+
+`depends_on` is not transitive: if `helper` itself calls `inner`, list `inner` too.
+
+<!-- runnable -->
+```python
+def inner_a(x):
+    return x + 1
+
+
+def inner_b(x):
+    return x + 2
+
+
+inner = inner_a
+
+
+def outer(x):
+    return inner(x)
+
+
+b1 = code_hash(uses_helper, depends_on=[outer])
+inner = inner_b  # edit the helper's helper
+print("edit one level down, only outer listed:",
+      code_hash(uses_helper, depends_on=[outer]) == b1)
+print("edit one level down, both listed:",
+      code_hash(uses_helper, depends_on=[outer, inner]) == code_hash(
+          uses_helper, depends_on=[outer, inner_a]))
+```
+
+<!-- output -->
+```text
+edit one level down, only outer listed: True
+edit one level down, both listed: False
+```
+
+### Module-level constants are not captured
+
+A global the strategy reads is neither a closure cell nor a default, so changing it is invisible
+to the hash. Pass such values as grid parameters or defaults instead.
+
+<!-- runnable -->
+```python
+SCALE = 1
+
+
+def reads_global(data, k):
+    return data["ret"].rolling(k).mean().shift(1).fillna(0) * SCALE
+
+
+g1 = code_hash(reads_global)
+SCALE = 2
+print("global SCALE 1 -> 2:", code_hash(reads_global) == g1)
+```
+
+<!-- output -->
+```text
+global SCALE 1 -> 2: True
+```
+
+### Source that cannot be read
+
+A strategy defined in a string, a REPL, or a notebook cell without source has no `inspect`able
+source. Registering it fails loudly rather than hashing something meaningless:
+
+<!-- runnable -->
+```python
+ns = {}
+exec("def f(data, k): return data", ns)
+try:
+    code_hash(ns["f"])
+except ValueError as e:
+    print("ValueError:", str(e).split(" (")[0])
+```
+
+<!-- output -->
+```text
+ValueError: cannot read the source of strategy 'f'
+```
+
+## What goes into `data_hash`
+
+`data_hash(data)` hashes the **values, the index and the column names** of a DataFrame or Series
+(via `pandas.util.hash_pandas_object`, then SHA-256). Any change, however small, is a different
+data hash, including dtype, row order, and a shifted index.
+
+<!-- runnable -->
+```python
+d = data_hash(data)
+nudged = data.copy()
+nudged.iloc[0, 0] += 1e-12
+print("identical copy:", data_hash(data.copy()) == d)
+print("one value nudged by 1e-12:", data_hash(nudged) == d)
+print("column renamed:", data_hash(data.rename(columns={"ret": "r"})) == d)
+print("float32:", data_hash(data.astype("float32")) == d)
+print("rows reversed:", data_hash(data.iloc[::-1]) == d)
+print("index shifted a day:", data_hash(data.set_axis(idx + pd.Timedelta(days=1))) == d)
+```
+
+<!-- output -->
+```text
+identical copy: True
+one value nudged by 1e-12: False
+column renamed: False
+float32: False
+rows reversed: False
+index shifted a day: False
+```
+
+The hash is computed **once, when the `Study` is constructed**. See the in-place mutation
+[caveat](#data-changed-in-place-after-the-study-was-created).
+
+## Parameters and the cache key
+
+Parameters are canonicalized to JSON with sorted keys before hashing and storing: key order does
+not matter, NumPy scalars become plain Python numbers, tuples and sets become lists. Values that
+JSON cannot express fall back to `repr`. Note that `1` and `1.0` are **different** parameters.
+
+<!-- runnable -->
+```python
+print(canonical_params({"b": 1, "a": np.int64(2)}))
+print("key order irrelevant:", canonical_params({"a": 2, "b": 1}) == canonical_params({"b": 1, "a": 2}))
+print("tuple becomes list:", canonical_params({"a": (1, 2)}))
+print("1 vs 1.0 distinct:", canonical_params({"a": 1}) != canonical_params({"a": 1.0}))
+print("object() uses a memory-address repr:", "0x" in canonical_params({"a": object()}))
+```
+
+<!-- output -->
+```text
+{"a": 2, "b": 1}
+key order irrelevant: True
+tuple becomes list: {"a": [1, 2]}
+1 vs 1.0 distinct: True
+object() uses a memory-address repr: True
+```
+
+The last line is a warning: do not put arbitrary objects in parameters. Their `repr` can change
+from run to run, which defeats the cache and inflates N with phantom trials. Use numbers,
+strings, booleans, `None`, and lists or dicts of those.
+
+Grids are expanded before any of this: a dict is a Cartesian product, a scalar is a single value,
+and duplicate configurations are removed.
+
+<!-- runnable -->
+```python
+from honestsweep.grid import expand_grid
+
+print(expand_grid({"k": [1, 1, 2], "w": 0.5}))
+```
+
+<!-- output -->
+```text
+[{'k': 1, 'w': 0.5}, {'k': 2, 'w': 0.5}]
+```
+
+The **cache key** is the SHA-256 of the three parts joined by `|`:
+
+<!-- runnable -->
+```python
+import hashlib
+
+params = {"k": 5}
+ch, dh = code_hash(v1), data_hash(data)
+manual = hashlib.sha256(f"{ch}|{dh}|{canonical_params(params)}".encode()).hexdigest()
+print("cache_key is sha256(code|data|params):", cache_key(ch, dh, params) == manual)
+print("different params, different key:", cache_key(ch, dh, {"k": 6}) != cache_key(ch, dh, params))
+```
+
+<!-- output -->
+```text
+cache_key is sha256(code|data|params): True
+different params, different key: True
+```
+
+## Counting in practice
+
+### Reruns, comments and reverts add nothing; edits add a full grid
+
+<!-- runnable -->
+```python
+def v1_comment_only(data, k):
+    """Same logic, new docstring."""
+    return data["ret"].rolling(k).mean().shift(1).fillna(0)  # edited comment
+
+
+def v2(data, k):
+    return data["ret"].rolling(k).mean().shift(1).fillna(0) * 2
+
+
+s = Study("edits", data=data)
+for label, fn in [("v1", v1), ("v1 rerun", v1), ("comment-only edit", v1_comment_only),
+                  ("logic edit (v2)", v2), ("revert to v1", v1)]:
+    res = run(s, fn)
+    print(f"{label:18} ledger rows={len(s.trials())}  N={res.honest().n_trials_raw}")
+print("distinct code versions in ledger:", s.trials()["code_hash"].nunique())
+```
+
+<!-- output -->
+```text
+v1                 ledger rows=3  N=3
+v1 rerun           ledger rows=3  N=3
+comment-only edit  ledger rows=3  N=3
+logic edit (v2)    ledger rows=6  N=6
+revert to v1       ledger rows=6  N=6
+distinct code versions in ledger: 2
+```
+
+Editing the logic made all three configurations new trials (N went from 3 to 6) even though you
+only "changed one thing". That is the point: edit-and-rerun is searching. Reverting does **not**
+undo it. The earlier trials are still in the ledger and still counted, and the old version's
+results are served from the cache.
+
+Growing a grid works the same way: only the configurations that are new are run and counted.
+
+<!-- runnable -->
+```python
+res = run(s, v1, {"k": [5, 10, 20, 30]})
+print("after adding k=30: ledger rows =", len(s.trials()), " N =", res.honest().n_trials_raw)
+```
+
+<!-- output -->
+```text
+after adding k=30: ledger rows = 7  N = 7
+```
+
+The ledger persists on disk, so a brand-new `Study` object (or a new Python session) with the same
+name picks up the history:
+
+<!-- runnable -->
+```python
+print("reopened ledger rows:", len(Study("edits", data=data).trials()))
+```
+
+<!-- output -->
+```text
+reopened ledger rows: 7
+```
+
+### Failed trials count
+
+Exceptions, empty or NaN/inf returns, and zero-volatility returns (a constant series, so Sharpe is
+undefined) are all recorded with `status="failed"`. They stay in N: a configuration that crashed
+was still something you tried, and you could have fixed it and rerun it. Dropping failures would
+let you hide search effort.
+
+<!-- runnable -->
+```python
+def fragile(data, k):
+    if k == 1:
+        raise ValueError("boom")
+    if k == 2:
+        return data["ret"] * 0  # constant zero: Sharpe is undefined
+    return data["ret"].rolling(k).mean().shift(1).fillna(0)
+
+
+f = Study("failures", data=data)
+res = run(f, fragile, {"k": [1, 2, 3, 4]})
+t = f.trials()
+print(t["status"].tolist())
+print([str(e).splitlines()[0] for e in t["error"].dropna()])
+h1 = res.honest()
+print("N =", h1.n_trials_raw, " ok trials used for variance/clustering =", h1.n_trials_ok)
+```
+
+<!-- output -->
+```text
+['failed', 'failed', 'ok', 'ok']
+['ValueError: boom', 'zero or undefined volatility']
+N = 4  ok trials used for variance/clustering = 2
+```
+
+Two numbers, two jobs: `n_trials_raw` is N for deflation (all four). `n_trials_ok` is how many
+return series exist for estimating the variance of Sharpes, effective N and PBO.
+
+Failed trials are **not cache hits**, so the next run retries them. The retry leaves another
+ledger row, but N does not grow because the (code hash, params) pair is the same:
+
+<!-- runnable -->
+```python
+res = run(f, fragile, {"k": [1, 2, 3, 4]})
+print("ledger rows:", len(f.trials()), " failed rows:", int((f.trials()["status"] == "failed").sum()),
+      " N =", res.honest().n_trials_raw)
+```
+
+<!-- output -->
+```text
+ledger rows: 6  failed rows: 4  N = 4
+```
+
+### `force=True`
+
+`force=True` reruns configurations that already have an `ok` trial. A forced rerun is **not**
+a new trial: no ledger row is written and the stored return series is **not** overwritten, so
+the original result stands even if the strategy is nondeterministic.
+
+<!-- runnable -->
+```python
+calls = {"n": 0}
+
+
+def drifting(data, k):
+    calls["n"] += 1  # a nondeterministic strategy: different output on every call
+    return data["ret"].rolling(k).mean().shift(1).fillna(0) + 0.001 * calls["n"] * (data["ret"] > 0)
+
+
+dr = Study("force", data=data)
+res = run(dr, drifting, {"k": [5, 10]})
+stored = res.best()["sharpe"]
+rows = len(dr.trials())
+res = run(dr, drifting, {"k": [5, 10]}, force=True)
+print("strategy was called again:", calls["n"] == 4)
+print("ledger rows unchanged:", len(dr.trials()) == rows)
+print("stored Sharpe unchanged:", res.best()["sharpe"] == stored)
+```
+
+<!-- output -->
+```text
+strategy was called again: True
+ledger rows unchanged: True
+stored Sharpe unchanged: True
+```
+
+`force` on a configuration that previously **failed** reruns it as usual (failures are always
+retried) and adds another ledger row, still without changing N:
+
+<!-- runnable -->
+```python
+res = run(f, fragile, {"k": [1, 2, 3, 4]}, force=True)
+print("ledger rows:", len(f.trials()), " N =", res.honest().n_trials_raw)
+```
+
+<!-- output -->
+```text
+ledger rows: 8  N = 4
+```
+
+### `reset(confirm=True)`
+
+`study.reset(confirm=True)` is the only way to lower N. It deletes every ledger row and every
+stored return series (so the cache is gone too), and writes a line to the ledger's `events`
+table saying that history was wiped. Without `confirm=True` it refuses.
+
+<!-- runnable -->
+```python
+try:
+    s.reset()
+except ValueError as e:
+    print("ValueError:", e)
+s.reset(confirm=True)
+print("rows after reset:", len(s.trials()))
+print("stored return files:", len(list((s.root / "returns").glob("*.parquet"))))
+print("events:", [m for (m,) in s.ledger.con.execute("SELECT message FROM events")])
+print("N after rerunning one version:", run(s, v1).honest().n_trials_raw)
+```
+
+<!-- output -->
+```text
+ValueError: reset() wipes the study history; pass confirm=True
+rows after reset: 0
+stored return files: 0
+events: ['study reset: history wiped']
+N after rerunning one version: 3
+```
+
+The reset is honest about being a reset, but a ledger consumer has to look at `events` to see it.
+If you want to start over without the trail, nothing stops you; see the next section.
+
+### What is cached and what is rerun
+
+| Situation | Cache key | Result |
+| --- | --- | --- |
+| Same code, same data, same params, previous `ok` trial | found | loaded from Parquet, not rerun, not a new trial |
+| Same, but the previous trial `failed` | not an `ok` hit | rerun every time; N unchanged after the first failure |
+| Logic edited (non-normalized change) | new code hash | everything reruns; every config is a new trial |
+| Comment, docstring, whitespace, decorator, function name edited | unchanged | all cache hits |
+| Data changed (any value, index, column, dtype) | new data hash | everything reruns, but N is not increased (see below) |
+| Grid grows | new params only | only the new configurations run and count |
+| `force=True` | ignored for `ok` hits | rerun, no new row, stored returns kept |
+
+## What this does NOT detect
+
+honestsweep counts the trials it runs. It does not, and cannot, count the ones it does not run.
+Each item below is demonstrated, followed by the remedy that exists today.
+
+### Trials run outside the ledger
+
+Calling your strategy function directly (in a notebook, in a REPL, in another script that does
+not use the same study) leaves no trace. Neither does trying a different strategy in another
+study with a different name.
+
+<!-- runnable -->
+```python
+before = len(s.trials())
+v1(data, 7)
+v1(data, 8)
+print("direct calls change the ledger:", len(s.trials()) != before)
+print("another study name starts at zero:", len(Study("same-idea-other-name", data=data).trials()))
+```
+
+<!-- output -->
+```text
+direct calls change the ledger: False
+another study name starts at zero: 0
+```
+
+Remedy: run every configuration you look at through `study.run`, and keep **one study per
+idea**. `honestsweep show <study>` (the CLI) prints the number of ledger rows, distinct trials and
+code versions, which is a quick check that the count matches your memory of the work:
+
+<!-- runnable -->
+```python
+import contextlib
+import io
+
+from honestsweep.cli import main
+
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    main(["show", "failures"])
+print(buf.getvalue().splitlines()[0])
+```
+
+<!-- output -->
+```text
+failures: 8 ledger rows, 4 distinct trials, 6 failed, 1 code version(s)
+```
+
+### Data-snooping before the ledger
+
+Everything you learned about the data before the first `study.run` (plots, a quick manual
+backtest, a conversation with a colleague who has seen the results) shaped the strategy and is in
+no ledger. The same goes for ideas you discarded in your head. There is no code remedy; the
+mitigation is process: write down the hypothesis first, hold out data you have never looked at,
+and treat a deflated Sharpe as an upper bound on how convincing a result is.
+
+### Different data windows
+
+N is the number of distinct (code hash, params) pairs, and the **data hash is not part of it**.
+Run the same grid on ten different periods and N stays at the grid size, while the ledger holds
+ten times as many rows. Picking the best period is a search that N does not see.
+
+<!-- runnable -->
+```python
+w = Study("windows", data=data.iloc[:250])
+run(w, v1)
+w2 = Study("windows", data=data.iloc[250:])
+res = run(w2, v1)
+t = w2.trials()
+print("ledger rows:", len(t), " distinct data hashes:", t["data_hash"].nunique())
+h2 = res.honest()
+print("N =", h2.n_trials_raw, " ok trials on current window =", h2.n_trials_ok)
+```
+
+<!-- output -->
+```text
+ledger rows: 6  distinct data hashes: 2
+N = 3  ok trials on current window = 3
+```
+
+Remedy: make the window a parameter, so each window is a trial. The strategy slices its own data:
+
+<!-- runnable -->
+```python
+def windowed(data, k, start):
+    d = data.iloc[start:]
+    return d["ret"].rolling(k).mean().shift(1).fillna(0)
+
+
+w3 = Study("windows-as-param", data=data)
+res = run(w3, windowed, {"k": [5, 10], "start": [0, 100, 200]})
+print("N =", res.honest().n_trials_raw)
+```
+
+<!-- output -->
+```text
+N = 6
+```
+
+(Trials with different start dates have different return indexes. PBO aligns them on the
+overlapping dates, so see the [FAQ](faq.md) caveat about common indexes.)
+
+### Strategy variants hidden in config files or the environment
+
+If your strategy reads a YAML/JSON file, an environment variable, or a module-level constant, a
+change there does not change the code hash, so you get stale cache hits and no new trials.
+
+<!-- runnable -->
+```python
+Path("cfg.json").write_text(json.dumps({"scale": 1}))
+
+
+def reads_config(data, k):
+    scale = json.loads(Path("cfg.json").read_text())["scale"]
+    return data["ret"].rolling(k).mean().shift(1).fillna(0) * scale
+
+
+c = Study("config", data=data)
+run(c, reads_config)
+Path("cfg.json").write_text(json.dumps({"scale": 2}))  # a different strategy variant
+res = run(c, reads_config)
+print("ledger rows after editing the config:", len(c.trials()), " N =", res.honest().n_trials_raw)
+```
+
+<!-- output -->
+```text
+ledger rows after editing the config: 3  N = 3
+```
+
+Nothing reran: the second run was served from the cache, and the results are from the **old**
+config. Remedies, in order of preference:
+
+1. Make the knob a grid parameter, so it is a recorded trial dimension.
+2. Load the config outside the strategy and pass it in through a closure or default argument;
+   simple values there are hashed.
+
+<!-- runnable -->
+```python
+def make_configured(cfg):
+    def f(data, k):
+        return data["ret"].rolling(k).mean().shift(1).fillna(0) * cfg["scale"]
+    return f
+
+
+print("closed-over config 1 vs 2 gives different hashes:",
+      code_hash(make_configured({"scale": 1})) != code_hash(make_configured({"scale": 2})))
+```
+
+<!-- output -->
+```text
+closed-over config 1 vs 2 gives different hashes: True
+```
+
+`force=True` does not rescue this: it would rerun the strategy, but a forced rerun of a
+configuration that already has an `ok` trial is discarded (see above), so neither the count nor
+the stored results change.
+
+### Parameters outside the grid
+
+Anything you vary by hand that is not in the grid (a global, an environment variable, a cell you
+re-execute with a different constant) is invisible, for the same reasons as above: globals are
+not hashed (shown earlier), and objects that are not simple values are skipped in closures.
+Remedy: put every degree of freedom in the grid, or in a hashed closure or default argument, and
+list helpers in `depends_on`.
+
+### Data changed in place after the Study was created
+
+The data hash is taken when `Study(...)` is constructed. If you then mutate the DataFrame, the
+ledger keeps recording the old hash.
+
+<!-- runnable -->
+```python
+mutable = data.copy()
+m = Study("mutated", data=mutable)
+mutable.iloc[0, 0] += 1  # in-place edit after construction
+print("study still holds the old data hash:", m._data_hash != data_hash(mutable))
+```
+
+<!-- output -->
+```text
+study still holds the old data hash: True
+```
+
+Remedy: do not mutate data after building a `Study`; construct a new `Study` for the new data.
+
+### Deleting the ledger
+
+The ledger is plain files. Removing the folder, or pointing `HONESTSWEEP_HOME` somewhere else,
+restarts the count silently (unlike `reset`, nothing is logged).
+
+<!-- runnable -->
+```python
+c.ledger.close()
+shutil.rmtree(c.root)
+print("rows after deleting the folder:", len(Study("config", data=data).trials()))
+```
+
+<!-- output -->
+```text
+rows after deleting the folder: 0
+```
+
+Remedy: commit or archive the ledger folder, and treat it as part of the research record.
+
+### Other limits
+
+The statistics (variance of trial Sharpes, effective N, PBO) use only successful trials on the
+current data; the [FAQ](faq.md) lists the remaining caveats of the deflation itself.
+
+## How this page is tested
+
+`tests/test_docs_concepts.py` extracts the Python blocks of this page and runs them, so the page
+cannot drift from the code. The convention, which you can use for other pages:
+
+* `<!-- runnable -->` on the line before a `python` fence marks the block as runnable.
+  Unmarked `python` blocks are illustrative only.
+* `<!-- output -->` before a `text` fence declares the exact stdout of the block above it; the test
+  compares it line by line.
+* All runnable blocks execute in order in one script, so later blocks can reuse earlier names. The
+  script is wrapped in `if __name__ == "__main__":`, runs with `n_jobs=1`, and uses a temporary
+  `HONESTSWEEP_HOME` and working directory.
+* Blocks print booleans, counts and short strings, never hashes or Sharpe ratios, so the
+  documented output holds across machines and library versions.
