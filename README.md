@@ -12,22 +12,31 @@ pip install honestsweep        # extras: honestsweep[optuna], honestsweep[ray]
 ```
 
 ```python
+import numpy as np
+import pandas as pd
 import honestsweep as hs
+
+rng = np.random.default_rng(0)              # synthetic random-walk returns, no data files needed
+prices = pd.DataFrame({"ret": rng.normal(0, 0.01, 1000)},
+                      index=pd.bdate_range("2015-01-01", periods=1000))
 
 study = hs.Study("momentum", data=prices)   # ./.honestsweep/momentum/ (SQLite + Parquet)
 
 @study.strategy
 def momentum(data, lookback, hold):
-    ...                                     # return a pd.Series of per-period returns
+    r = data["ret"]
+    sig = np.sign(r.rolling(lookback).sum()).shift(1)
+    sig = sig.iloc[::hold].reindex(r.index).ffill()   # rebalance every `hold` periods
+    return (sig * r).dropna()                         # per-period returns
 
 if __name__ == "__main__":                  # required in scripts on macOS/Windows (see below)
-    res = study.run({"lookback": range(5, 100, 5), "hold": [1, 5, 10]})
-    res.best()                              # best config by in-sample Sharpe
+    res = study.run({"lookback": range(5, 50, 5), "hold": [1, 5, 10]})
+    print(res.best())                       # best config by in-sample Sharpe
     print(res.honest())                     # DSR (raw / effective N), PSR, PBO, MinTRL, verdict
     res.report("report.html")               # self-contained HTML report
 ```
 
-Put `study.run(...)` under an `if __name__ == "__main__":` guard when you run a script. The
+Save this as a script (strategies are hashed from their source, so `python -c` will not work). Put `study.run(...)` under an `if __name__ == "__main__":` guard when you run a script. The
 default local backend uses worker processes, which on macOS and Windows re-import your script;
 without the guard you get a `RuntimeError` ("A worker process died...") instead of results. In a
 notebook or REPL no guard is needed.
