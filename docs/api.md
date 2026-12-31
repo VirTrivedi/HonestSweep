@@ -3,6 +3,8 @@
 Hand-written reference for the public API. Everything here is importable from `honestsweep` or
 `honestsweep.stats`.
 
+`honestsweep.__version__` is the installed version string (`"0.1.0"`).
+
 ## `honestsweep.Study`
 
 ```python
@@ -85,8 +87,9 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 |---|---|---|
 | `best_params` | dict | winning configuration |
 | `best_sharpe`, `best_sharpe_ann` | float | per-period and annualized Sharpe |
-| `n_trials_raw` | int | distinct (code hash, params) pairs ever run, failures included |
+| `n_trials_raw` | int | distinct (code hash, params) pairs ever run, failures included, plus external trials |
 | `n_trials_ok` | int | successful trials on the current data |
+| `n_trials_external` | int | trials recorded with `Study.add_external_trials`; already included in `n_trials_raw` (default 0) |
 | `n_trials_effective` | float or None | clusters of similar trials; `None` if fewer than 3 trials or 10 rows |
 | `n_trials_effective_simple` | float or None | simple fallback (Bailey and López de Prado 2014, App. A.3) |
 | `var_sharpe` | float | variance of trial Sharpes (raw-N SR0) |
@@ -110,10 +113,10 @@ Pure functions, per-period Sharpe throughout. Kurtosis arguments are **not** exc
 | `dsr(sr, T, skew, kurt, n_trials, var_sharpe)` | deflated Sharpe ratio, `psr(..., sr_benchmark=SR0)` |
 | `mintrl(sr, skew, kurt, sr_benchmark=0.0, alpha=0.05)` | minimum track record length in periods |
 | `running_curve(sharpes_in_order, var_sharpe_fn_or_value=None)` | `(running_best, running_SR0)` arrays; `None` uses the expanding variance |
-| `cscv(returns_df, S=16, max_combinations=5000, seed=0)` | a `CSCVResult` with `pbo`, `logits`, `is_sharpe`, `oos_sharpe`, `n_combinations`, `S` |
+| `cscv(returns_df, S=16, max_combinations=5000, seed=0)` | returns a `CSCVResult` (also exported) with `pbo`, `logits`, `is_sharpe`, `oos_sharpe`, `n_combinations`, `S` |
 | `effective_n_clustering(returns_df, max_trials=2000, seed=0)` | `(n_clusters, labels, order)` |
 | `cluster_representatives(returns_df, labels)` | equal-weight mean return series per cluster |
-| `effective_n_fallback(corr_or_returns)` | simple estimate (Bailey and López de Prado 2014, App. A.3) |
+| `effective_n_fallback(corr_matrix_or_returns_df)` | simple estimate (Bailey and López de Prado 2014, App. A.3) |
 
 ```python
 import numpy as np
