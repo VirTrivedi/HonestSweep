@@ -66,23 +66,27 @@ Rules:
   fail in workers; pass such things through `data` or load them inside the function.
 - **The function source must be readable.** The code hash is computed from the source, so the
   function has to be defined in a file or a notebook cell (not `exec`'d strings). If the source
-  cannot be found, `study.strategy` raises a `ValueError` that says so; a lambda whose source
-  fragment does not parse falls back to hashing its bytecode.
+  cannot be found, `study.strategy` raises a `StrategySourceError` (a `ValueError`) that says so;
+  a lambda whose source fragment does not parse is hashed as its whitespace-collapsed text.
 - **Seeds are parameters.** If your strategy is stochastic, pass a `seed` parameter and it is
   recorded with the trial. The strategy itself should be deterministic given its parameters.
 - **Grids.** A dict is expanded as a Cartesian product of its values (scalars are a single
   value); a list of dicts is used as given. Duplicate configurations are removed.
 
-Helpers the strategy calls are not part of its hash by default. List them so edits to them
-count as logic changes:
+Helper functions the strategy calls by name (at any depth) and the simple module-level constants
+it reads (numbers, strings, tuples) are part of its hash, so editing them counts as a logic
+change. Functions that are only reached dynamically (a registry, `getattr`) can be listed:
 
 ```python
 @study.strategy(depends_on=[make_signal, clean])
 def strat(data, lookback): ...
 ```
 
-Closure cell values and default arguments of the strategy (and of `depends_on` helpers) are part
-of the hash, so a factory that builds `make(5)` and `make(7)` gives two different code hashes.
+Closure cell values and default arguments of the strategy are part of the hash, so a factory that
+builds `make(5)` and `make(7)` gives two different code hashes. Arrays and DataFrames are hashed by
+content; an object with no stable hash (a model, a lock) raises `UnstableCaptureError`: pass it as
+a parameter, build it inside the strategy, or exclude it with
+`@study.strategy(ignore_captures=["name"])`.
 
 ## What counts as a trial
 
@@ -94,15 +98,17 @@ full definition, including what the hash ignores and what it cannot see.
 
 ## Cache and resume
 
-Each configuration has a cache key, the SHA-256 of the code hash, the data hash and the
-canonical parameters. Before running, honestsweep skips any configuration that already has an
+Each configuration has a cache key, a `v1-` prefixed SHA-256 of the code hash, the data hash and
+the canonical parameters. Before running, honestsweep skips any configuration that already has an
 `ok` trial and loads its stored returns.
 
-Parameter values must have a stable canonical form. A value whose repr embeds a memory address
-(`<Foo object at 0x7f...>`, a function, a lambda) would give a different cache key in every
-process and add phantom trials, so `study.run` raises a `ValueError` naming the parameter.
-Pass a string, number or enum member instead (or give the class a stable `__repr__`). Sets of
-strings are sorted before hashing.
+Parameter values must have a stable canonical form: numbers, strings, bools, `None`, lists and
+tuples, dicts with string keys, sets, paths, enum members, dates, `Decimal` and dataclasses of
+those. Anything else (an object, a function, a lambda, a DataFrame) is never hashed by its `repr`,
+which differs between processes and would add phantom trials: `study.run` raises an
+`UnstableParamError` (a `ValueError`) naming the parameter and its type before any trial runs.
+Pass a string or number instead, such as a model name. Sets are sorted before hashing, and `1`,
+`1.0` and `True` are different values.
 
 - **Resume.** If a sweep is interrupted (Ctrl-C, crash, closed laptop), run `study.run` again
   with the same grid. Only the unfinished configurations execute. Results are written by the
@@ -114,7 +120,8 @@ strings are sorted before hashing.
 - Failed trials are not cache hits: they are retried on the next run, but the ledger row and its
   contribution to N from the first failure remain (a retry does not double count the pair).
 - The data hash covers the values and index (and column names) of the DataFrame or Series you
-  pass. Change the data and everything reruns.
+  pass, as canonical bytes: it does not depend on the pandas version or the datetime unit.
+  Change the data and everything reruns.
 
 ## Backends
 

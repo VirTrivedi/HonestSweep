@@ -105,8 +105,11 @@ def data_window_stats(trials: pd.DataFrame) -> tuple[int, int]:
 class Results:
     """View of a study's current-data trials, deduplicated by cache_key (latest ok row wins), in run order."""
 
-    def __init__(self, study, periods_per_year: int = 252):
+    def __init__(self, study, periods_per_year: int = 252, data_hash: str | None = None):
         self.study = study
+        # the data identity whose trials to show: default the study's own (the CLI passes the
+        # latest recorded one when it opens a study without data)
+        self.data_hash = data_hash if data_hash is not None else study.data_hash
         self.ppy = check_periods_per_year(periods_per_year)
         self._honest: Honest | None = None
         self._honest_sig: tuple | None = None
@@ -121,7 +124,7 @@ class Results:
     @property
     def trials(self) -> pd.DataFrame:
         df = self.all_trials
-        df = df[df["data_hash"] == self.study._data_hash]
+        df = df[df["data_hash"] == self.data_hash]
         bad = pd.Series([not (isinstance(k, str) and _SAFE_KEY.fullmatch(k)) for k in df["cache_key"]],
                         index=df.index, dtype=bool)
         if bad.any():  # a shared or merged ledger can hold a key that is not a safe file name

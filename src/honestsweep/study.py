@@ -27,7 +27,14 @@ from .errors import (
     UsageTypeError,
 )
 from .grid import expand_grid
-from .hashing import cache_key, canonical_params, code_hash, data_hash
+from .identity import (
+    StrategyIdentity,
+    TrialKey,
+    canonical_params,
+    data_id,
+    strategy_identity,
+    trial_key,
+)
 from .ledger import Ledger, home
 from .results import Results, check_periods_per_year, periods_per_year_from_meta
 from .stats import moments, sharpe
@@ -127,8 +134,8 @@ class Study:
         Channel().emit(self.ledger.env_diagnostic(), once=dg._SEEN, scope=str(self.root.resolve()),
                        context=f"study {name!r}: ")
         self._fn: Callable | None = None
-        self._code_hash: str | None = None
-        self._data_hash = data_hash(data) if data is not None else None
+        self._identity: StrategyIdentity | None = None
+        self._data_hash = data_id(data) if data is not None else None
 
     @classmethod
     def open(cls, name: str, data=None, root: str | Path | None = None) -> Study:
@@ -140,12 +147,46 @@ class Study:
         return cls(name, data=data, root=root)
 
     # -- strategy registration -------------------------------------------------
-    def strategy(self, fn: Callable | None = None, *, depends_on: list[Callable] | None = None):
+    def strategy(self, fn: Callable | None = None, *, depends_on: list[Callable] | None = None,
+                 ignore_captures: list[str] | None = None):
+        """Register the strategy (a decorator). Its identity (``code_hash``) is computed here and
+        raises ``StrategySourceError`` / ``UnstableCaptureError`` if it cannot be hashed stably.
+        ``ignore_captures`` names closure variables or defaults that do not affect the output."""
         def register(f: Callable):
+            identity = strategy_identity(f, depends_on, ignore_captures or ())
             self._fn = f
-            self._code_hash = code_hash(f, depends_on)
+            self._identity = identity
             return f
         return register(fn) if fn is not None else register
+
+    # -- identity (public, read-only) ------------------------------------------------
+    @property
+    def code_hash(self) -> str | None:
+        """Identity of the registered strategy (``v1-...``), or None before ``@study.strategy``."""
+        return None if self._identity is None else self._identity.code_id
+
+    @property
+    def data_hash(self) -> str | None:
+        """Identity of the study's data (``v1-...``), or None when opened without data."""
+        return self._data_hash
+
+    @property
+    def strategy_source(self) -> str | None:
+        """Normalized source of the registered strategy (and the helpers it calls), or None."""
+        return None if self._identity is None else self._identity.source
+
+    def trial_key(self, params: dict) -> TrialKey:
+        """Identity of one trial of the registered strategy on this study's data.
+
+        ``.cache_key`` is the key of its ledger row and returns file. Raises
+        ``StrategyNotRegisteredError`` / ``MissingDataError`` when either is missing and
+        ``UnstableParamError`` for a param value without a stable form.
+        """
+        if self._identity is None:
+            raise StrategyNotRegisteredError("register a strategy with @study.strategy first")
+        if self._data_hash is None:
+            raise MissingDataError("Study needs data=... to compute a trial's identity")
+        return trial_key(self._identity.code_id, self._data_hash, params)
 
     # -- ledger ----------------------------------------------------------------
     def trials(self) -> pd.DataFrame:
@@ -203,8 +244,8 @@ class Study:
             return ref
         if isinstance(ref, dict):
             keys = self.ledger.keys_for_params(canonical_params(ref))
-            if self._code_hash is not None and self._data_hash is not None:
-                own = cache_key(self._code_hash, self._data_hash, ref)
+            if self._identity is not None and self._data_hash is not None:
+                own = self.trial_key(ref).cache_key
                 if own in keys:
                     return own
             if not keys:
@@ -224,7 +265,7 @@ class Study:
             raise MissingDataError("Study needs data=... to select the trials of the current data; "
                                "reopen with Study.open(name, data=...)")
         t = self.ledger.trials()
-        cached = t[(t["code_hash"] == self._code_hash) & (t["data_hash"] == self._data_hash)
+        cached = t[(t["code_hash"] == self.code_hash) & (t["data_hash"] == self._data_hash)
                    & (t["status"] == "ok")]
         if cached.empty:
             raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
@@ -275,15 +316,17 @@ class Study:
         check_timeout(timeout)
         if backend == "ray" and timeout is not None:
             raise UsageError("timeout is only supported by the 'local' backend")
-        ch, dh = self._code_hash, self._data_hash
+        ch, dh = self.code_hash, self._data_hash
         configs = expand_grid(grid)
+        tkeys = [trial_key(ch, dh, p) for p in configs]  # once per config
+        self.ledger.add_code_version(ch, self._identity.source)
         # record it now, so a sweep that is interrupted still leaves the factor it was run with
         ppy = periods_per_year if periods_per_year is not None else _infer_ppy(
             self.data.index if hasattr(self.data, "index") else None)
         self.ledger.set_meta("periods_per_year", ppy)
         todo, cached = [], 0
         for i, p in enumerate(configs):
-            key = cache_key(ch, dh, p)
+            key = tkeys[i].cache_key
             if not force and self.ledger.has_ok(key):
                 cached += 1
             else:
@@ -303,10 +346,9 @@ class Study:
             else:
                 results = run_local(self._fn, self.data, todo, n_jobs, timeout)
             for idx, ret, err, dur in results:
-                params = configs[idx]
-                key = cache_key(ch, dh, params)
+                key = tkeys[idx].cache_key
                 finished = _now()
-                row = {"study": self.name, "params": canonical_params(params), "code_hash": ch,
+                row = {"study": self.name, "params": tkeys[idx].params_json, "code_hash": ch,
                            "data_hash": dh, "cache_key": key, "started_at": finished, "finished_at": finished,
                            "duration": dur, "run_id": run_id, "grid_pos": idx, "honestsweep_version": __version__,
                            "python_version": platform.python_version(), "hostname": socket.gethostname()}

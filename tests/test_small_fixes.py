@@ -12,7 +12,7 @@ import honestsweep as hs
 from honestsweep.adapters.optuna import _resolve_batch
 from honestsweep.backends.njobs import resolve_n_jobs
 from honestsweep.grid import expand_grid
-from honestsweep.hashing import cache_key
+from honestsweep.identity import cache_key
 from honestsweep.ledger import Ledger
 from honestsweep.study import resolve_ppy
 

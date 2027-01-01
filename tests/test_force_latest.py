@@ -59,9 +59,9 @@ def test_forced_rerun_replaces_results_and_keeps_history(study):
 def test_forced_failure_keeps_latest_ok(study):
     study.run({"k": [5]}, n_jobs=1, progress=False)
     sh = study.results().best()["sharpe"]
-    store.add_row(study, {"study": "f", "params": json.dumps({"k": 5}), "code_hash": study._code_hash,
-                      "data_hash": study._data_hash,
-                      "cache_key": hs.hashing.cache_key(study._code_hash, study._data_hash, {"k": 5}),
+    store.add_row(study, {"study": "f", "params": study.trial_key({"k": 5}).params_json,
+                      "code_hash": study.code_hash, "data_hash": study.data_hash,
+                      "cache_key": study.trial_key({"k": 5}).cache_key,
                       "status": "failed", "error": "boom"})
     assert study.results().best()["sharpe"] == sh
     assert len(study.results().ok()) == 1

@@ -165,9 +165,9 @@ def test_backend_unknown(tmp_path, data):
 def test_decorator_form_and_depends_on(tmp_path, data):
     s = hs.Study("d", data=data, root=tmp_path / "d")
     s.strategy(depends_on=[Q.helper])(Q.uses_helper)
-    s1 = s._code_hash
+    s1 = s.code_hash
     s.strategy(depends_on=[Q.helper_changed])(Q.uses_helper)
-    assert s._code_hash != s1
+    assert s.code_hash != s1
 
 
 # ------------------------------------------------------------ data change
@@ -397,9 +397,9 @@ def test_closure_value_changes_hash(tmp_path, data):
         return strat
 
     s = mk(tmp_path, data, make(5))
-    h1 = s._code_hash
+    h1 = s.code_hash
     s.strategy(make(7))
-    assert s._code_hash != h1  # captured variable changes are logic changes
+    assert s.code_hash != h1  # captured variable changes are logic changes
 
 
 def test_unpicklable_exception_in_worker(tmp_path, data):
@@ -469,7 +469,7 @@ def test_concurrent_processes_same_ledger(tmp_path):
         assert p.returncode == 0, e[-1500:]
     assert store.one(root, "pragma integrity_check") == "ok"
     rows = pd.DataFrame(store.dicts(root))
-    assert set(rows.params) == {f'{{"a": {i}}}' for i in range(25)} - set()
+    assert set(rows.params) == {f'{{"a":{i}}}' for i in range(25)} - set()
     assert (rows.status == "ok").all()
     # every ok row has a readable parquet
     for k in rows.cache_key.unique():

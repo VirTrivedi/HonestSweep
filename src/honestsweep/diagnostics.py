@@ -150,8 +150,9 @@ def env_mismatch(diffs: list[str]) -> Diagnostic | None:
         return None
     return _make("env.mismatch",
                  "this ledger was written under a different environment (" + ", ".join(diffs) + "): "
-                 "code_hash, data_hash and cache_key may differ, so earlier cached trials can run "
-                 "again and N can inflate", differences=list(diffs))
+                 "trial identities do not depend on these versions, so cached trials are reused, but "
+                 "their stored returns were computed under the old environment and a rerun may give "
+                 "slightly different numbers", differences=list(diffs))
 
 
 def invalid_keys(n_rows: int, keys: Iterable[str]) -> Diagnostic:

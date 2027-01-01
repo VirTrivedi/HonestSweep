@@ -1,0 +1,126 @@
+"""Canonical params (scheme algorithm p1): one function used by cache keys and grid de-duplication.
+
+Every param value is turned into a JSON-able form with a fixed, process-independent meaning, or
+refused with ``UnstableParamError`` that names the param path and type. There is no ``repr``
+fallback: a repr is not a contract (it embeds memory addresses and differs per OS and version).
+
+Accepted: None, bool, int, float, str, bytes; numpy scalars and arrays; list/tuple (both encode as a
+JSON array, so ``(1, 2)`` and ``[1, 2]`` are the same trial); dict with str keys; set/frozenset
+(sorted); pathlib paths; Enum members; date/datetime/Timestamp; Decimal; dataclass instances.
+``1`` and ``1.0`` are different trials; so are ``1`` and ``True``.
+"""
+from __future__ import annotations
+
+import dataclasses
+import datetime as _dt
+import decimal
+import enum
+import json
+import math
+import pathlib
+from collections.abc import Mapping
+
+import numpy as np
+
+from ..errors import UnstableParamError
+
+_MAX_DEPTH = 32
+
+
+def _fail(path: str, v, why: str = ""):
+    t = f"{type(v).__module__}.{type(v).__qualname__}"
+    raise UnstableParamError(
+        f"param {path} has a value of type {t}{why}, which has no stable canonical form. "
+        "Pass plain data instead (numbers, strings, bools, None, lists/tuples, dicts with string "
+        "keys, sets, paths, enum members, dates, Decimal or a dataclass of those), e.g. a model "
+        "name rather than a model object. A repr is not used because it can differ between "
+        "processes, so the cache would never hit and each run would add phantom trials.")
+
+
+def _float(v: float):
+    if math.isnan(v):
+        return {"$f": "nan"}
+    if math.isinf(v):
+        return {"$f": "inf" if v > 0 else "-inf"}
+    return 0.0 if v == 0 else float(v)  # -0.0 == 0.0
+
+
+def _canon(v, path: str, depth: int):
+    if depth > _MAX_DEPTH:
+        _fail(path, v, " (nested too deeply or cyclic)")
+    if v is None or isinstance(v, str):
+        return None if v is None else str(v)
+    if isinstance(v, enum.Enum):  # before int/str: IntEnum and StrEnum are also ints/strs
+        t = type(v)
+        return {"$enum": f"{t.__module__}.{t.__qualname__}.{v.name}"}
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    if isinstance(v, (int, np.integer)):
+        return int(v)
+    if isinstance(v, (float, np.floating)):
+        return _float(float(v))
+    if isinstance(v, np.generic):
+        kind = v.dtype.kind
+        if kind in "US":
+            return v.item() if kind == "U" else {"$bytes": v.item().hex()}
+        _fail(path, v)
+    if isinstance(v, np.ndarray):
+        if v.dtype.kind in "biufUS":
+            return _canon(v.tolist(), path, depth + 1)
+        _fail(path, v, f" with dtype {v.dtype}")
+    if isinstance(v, (bytes, bytearray)):
+        return {"$bytes": bytes(v).hex()}
+    if isinstance(v, (list, tuple)):
+        return [_canon(x, f"{path}[{i}]", depth + 1) for i, x in enumerate(v)]
+    if isinstance(v, Mapping):
+        out = {}
+        for k, x in v.items():
+            if not isinstance(k, str):
+                _fail(f"{path}[{k!r}]", k, " used as a dict key (keys must be str)")
+            out[k] = _canon(x, f"{path}[{k!r}]", depth + 1)
+        return out
+    if isinstance(v, (set, frozenset)):
+        items = [_canon(x, f"{path}{{...}}", depth + 1) for x in v]
+        return {"$set": sorted(items, key=_dumps)}
+    if isinstance(v, pathlib.PurePath):
+        return {"$path": v.as_posix()}
+    if isinstance(v, _dt.datetime):  # also pandas.Timestamp
+        if v.tzinfo is not None:
+            return {"$datetime": v.astimezone(_dt.UTC).replace(tzinfo=None).isoformat() + "Z"}
+        return {"$datetime": v.isoformat()}
+    if isinstance(v, _dt.date):
+        return {"$date": v.isoformat()}
+    if isinstance(v, decimal.Decimal):
+        return {"$decimal": str(v)}
+    if dataclasses.is_dataclass(v) and not isinstance(v, type):
+        t = type(v)
+        return {"$dataclass": f"{t.__module__}.{t.__qualname__}",
+                "fields": {f.name: _canon(getattr(v, f.name), f"{path}.{f.name}", depth + 1)
+                           for f in dataclasses.fields(v)}}
+    _fail(path, v)
+
+
+def _dumps(x) -> str:
+    return json.dumps(x, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+
+
+def canonical_value(v, path: str = "value") -> str:
+    """Canonical JSON text of one value (scheme p1). Raises UnstableParamError."""
+    return _dumps(_canon(v, path, 0))
+
+
+def canonical_params(params: Mapping) -> str:
+    """Canonical JSON text of a params dict: sorted keys, no spaces, tagged special values.
+
+    This is the text stored in the ledger's ``params`` column and hashed into the cache key.
+    Raises :class:`~honestsweep.errors.UnstableParamError` (naming the param path and type) for a
+    value that has no stable form.
+    """
+    if not isinstance(params, Mapping):
+        raise UnstableParamError(f"params must be a dict, got {type(params).__name__}")
+    out = {}
+    for k, v in params.items():
+        if not isinstance(k, str):
+            _fail(f"{k!r}", k, " used as a param name (names must be str)")
+        out[k] = _canon(v, f"{k!r}", 0)
+    return _dumps(out)

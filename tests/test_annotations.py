@@ -162,7 +162,7 @@ def test_annotate_params_ambiguous_across_code_versions(study):
     study.run(GRID, n_jobs=1, progress=False)
     p = {"lookback": 5, "hold": 1}
     assert study.annotate(p, "current code") in set(study.trials()["cache_key"])
-    study._code_hash = None
+    study._identity = None  # no registered strategy: only the ledger can resolve the params
     with pytest.raises(ValueError, match="cache_key"):
         study.annotate(p, "ambiguous")
 

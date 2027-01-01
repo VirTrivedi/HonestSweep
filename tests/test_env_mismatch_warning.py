@@ -76,7 +76,7 @@ def test_python_mismatch_warns_once_and_flags(tmp_path):
     root = tmp_path / "s"
     _run(root)
     _set(root, "env_python", "3.9")
-    with pytest.warns(UserWarning, match=r"Python 3\.9 -> 3\.\d+.*cache_key.*N can inflate"):
+    with pytest.warns(UserWarning, match=r"Python 3\.9 -> 3\.\d+.*trial identities do not depend"):
         hs.Study("s", data=_data(), root=root)
     with warnings.catch_warnings():  # one-time: a second open in the same process is silent
         warnings.simplefilter("error")

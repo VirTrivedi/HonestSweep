@@ -3,7 +3,7 @@ from __future__ import annotations
 import itertools
 from collections.abc import Iterable, Mapping
 
-from .hashing import canonical_params, check_stable_params
+from .identity.params import canonical_params
 
 
 def _py(v):
@@ -26,11 +26,9 @@ def expand_grid(grid: Mapping[str, Iterable] | list[dict]) -> list[dict]:
         out = [{k: _py(v) for k, v in zip(keys, c)} for c in combos]
     else:
         out = [{k: _py(v) for k, v in p.items()} for p in grid]
-    for p in out:
-        check_stable_params(p)
     seen, uniq = set(), []
     for p in out:
-        s = canonical_params(p)  # the same key cache_key() hashes, so equal configs run once
+        s = canonical_params(p)  # raises UnstableParamError; the text cache_key() hashes, so equal configs run once
         if s not in seen:
             seen.add(s)
             uniq.append(p)

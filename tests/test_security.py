@@ -134,7 +134,7 @@ def test_ledger_rejects_traversal_cache_key(tmp_path):
 
 
 def test_ledger_still_accepts_real_cache_keys(tmp_path):
-    from honestsweep.hashing import cache_key
+    from honestsweep.identity import cache_key
     k = cache_key("c", "d", {"a": 1})
     led = Ledger(tmp_path / "st")
     led.add({"study": "x", "params": "{}", "code_hash": "c", "data_hash": "d", "cache_key": k,

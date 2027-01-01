@@ -60,6 +60,16 @@ CREATE TRIGGER IF NOT EXISTS annotations_no_delete BEFORE DELETE ON annotations
   BEGIN SELECT RAISE(ABORT, 'annotations is append-only'); END;
 """
 
+# Added in 0.3.0: the normalized source of each distinct strategy (code_hash), written once.
+# The strategy's source text lands in the study folder; do not share a ledger you want private.
+SCHEMA_CODE = """
+CREATE TABLE IF NOT EXISTS code_versions (
+  code_hash TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  first_seen TEXT DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
 COLUMNS = ["study", "params", "code_hash", "data_hash", "cache_key", "status", "error", "n_obs",
            "sharpe", "mean", "std", "skew", "kurtosis", "started_at", "finished_at", "duration",
            "honestsweep_version", "python_version", "hostname", "run_id", "grid_pos",
@@ -110,6 +120,7 @@ class Ledger:
                 self.con.execute("PRAGMA journal_mode=WAL")
                 self.con.executescript(SCHEMA)
                 self.con.executescript(SCHEMA_ANNOTATIONS)  # no-op on ledgers that have it
+                self.con.executescript(SCHEMA_CODE)
                 have = {r[1] for r in self.con.execute("PRAGMA table_info(trials)")}
                 if "sweeplab_version" in have and "honestsweep_version" not in have:
                     # ledgers written under the project's working name (sweeplab)
@@ -297,6 +308,21 @@ class Ledger:
         return tuple(self.con.execute(
             "SELECT COUNT(*), COALESCE(MAX(trial_id), 0), "
             "(SELECT COALESCE(SUM(n), 0) FROM external_trials) FROM trials").fetchone())
+
+    def add_code_version(self, code_hash: str, source: str) -> None:
+        """Remember the normalized source of a strategy, once per ``code_hash`` (idempotent)."""
+        if getattr(self, "readonly", False):
+            return
+        with self.con:
+            self.con.execute("INSERT OR IGNORE INTO code_versions (code_hash, source) VALUES (?, ?)",
+                             (code_hash, source))
+
+    def code_versions(self) -> pd.DataFrame:
+        """code_hash, source, first_seen of every strategy version run in this study."""
+        try:
+            return pd.read_sql_query("SELECT code_hash, source, first_seen FROM code_versions ORDER BY rowid", self.con)
+        except (sqlite3.Error, pd.errors.DatabaseError):  # a read-only ledger from before 0.3.0 has no such table
+            return pd.DataFrame(columns=["code_hash", "source", "first_seen"])
 
     def add_external(self, n: int, reason: str) -> int:
         self._writable()

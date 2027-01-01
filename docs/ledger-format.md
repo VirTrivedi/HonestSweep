@@ -3,7 +3,7 @@
 Every study keeps its history in a plain folder: one SQLite file with a row per trial, and one
 Parquet file of per-period returns per successful trial. You can read it with `sqlite3` and
 `pyarrow` or `pandas` without installing honestsweep. This page describes the format as of
-honestsweep 0.2.x (the code on `main`).
+honestsweep 0.3.x (the code on `main`). Ledgers written before 0.3.0 use the old hash format and are not reused by it (see [hash scheme v1](#hash-scheme-v1)).
 
 
 ## Folder layout
@@ -44,7 +44,7 @@ counts toward raw N, so the skip can only make the verdict more conservative.
 
 ## SQLite database
 
-`ledger.sqlite` has three tables and one index.
+`ledger.sqlite` has these tables (the DDL below is the core of them).
 
 ```sql
 CREATE TABLE trials (
@@ -103,10 +103,10 @@ failed configuration.
 | --- | --- | --- |
 | `trial_id` | INTEGER | Primary key, `AUTOINCREMENT`. Strictly increasing, never reused, not even after `reset()`. Row order is insertion order, which for a parallel sweep is completion order. |
 | `study` | TEXT | Study name, repeated on every row. |
-| `params` | TEXT | The configuration as JSON with keys sorted (`json.dumps(..., sort_keys=True)`), for example `{"hold": 5, "lookback": 20}`. Numpy scalars are stored as plain numbers; tuples and sets as lists; other objects as their `repr`. |
-| `code_hash` | TEXT | First 16 hex characters of a SHA-256 of the normalized strategy source (comments, docstrings, whitespace, the function name and decorators are ignored), plus closure values and default arguments, plus any `depends_on` helpers. |
-| `data_hash` | TEXT | First 16 hex characters of a SHA-256 of the data's values and index (and column names for a DataFrame). `none` if the study had no data. |
-| `cache_key` | TEXT | Full 64-character SHA-256 of `code_hash`, `data_hash` and `params`. Names the Parquet file. Indexed by `ix_cache`. |
+| `params` | TEXT | The configuration as canonical JSON (scheme p1, see [hash scheme v1](#hash-scheme-v1)): keys sorted, no spaces, for example `{"hold":5,"lookback":20}`. Numpy scalars are stored as plain numbers, tuples as arrays, and sets, paths, enums, dates and dataclasses as tagged objects such as `{"$set":[1,2]}`. A value with no stable form is refused before the trial runs; nothing is stored as a `repr`. |
+| `code_hash` | TEXT | `v1-` plus 32 hex characters: a SHA-256 of the normalized strategy source (comments, docstrings, whitespace, the function name and decorators are ignored), its closure values and default arguments, the helper functions it calls and the simple module-level constants it reads, plus any `depends_on` functions. Scheme c1. |
+| `data_hash` | TEXT | `v1-` plus 32 hex characters: a SHA-256 of canonical bytes of the data's values, index and column names (scheme d1). `v1-none` if the study had no data. |
+| `cache_key` | TEXT | `v1-` plus the full 64-character SHA-256 of the scheme, `code_hash`, `data_hash` and `params` (67 characters in all). Names the Parquet file. Indexed by `ix_cache`. |
 | `status` | TEXT | `ok` or `failed`. A trial whose returns have zero or undefined volatility is recorded as `failed` with `error = 'zero or undefined volatility'`, and no Parquet file is written. |
 | `error` | TEXT | For `failed` rows, the exception type, message and the last part of the traceback (up to about 500 characters of it). `NULL` for `ok` rows. |
 | `n_obs` | INTEGER | Number of return observations. `NULL` for failed rows with an exception. |
@@ -202,6 +202,19 @@ rows are never modified. Also append-only (update and delete are aborted by trig
 | `note` | TEXT | The note text. |
 | `tags` | TEXT | A JSON list of tag strings, `[]` by default. |
 
+### Table `code_versions`
+
+The normalized source of every strategy version that was run, written once per `code_hash`
+(`INSERT OR IGNORE`). It lets a report or a later tool show what changed between two code
+versions. **The strategy's source text is stored in the study folder**: do not share or commit a
+ledger whose strategy you want private.
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `code_hash` | TEXT | Primary key; the `code_hash` of the `trials` rows it belongs to. |
+| `source` | TEXT | The function's source with comments, docstrings and decorators removed and reformatted by `ast.unparse`; helpers the strategy calls follow, each under a `# name` line. |
+| `first_seen` | TEXT | `CURRENT_TIMESTAMP` (UTC) of the first run that used this version. |
+
 ### Index
 
 | Index | On | Used for |
@@ -235,10 +248,42 @@ copy it there, to merge the log. Anything that writes (`run` on uncached configs
 external trials) raises `PermissionError` naming the ledger. Do not mount a ledger read-only
 while another process is still writing to it.
 
+## Hash scheme v1
+
+Identity strings (`code_hash`, `data_hash`, `cache_key`) are pure functions of *content*: they do
+not depend on the Python minor version, pandas or NumPy version, operating system or process.
+Each carries the scheme version as a prefix (`v1-`), so a future scheme cannot silently merge or
+split trial histories: rows of different schemes never compare equal, and N is the number of
+distinct `(code_hash, params)` pairs, which includes the prefix. Changing any algorithm requires
+a new scheme number; the pinned-digest tests in `tests/identity` fail otherwise.
+
+| Algorithm | Input | Canonical form |
+| --- | --- | --- |
+| **p1** params | a dict | JSON, sorted keys, no spaces, ASCII; floats by shortest round-trip repr with `-0.0` as `0.0`; `NaN`/`inf` as `{"$f":"nan"}`; `1`, `1.0` and `true` stay distinct; tuples as arrays; sets as `{"$set":[...]}` sorted; `Path` as `{"$path": posix string}`; enums, dates, datetimes (UTC), `Decimal`, dataclasses as tagged objects. Anything else raises `UnstableParamError` naming the param path and type. |
+| **c1** code | a function | a canonical walk of the normalized AST (no `ast.dump`, no bytecode), the canonical form of every closure cell, default and keyword default, each helper function it names (recursively), and each simple module-level constant it reads (number, string, bytes, `None` or a tuple of those). A source fragment that does not parse is hashed as whitespace-collapsed text. A captured value with no stable form raises `UnstableCaptureError`. Library functions are recorded by name, not source. |
+| **d1** data | DataFrame, Series, array (or a dict/list of them) | per column and per index level: a type tag and little-endian bytes (int64, float64, datetimes as int64 nanoseconds since the epoch, UTF-8 strings, categoricals as categories plus codes); column names, index names and order included. |
+| cache key | the three ids | `"v1-" + sha256("honestsweep\0v1\0" + code_hash + "\0" + data_hash + "\0" + params).hexdigest()` |
+
+Measured: the c1 digests of a 65-function corpus (plain code, closures, f-strings including nested
+format specs, walrus, `match`, comprehensions, lambdas, decorators, PEP 695 and PEP 701 syntax) are
+identical on CPython 3.11, 3.12 (including 3.12.2, whose parser emits a stray empty f-string chunk
+that c1 ignores) and 3.13; the old `ast.dump` based hash differed for 97-100% of them between
+minors. The d1 digests of the data corpus are identical on pandas 2.3 and 3.1. Python 3.14 is
+covered by the CI matrix running the same pinned digests. Both corpora live in `tests/identity`.
+
+Limits that remain: a strategy whose source cannot be read cannot be hashed
+(`StrategySourceError`); a multi-line lambda is formatting-sensitive; library versions are not
+part of the code hash; data changed in place after the `Study` was built is not seen; a data
+window does not add trials (a diagnostic says so).
+
+**Ledgers from before 0.3.0** hold 16-hex-digit hashes in the old format. They are read as they
+are, but their keys never match new ones, so a study that continues an old ledger reruns every
+configuration and counts it again. Start a new study for 0.3.0.
+
 ## Parquet returns files
 
 Each `ok` trial has one file, `returns/<cache_key>.parquet`, where `<cache_key>` is the full
-64-character `cache_key` from the `trials` row. It is written with
+67-character `cache_key` from the `trials` row (`v1-` and 64 hex digits). It is written with
 `returns.rename("returns").to_frame().to_parquet(path)`, so:
 
 * one data column, named `returns`, of type `double` (float64);
@@ -360,20 +405,20 @@ List the trials (hash columns shortened):
 $ sqlite3 -header -column home/demo/ledger.sqlite \
     "SELECT trial_id, params, status, n_obs, round(sharpe,4) AS sharpe, run_id, grid_pos,
             substr(cache_key,1,10) AS cache_key FROM trials;"
-trial_id  params                        status  n_obs  sharpe   run_id  grid_pos  cache_key
---------  ----------------------------  ------  -----  -------  ------  --------  ----------
-1         {"hold": 1, "lookback": 5}    ok      295    -0.0588  1       0         84869ad170
-2         {"hold": 1, "lookback": 10}   ok      290    -0.0879  1       1         0fcaa6879a
-3         {"hold": 1, "lookback": 20}   ok      280    0.0051   1       2         c437a2dcb0
-4         {"hold": 5, "lookback": 5}    ok      295    0.0442   1       3         d8873805ee
-5         {"hold": 5, "lookback": 10}   ok      290    -0.0378  1       4         918b333177
-6         {"hold": 5, "lookback": 20}   ok      280    0.0987   1       5         b142f1b5d3
-7         {"hold": 99, "lookback": 5}   failed                  1       6         bcfaeb8af9
-8         {"hold": 99, "lookback": 10}  failed                  1       7         1d0105d700
-9         {"hold": 99, "lookback": 20}  failed                  1       8         571e033575
-10        {"hold": 99, "lookback": 5}   failed                  2       6         bcfaeb8af9
-11        {"hold": 99, "lookback": 10}  failed                  2       7         1d0105d700
-12        {"hold": 99, "lookback": 20}  failed                  2       8         571e033575
+trial_id  params                     status  n_obs  sharpe   run_id  grid_pos  cache_key 
+--------  -------------------------  ------  -----  -------  ------  --------  ----------
+1         {"hold":1,"lookback":5}    ok      295    -0.0588  1       0         v1-1d8351b
+2         {"hold":1,"lookback":10}   ok      290    -0.0879  1       1         v1-f430099
+3         {"hold":1,"lookback":20}   ok      280    0.0051   1       2         v1-01fa8bb
+4         {"hold":5,"lookback":5}    ok      295    0.0442   1       3         v1-cf35fd9
+5         {"hold":5,"lookback":10}   ok      290    -0.0378  1       4         v1-304f9a2
+6         {"hold":5,"lookback":20}   ok      280    0.0987   1       5         v1-3c63d64
+7         {"hold":99,"lookback":5}   failed                  1       6         v1-ce861a7
+8         {"hold":99,"lookback":10}  failed                  1       7         v1-16ed937
+9         {"hold":99,"lookback":20}  failed                  1       8         v1-5d22a29
+10        {"hold":99,"lookback":5}   failed                  2       6         v1-ce861a7
+11        {"hold":99,"lookback":10}  failed                  2       7         v1-16ed937
+12        {"hold":99,"lookback":20}  failed                  2       8         v1-5d22a29
 ```
 
 Rows 10 to 12 are the failed configurations retried by the second `run` call (run 2). The first
@@ -401,9 +446,9 @@ Best trials by Sharpe, one row per configuration:
 $ sqlite3 home/demo/ledger.sqlite \
     "SELECT params, round(sharpe,4) FROM trials WHERE status='ok'
      GROUP BY cache_key ORDER BY sharpe DESC LIMIT 3;"
-{"hold": 5, "lookback": 20}|0.0987
-{"hold": 5, "lookback": 5}|0.0442
-{"hold": 1, "lookback": 20}|0.0051
+{"hold":5,"lookback":20}|0.0987
+{"hold":5,"lookback":5}|0.0442
+{"hold":1,"lookback":20}|0.0051
 ```
 
 ### Python with sqlite3, pandas and pyarrow
@@ -461,7 +506,7 @@ The `n_raw` of 9 matches what `Results.honest().n_trials_raw` reports for this s
 
 ### How the examples on this page were produced
 
-Python 3.13, pandas 3.1.2, pyarrow 27.0.0, SQLite 3.45.3, honestsweep 0.1.0 (format unchanged since) in a fresh virtual
+Python 3.13, pandas 3.1.2, pyarrow 27.0.0, SQLite 3.45.3, honestsweep 0.3.0 (development version) in a fresh virtual
 environment. The ledger came from this script (a 300-day random walk, three lookbacks by three
 hold periods, where `hold == 99` always raises, run twice):
 

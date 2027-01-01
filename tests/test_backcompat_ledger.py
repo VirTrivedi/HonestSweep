@@ -44,8 +44,8 @@ def opened(home):
     s = hs.Study.open("legacy")
     ok = s.trials()
     ok = ok[ok.status == "ok"]
-    s._data_hash = ok.iloc[-1]["data_hash"]
-    return s, hs.results.Results(s, int(store.meta(s, "periods_per_year", 252)))
+    return s, hs.results.Results(s, int(store.meta(s, "periods_per_year", 252)),
+                                 data_hash=ok.iloc[-1]["data_hash"])
 
 
 def test_trials_summary(home):
@@ -121,17 +121,14 @@ def test_new_trial_on_top_of_old_ledger(home):
     before = dump(home)
     rng = np.random.default_rng(20240101)
     idx = pd.bdate_range("2020-01-01", periods=300)
-    if not hasattr(idx, "as_unit"):
-        pytest.skip("pandas < 2 has no datetime64[us] index; the 0.1.0 data hash was recorded with [us]")
-    # 0.1.0's ledger was recorded on pandas 3 (datetime64[us] index). The hashed int64 values
-    # differ per unit, so pin the unit to make the hash identical on pandas 2.x too.
-    data = pd.DataFrame({"ret": rng.normal(0, 0.01, 300)}, index=idx.as_unit("us"))
+    data = pd.DataFrame({"ret": rng.normal(0, 0.01, 300)}, index=idx)
     s = hs.Study.open("legacy", data=data)
     s.strategy(_third_version)
     res = s.run({"lookback": [5], "hold": [1]}, n_jobs=1, progress=False)
     assert dump(home)[: len(before)] == before  # old rows untouched
     assert len(s.trials()) == EXP["n_rows"] + 1
     h = res.honest()
-    assert h.n_trials_raw == 16
-    assert res.trials["data_hash"].nunique() == 1  # the seeded data hashes the same as 0.1.0 recorded
-    assert len(res.trials) == 16
+    assert h.n_trials_raw == 16  # the 15 old distinct trials still count toward N
+    # the old rows carry 0.1.0's hashes (no "v1-" prefix), so under hash scheme v1 they are other
+    # trials' cache entries: the current-data view holds only the new trial
+    assert len(res.trials) == 1 and res.trials["data_hash"].iloc[0].startswith("v1-")

@@ -5,11 +5,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from honestsweep.errors import IdentityError
 from honestsweep.grid import expand_grid
-from honestsweep.hashing import cache_key, canonical_params, code_hash, data_hash
+from honestsweep.identity import cache_key, canonical_params, code_id, data_id
 from tests import qa_fixtures as Q
 
-H = code_hash
+H = code_id
 
 
 # ---------------------------------------------------------------- code_hash
@@ -65,7 +66,7 @@ def test_lambda_in_multiline_call():
 
 def test_lambda_single_statement_hashes():
     f = lambda d, a: d["ret"] * a
-    assert len(H(f)) == 16
+    assert H(f).startswith("v1-") and len(H(f)) == 3 + 32
 
 
 def test_lambda_hash_depends_on_assignment_target_name():
@@ -84,66 +85,65 @@ def df():
 
 
 def test_data_hash_same_and_copy(df):
-    assert data_hash(df) == data_hash(df.copy())
+    assert data_id(df) == data_id(df.copy())
 
 
 def test_data_hash_value_change(df):
     d2 = df.copy()
     d2.iloc[1, 1] += 1e-9
-    assert data_hash(d2) != data_hash(df)
+    assert data_id(d2) != data_id(df)
 
 
 def test_data_hash_index_change(df):
-    assert data_hash(df.set_axis([5, 6, 7])) != data_hash(df)
+    assert data_id(df.set_axis([5, 6, 7])) != data_id(df)
 
 
 def test_data_hash_column_order_and_names(df):
-    assert data_hash(df[["b", "a"]]) != data_hash(df)
-    assert data_hash(df.rename(columns={"a": "z"})) != data_hash(df)
+    assert data_id(df[["b", "a"]]) != data_id(df)
+    assert data_id(df.rename(columns={"a": "z"})) != data_id(df)
 
 
 def test_data_hash_series_vs_frame(df):
-    assert data_hash(df["a"]) != data_hash(df[["a"]])
+    assert data_id(df["a"]) != data_id(df[["a"]])
 
 
 def test_data_hash_nan_stable(df):
     d = df.where(df > 1)
-    assert data_hash(d) == data_hash(d.copy())
-    assert data_hash(d) != data_hash(df)
+    assert data_id(d) == data_id(d.copy())
+    assert data_id(d) != data_id(df)
 
 
 def test_data_hash_empty_and_none():
-    assert data_hash(None) == "none"
-    assert data_hash(pd.DataFrame()) != "none"
-    assert isinstance(data_hash(pd.Series(dtype=float)), str)
-    assert data_hash(pd.DataFrame()) != data_hash(pd.Series(dtype=float))
+    assert data_id(None) == "v1-none"
+    assert data_id(pd.DataFrame()) != "none"
+    assert isinstance(data_id(pd.Series(dtype=float)), str)
+    assert data_id(pd.DataFrame()) != data_id(pd.Series(dtype=float))
 
 
 def test_data_hash_ndarray():
     a = np.arange(100000)
-    assert data_hash(a) == data_hash(a.copy())
+    assert data_id(a) == data_id(a.copy())
     b = a.copy()
     b[-1] = 7
-    assert data_hash(a) != data_hash(b)  # repr() truncates big arrays
+    assert data_id(a) != data_id(b)  # repr() truncates big arrays
 
 
 def test_data_hash_ndarray_middle_change_detected():
     a = np.arange(100000)
     b = a.copy()
     b[50000] = -1
-    assert data_hash(a) != data_hash(b)
+    assert data_id(a) != data_id(b)
 
 
 def test_data_hash_unhashable_cells_error():
-    with pytest.raises(TypeError):
-        data_hash(pd.DataFrame({"a": [[1], [2]]}))
+    with pytest.raises(IdentityError, match="cell of type builtins.list"):
+        data_id(pd.DataFrame({"a": [[1], [2]]}))
 
 
-def test_data_hash_index_name_ignored_debatable(df):
+def test_data_hash_index_name_is_part_of_the_hash(df):
     d = df.copy()
     d.index.name = "x"
-    # recorded: ignoring is fine either way, just must not crash
-    data_hash(d)
+    assert data_id(d) != data_id(df)
 
 
 # ---------------------------------------------------------------- grid

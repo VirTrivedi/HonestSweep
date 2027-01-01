@@ -56,7 +56,6 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
         raise UsageError("optuna study must use direction='maximize' (objective is Sharpe)")
     batch = _resolve_batch(n_jobs)
     from ..backends.local import check_timeout
-    from ..hashing import cache_key
     check_timeout(timeout)
     fail = optuna.trial.TrialState.FAIL
     res = None
@@ -76,7 +75,7 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
             # a config proposed twice in one batch is run once; both Optuna trials get its result
             unique: dict[str, tuple[int, dict]] = {}
             for trial, params in asked:
-                k = cache_key(study._code_hash, study._data_hash, params)
+                k = study.trial_key(params).cache_key
                 unique.setdefault(k, (trial.number, params))
             configs = [p for _, p in unique.values()]
             run_id = study.ledger.next_run_id()
@@ -117,8 +116,7 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
 
 
 def _sharpe_for(study, params: dict) -> float | None:
-    from ..hashing import cache_key
-    key = cache_key(study._code_hash, study._data_hash, params)
+    key = study.trial_key(params).cache_key
     r = study.ledger.con.execute(
         "SELECT sharpe FROM trials WHERE cache_key=? AND status='ok' ORDER BY trial_id DESC LIMIT 1",
         (key,)).fetchone()
