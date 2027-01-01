@@ -42,7 +42,15 @@ repository root.
 | `src/honestsweep/stats/cscv.py` | `cscv` and `CSCVResult` (probability of backtest overfitting). |
 | `src/honestsweep/stats/effective_n.py` | `effective_n_clustering`, `effective_n_fallback`, `cluster_representatives`. |
 | `src/honestsweep/stats/__init__.py` | Public re-exports of the statistics functions. |
-| `src/honestsweep/report/__init__.py` | `write_report`: the single-file HTML report. |
+| `src/honestsweep/report/__init__.py` | `write_report`: the single-file HTML report; wires the modules below together. |
+| `src/honestsweep/report/adapter.py` | Turns `Results`/`Honest` into report inputs and derives the verdict style from the numbers. |
+| `src/honestsweep/report/analysis.py` | Report data: trial sampling, cluster ordering and the k x k cluster correlation. |
+| `src/honestsweep/report/build.py` | Assembles the page sections, notes and subtitle. |
+| `src/honestsweep/report/charts.py` | Plotly figures (inlined plotly.js, emitted once). |
+| `src/honestsweep/report/constants.py` | Thresholds and size caps (clusters, trial columns, page size, cell length). |
+| `src/honestsweep/report/panels.py` | The headline, effective-N and MinTRL panels. |
+| `src/honestsweep/report/render.py` | Loads `templates/*.tmpl` and fills them with `string.Template`. |
+| `src/honestsweep/report/tables.py` | The paginated, sortable trial table and the failures-only table. |
 | `src/honestsweep/cli.py` | The `honestsweep` console script (`ls`, `show`, `report`). |
 
 Dependencies point one way: `stats` imports nothing from the rest of the package; `results` and
@@ -197,7 +205,7 @@ Surprising behavior and known limits:
    `sweeplab_version` to `honestsweep_version` example. New columns must be nullable: old rows
    keep NULL, and code that reads them must cope.
 3. Populate it in `Study.run` (the row dict) and, if it should be visible, in the report table
-   columns in `src/honestsweep/report/__init__.py`.
+   columns in `src/honestsweep/report/tables.py`.
 4. Add a test that builds a ledger with the old schema, opens it with the new code, and checks the
    column exists and old rows are intact (see `test_old_ledger_without_run_columns_is_migrated` in
    `tests/test_fixes.py` and the migration tests in `tests/test_optuna_adapter.py`). Never reorder or drop columns.
