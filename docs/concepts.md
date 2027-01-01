@@ -7,10 +7,12 @@ run by the test suite (see [How this page is tested](#how-this-page-is-tested)),
 output is what the current code does.
 
 !!! note "Scope"
-    This page describes honestsweep as released on `main`. The hashing helpers used below
-    (`code_hash`, `data_hash`, `cache_key`, `canonical_params`) live in `honestsweep.hashing`.
-    They are what the engine uses internally; you do not need to call them in normal use, but
-    calling them is the quickest way to see what changes a hash.
+    This page describes honestsweep as released on `main`. The identity helpers used below
+    (`code_id`, `data_id`, `cache_key`, `canonical_params`) live in `honestsweep.identity`; they
+    produce the `code_hash`, `data_hash` and `cache_key` values stored in the ledger. They are what
+    the engine uses internally; you do not need to call them in normal use, but calling them is
+    the quickest way to see what changes a hash. Identity strings are versioned: every one starts
+    with `v1-` (hash scheme 1, see [the ledger format](ledger-format.md#hash-scheme-v1)).
 
 ## The rule
 
@@ -18,6 +20,15 @@ A **trial** is a distinct *(code hash, canonical parameters)* pair. N, as used b
 number of such pairs ever recorded in the study's ledger, **failed ones included**. The data hash
 is part of the *cache key* (so new data reruns everything) but **not** part of the count (more on
 that [below](#different-data-windows)).
+
+In full, a trial is the distinct *(hash scheme, code id, params)* for which evaluation was
+dispatched and an outcome was recorded, whether it succeeded, failed or timed out:
+
+- failed trials count;
+- `1` and `1.0` (and `True`) are different parameter values, so they are different trials;
+- `force=True` reruns a configuration but never adds to N;
+- a different data window does not add trials (a documented limit, with a warning: see
+  [different data windows](#different-data-windows)).
 
 Setup used by every example on this page: a small null-return data set and a one-line strategy.
 
@@ -31,7 +42,7 @@ import numpy as np
 import pandas as pd
 
 from honestsweep import Study
-from honestsweep.hashing import cache_key, canonical_params, code_hash, data_hash
+from honestsweep.identity import cache_key, canonical_params, code_id, data_id, strategy_identity
 
 rng = np.random.default_rng(0)
 idx = pd.bdate_range("2020-01-01", periods=500)
@@ -56,12 +67,15 @@ under `if __name__ == "__main__":`; do the same in your own scripts when you use
 
 ## What goes into `code_hash`
 
-`code_hash(fn, depends_on=None)` is a 16-hex-digit SHA-256 prefix over the **normalized AST** of the
-strategy's source plus its captured closure values and default arguments.
+`code_id(fn, depends_on=None)` is `v1-` plus 32 hex digits of a SHA-256 over the **normalized AST**
+of the strategy's source, its captured closure values and default arguments, the helper functions
+it calls, and the simple module-level constants it reads. The walk does not use `ast.dump` or
+bytecode, so the same source gives the same hash on Python 3.11, 3.12, 3.13 and 3.14.
 
 ### Normalized away: these do not change it
 
-Comments, docstrings, whitespace and layout, decorators, and the function's own name.
+Comments, docstrings, whitespace and layout, the function's own name, and the decorator *text* on
+the strategy (the decorator's own code and the values it closes over are hashed: see below).
 
 <!-- runnable -->
 ```python
@@ -83,9 +97,9 @@ def v1_decorated(data, k):
     return data["ret"].rolling(k).mean().shift(1).fillna(0)
 
 
-h = code_hash(v1)
-print("reformatted/docstring:", code_hash(v1_reformatted) == h)
-print("decorated:", code_hash(v1_decorated) == h)
+h = code_id(v1)
+print("reformatted/docstring:", code_id(v1_reformatted) == h)
+print("decorated:", code_id(v1_decorated) == h)
 ```
 
 <!-- output -->
@@ -114,9 +128,9 @@ def v1_annotated(data, k: int):
     return data["ret"].rolling(k).mean().shift(1).fillna(0)
 
 
-print("0 -> 0.0:", code_hash(v1_float_zero) != h)
-print("k -> n:", code_hash(v1_renamed_arg) != h)
-print("annotation:", code_hash(v1_annotated) != h)
+print("0 -> 0.0:", code_id(v1_float_zero) != h)
+print("k -> n:", code_id(v1_renamed_arg) != h)
+print("annotation:", code_id(v1_annotated) != h)
 ```
 
 <!-- output -->
@@ -147,9 +161,9 @@ def with_other_default(data, k, w=2):
     return data["ret"].rolling(k).mean().shift(1).fillna(0) * w
 
 
-print("make(5) vs make(5):", code_hash(make(5)) == code_hash(make(5)))
-print("make(5) vs make(7):", code_hash(make(5)) == code_hash(make(7)))
-print("w=1 vs w=2 default:", code_hash(with_default) == code_hash(with_other_default))
+print("make(5) vs make(5):", code_id(make(5)) == code_id(make(5)))
+print("make(5) vs make(7):", code_id(make(5)) == code_id(make(7)))
+print("w=1 vs w=2 default:", code_id(with_default) == code_id(with_other_default))
 ```
 
 <!-- output -->
@@ -159,38 +173,76 @@ make(5) vs make(7): False
 w=1 vs w=2 default: False
 ```
 
-The limit: only simple values are hashed (numbers, strings, booleans, `None`, and lists, tuples
-and dicts of those). Anything else, such as a NumPy array or a model object, is skipped because
-its `repr` could differ between processes. A list captured in a closure is covered; the same
-numbers in an array are not:
+Captured NumPy arrays and pandas objects are hashed by **content**. An instance of your own class is
+hashed by its class code and its attributes. Anything that has no stable
+form, such as a lock, a file handle or a random generator, is an **error**, not a silent skip: two
+different captured objects must not count as one trial.
 
 <!-- runnable -->
 ```python
+import threading
+
+from honestsweep.errors import UnstableCaptureError
+
+
 def make_from(w):
     def f(data, k):
         return data["ret"].rolling(k).mean().shift(1).fillna(0) * w[0]
     return f
 
 
-print("list [1,2] vs [1,9]:", code_hash(make_from([1, 2])) == code_hash(make_from([1, 9])))
+class Model:
+    def __init__(self):
+        self.lock = threading.Lock()  # a lock has no stable hash
+
+
+print("list [1,2] vs [1,9]:", code_id(make_from([1, 2])) == code_id(make_from([1, 9])))
 print("array [1,2] vs [1,9]:",
-      code_hash(make_from(np.array([1, 2]))) == code_hash(make_from(np.array([1, 9]))))
+      code_id(make_from(np.array([1, 2]))) == code_id(make_from(np.array([1, 9]))))
+try:
+    code_id(make_from(Model()))
+except UnstableCaptureError as e:
+    print("UnstableCaptureError:", str(e).split(" that has")[0])
+print("excluded by name:", code_id(make_from(Model()), ignore_captures=["w"]).startswith("v1-"))
 ```
 
 <!-- output -->
 ```text
 list [1,2] vs [1,9]: False
-array [1,2] vs [1,9]: True
+array [1,2] vs [1,9]: False
+UnstableCaptureError: strategy 'make_from.<locals>.f' captures closure variable 'w' (a __main__.Model)
+excluded by name: True
 ```
 
-The second line is a blind spot (`True` means "treated as the same code"). See
-[what this does not detect](#what-this-does-not-detect).
+The error message lists the fixes: pass the value as a grid parameter, build it inside the
+strategy, capture plain data instead, or, when the object cannot change the output (a logger, a
+lock), exclude it with `@study.strategy(ignore_captures=["name"])`. The list covers the strategy
+function's own closure variables, defaults and globals only (not those of helpers it calls), and a
+name that matches none of them is an error, so a typo cannot silently leave something hashed.
 
-### Helpers: only if you list them with `depends_on`
+### Helpers and constants the strategy reads are hashed
 
-Functions your strategy calls, and module-level constants it reads, are **not** hashed. Edit a
-helper and `code_hash(strategy)` does not move. List the helper in `depends_on` and its source,
-closure values and defaults are folded into the hash (the order of the list matters).
+Functions your strategy calls by name, at any depth, and module-level constants it reads, are part
+of its hash: edit a helper and `code_id(strategy)` moves. Functions that live in the standard
+library or in site-packages are recorded by name only; their version is not part of the hash.
+
+The line between "library" and "yours" is the file's path. A helper under `site-packages` (a
+regular `pip install`) is recorded by name; the same file reached from a project path or an
+editable install (`pip install -e`) is project code and is hashed by its source. So one helper can
+give different ids in those two setups, and an edit to an installed copy under `site-packages` is
+invisible to the hash. Vendor it into your project, or list it in `depends_on`, if its logic is
+part of the strategy.
+
+A `functools.partial` (captured, a default, a global, or the strategy itself) is its function plus
+its bound arguments. A bound method is its function plus the object it is bound to. A numba
+dispatcher (`@njit`, `@jit`, `@vectorize`: anything with a `py_func`) is transparent: its Python
+source is hashed. A class-based decorator built with `functools.update_wrapper` is its class and
+its attributes, plus the function it wraps. An instance of a project class that is not a
+dataclass, enum or namedtuple is its class code plus its `vars()`, each value hashed as any
+other capture (except `functools.cached_property` values, which are filled in on first use and are neither part of the id nor drift); an attribute with no stable form (a lock, a logger, a pool, a random generator) is
+an `UnstableCaptureError` that names it and prints the `ignore_captures=[...]` to use. Dicts, lists
+and tuples that hold arrays, Series or DataFrames (a `{symbol: df}` of assets) hash those by
+content at the speed of the bare array.
 
 <!-- runnable -->
 ```python
@@ -209,77 +261,177 @@ def uses_helper(data, k):
     return data["ret"].rolling(k).mean().shift(1).fillna(0) + helper(0) * 0
 
 
-before_plain = code_hash(uses_helper)
-before_listed = code_hash(uses_helper, depends_on=[helper])
+before = code_id(uses_helper)
 helper = helper_b  # "edit" the helper
-print("helper edited, not listed:", code_hash(uses_helper) == before_plain)
-print("helper edited, listed in depends_on:",
-      code_hash(uses_helper, depends_on=[helper]) == before_listed)
-```
-
-<!-- output -->
-```text
-helper edited, not listed: True
-helper edited, listed in depends_on: False
-```
-
-`depends_on` is not transitive: if `helper` itself calls `inner`, list `inner` too.
-
-<!-- runnable -->
-```python
-def inner_a(x):
-    return x + 1
-
-
-def inner_b(x):
-    return x + 2
-
-
-inner = inner_a
+print("helper edited:", code_id(uses_helper) == before)
 
 
 def outer(x):
     return inner(x)
 
 
-b1 = code_hash(uses_helper, depends_on=[outer])
-inner = inner_b  # edit the helper's helper
-print("edit one level down, only outer listed:",
-      code_hash(uses_helper, depends_on=[outer]) == b1)
-print("edit one level down, both listed:",
-      code_hash(uses_helper, depends_on=[outer, inner]) == code_hash(
-          uses_helper, depends_on=[outer, inner_a]))
+inner = helper_a
+
+
+def uses_outer(data, k):
+    return data["ret"] * outer(k)
+
+
+b1 = code_id(uses_outer)
+inner = helper_b  # edit the helper's helper
+print("edit one level down:", code_id(uses_outer) == b1)
 ```
 
 <!-- output -->
 ```text
-edit one level down, only outer listed: True
-edit one level down, both listed: False
+helper edited: False
+edit one level down: False
 ```
 
-### Module-level constants are not captured
+What is *not* reachable by name is not seen: a function looked up in a registry, by `getattr`,
+imported dynamically, or reached through an imported module (`signals.compute(d)` records only the
+module name, so edits inside `compute` are invisible). List
+those functions in `depends_on`; their source is then folded in (the order of the
+list matters).
 
-A global the strategy reads is neither a closure cell nor a default, so changing it is invisible
-to the hash. Pass such values as grid parameters or defaults instead.
+<!-- runnable -->
+```python
+REGISTRY = {"a": helper_a, "b": helper_b}
+
+
+def picks(data, k, which="a"):
+    return data["ret"] * REGISTRY[which](k)
+
+
+r1 = code_id(picks)
+r2 = code_id(picks, depends_on=list(REGISTRY.values()))
+REGISTRY["a"] = lambda x: x + 100  # swap a registry entry
+print("registry edited, not listed:", code_id(picks) == r1)
+print("registry edited, listed in depends_on:",
+      code_id(picks, depends_on=list(REGISTRY.values())) == r2)
+```
+
+<!-- output -->
+```text
+registry edited, not listed: True
+registry edited, listed in depends_on: False
+```
+
+### Decorators, classes and module-level values
+
+A decorated strategy is hashed layer by layer: the wrapper a decorator returns (written with
+`functools.wraps` or not) contributes its own source and the values it closes over, so `@cost(1)`
+and `@cost(50)` are different trials even though the strategy's text is identical. Only
+`functools.lru_cache`/`cache` wrappers are ignored. A wrapper from an installed package is hashed
+by name plus what it closes over (`libdec.cost(1)` versus `libdec.cost(50)`); a library decorator
+that does not set `__wrapped__` is indistinguishable from a library function and is recorded by
+name only.
+
+A **project class** the strategy uses (defined in your code, not in the standard library or a
+package) is hashed by the normalized source of its body and methods and of its project base
+classes, and is named without its module: the same script run as `__main__` or imported, or moved
+to another file, keeps its hash. Library classes are recorded by name. Simple class-level
+constants and arrays (`k = 1`) are hashed with the class, an instance of a project dataclass, enum or
+namedtuple carries its class's code with its values, and other public class attributes (a
+`registry = {}`) are reported as uncaptured. Classes and functions generated by `dataclass`,
+`namedtuple` and `NamedTuple` have no source: the class text (fields, defaults and decorator
+arguments) covers them. A class reached as `module.Class` is recorded by name; so is a class whose
+source cannot be read, which is an error unless you exclude it. Two definitions of one class name in
+one file are told apart by `__firstlineno__` (Python 3.13+) or by their methods' line numbers; when
+that is not possible you get an error that asks you to rename one.
+
+A global the strategy reads is hashed when it is a simple constant (a number, string, bytes,
+bool, `None`, or a tuple of those) or an array, Series or DataFrame (by content, as in a closure).
+Other globals are **not** captured: lists, dicts and sets (mutable state: a counter or cache inside
+one would otherwise re-key the strategy on every run), objects, enum members,
+paths, and attributes of a module (`import config; config.WINDOW` records only the module name).
+honestsweep lists the names it read but did not capture in an `identity.uncaptured_global`
+diagnostic (`Honest.diagnostics`, the report, `honestsweep show`), and in
+`StrategyIdentity.uncaptured`. Pass what matters as a grid parameter, a default argument or a
+closure variable.
 
 <!-- runnable -->
 ```python
 SCALE = 1
+BIG = pd.Series([1.0])
 
 
 def reads_global(data, k):
-    return data["ret"].rolling(k).mean().shift(1).fillna(0) * SCALE
+    return data["ret"].rolling(k).mean().shift(1).fillna(0) * SCALE * BIG.iloc[0] * OPTIONS["w"]
 
 
-g1 = code_hash(reads_global)
+OPTIONS = {"w": 1}
+g1 = code_id(reads_global)
 SCALE = 2
-print("global SCALE 1 -> 2:", code_hash(reads_global) == g1)
+g2 = code_id(reads_global)
+print("global SCALE 1 -> 2:", g2 == g1)
+BIG = pd.Series([5.0])
+g3 = code_id(reads_global)
+print("global Series changed:", g3 == g2)
+OPTIONS["w"] = 7
+print("global dict changed:", code_id(reads_global) == g3)
+print("reported as uncaptured:", strategy_identity(reads_global).uncaptured)
 ```
 
 <!-- output -->
 ```text
-global SCALE 1 -> 2: True
+global SCALE 1 -> 2: False
+global Series changed: False
+global dict changed: True
+reported as uncaptured: ('OPTIONS',)
 ```
+
+The third line is a blind spot (`True` means "treated as the same code"), which is why the name is
+reported. See [what this does not detect](#what-this-does-not-detect).
+
+### The source is read once
+
+honestsweep reads each function's source the first time it hashes it and keeps that text for the
+life of the process (the `Study`), re-reading only the values the function captures. Editing the
+`.py` file while a session is running therefore cannot record the old code's returns under the new
+code's hash: restart the process (or re-register the strategy in a new `Study`) to pick up an edit.
+`Study.code_hash` and `Study.trial_key` use the same rule as `run()`, so they agree with what is
+recorded. The bytes of every source file it read are remembered too, and checked again before a
+`run()` writes anything to the ledger. If any of those files changed since it was first read,
+honestsweep raises `StrategySourceError` ("source file ... was edited after import; restart your
+session") rather than store the edited text against code that is still the old one. This is a
+file-content check, not a comparison of compiled code, so it never raises for a file that did not
+change (pytest's assert rewriting, private names, multi-line strings and lambda defaults are all
+fine). An edit made after import but before the first read is caught too: when the module was
+loaded by the plain source loader, the file is compiled again and the running function's code must
+be in the result (a file that was only touched, with the same code, passes); for modules loaded by
+another loader (pytest's assertion rewriting), the module's `.pyc` modification time and size are
+compared instead. Code with no module file (`exec`, notebook cells, zip imports) or no usable
+`.pyc` is not checked this way, and an edit that is undetectable there is the one limit left.
+
+What this check does not see, by design, because a check that can raise on an unedited file is worse
+than a documented miss: an edit to a function's default argument values, to decorators, to
+annotations or to parameter names; edits to the attribute values of a class that has no methods (a
+dataclass, enum or namedtuple: the values and decorator arguments are in the class text, which is
+hashed, but not compared with the imported module); and, on CPython 3.12.0 to 3.12.2, any edit that
+changes only the compiled operations and not the names or constants (`x + G` to `x - G`, `<` to
+`>`, `and` to `or`), because those builds compile some nested f-strings inconsistently, so the
+bytecode is left out of the comparison. Every method of a class that is read is checked, not just
+the first.
+
+Any byte change to a file that was already read raises, even a comment that cannot change
+behaviour. Users of IPython's `autoreload` (or `importlib.reload`) should start a new `Study`
+after a reload: a `Study` that already read the file keeps raising until then.
+
+### State the strategy changes while it runs
+
+The identity is a **snapshot per `run()`**: taken when the run starts and reused by `code_hash`,
+`trial_key` and `results()` until the next explicit `run()`. A strategy that updates something it
+captures (a memoize cache, a counter, a list it appends to) would otherwise get a different id
+after its first run and rerun everything as new trials. The run therefore checks, when it ends,
+that the strategy did not change what it captures; if it did, it returns the results as usual and
+reports an `identity.capture_drift` warning (a Python `UserWarning` and a diagnostic in
+`Honest.diagnostics`) that names the variable and the exact `ignore_captures=[...]` to use. The
+trials are recorded under the snapshot; an exception would hide results that were already paid for.
+Until the variable is excluded, the next `run()` sees a different id and reruns everything. Exclude such state with
+`ignore_captures`: a bare name for the strategy's own variable, `"function.name"` for a helper's
+(for example `ignore_captures=["memoized.cache"]`). Only in-process runs can notice this: a
+strategy run in worker processes updates the worker's copy.
 
 ### Source that cannot be read
 
@@ -291,7 +443,7 @@ source. Registering it fails loudly rather than hashing something meaningless:
 ns = {}
 exec("def f(data, k): return data", ns)
 try:
-    code_hash(ns["f"])
+    code_id(ns["f"])
 except ValueError as e:
     print("ValueError:", str(e).split(" (")[0])
 ```
@@ -303,21 +455,27 @@ ValueError: cannot read the source of strategy 'f'
 
 ## What goes into `data_hash`
 
-`data_hash(data)` hashes the **values, the index and the column names** of a DataFrame or Series
-(via `pandas.util.hash_pandas_object`, then SHA-256). Any change, however small, is a different
-data hash, including dtype, row order, and a shifted index.
+`data_id(data)` hashes the **values, the index and the column names** (and the columns' own name,
+a categorical's `ordered` flag and a date index's frequency) of a DataFrame or Series
+(or an array, or a dict or list of those) from canonical bytes: int64 for integers, float64 for
+floats (with one NaN and `-0.0` equal to `0.0`), nanoseconds since the epoch for datetimes, UTF-8
+for strings. It therefore does not depend on the pandas or NumPy version, or on whether the index
+is `datetime64[ns]` (pandas 2) or `datetime64[us]` (pandas 3). Any real change is a different data
+hash, including a dtype change between integer and float, row order, a shifted index and a
+renamed column. A value with no canonical form (a Python object in an `object` column) is an
+`IdentityError`, never hashed by `repr`.
 
 <!-- runnable -->
 ```python
-d = data_hash(data)
+d = data_id(data)
 nudged = data.copy()
 nudged.iloc[0, 0] += 1e-12
-print("identical copy:", data_hash(data.copy()) == d)
-print("one value nudged by 1e-12:", data_hash(nudged) == d)
-print("column renamed:", data_hash(data.rename(columns={"ret": "r"})) == d)
-print("float32:", data_hash(data.astype("float32")) == d)
-print("rows reversed:", data_hash(data.iloc[::-1]) == d)
-print("index shifted a day:", data_hash(data.set_axis(idx + pd.Timedelta(days=1))) == d)
+print("identical copy:", data_id(data.copy()) == d)
+print("one value nudged by 1e-12:", data_id(nudged) == d)
+print("column renamed:", data_id(data.rename(columns={"ret": "r"})) == d)
+print("float32:", data_id(data.astype("float32")) == d)
+print("rows reversed:", data_id(data.iloc[::-1]) == d)
+print("index shifted a day:", data_id(data.set_axis(idx + pd.Timedelta(days=1))) == d)
 ```
 
 <!-- output -->
@@ -335,9 +493,12 @@ The hash is computed **once, when the `Study` is constructed**. See the in-place
 
 ## Parameters and the cache key
 
-Parameters are canonicalized to JSON with sorted keys before hashing and storing: key order does
-not matter, NumPy scalars become plain Python numbers, tuples and sets become lists. Values that
-JSON cannot express fall back to `repr`. Note that `1` and `1.0` are **different** parameters.
+Parameters are canonicalized to JSON with sorted keys and no spaces before hashing and storing: key
+order does not matter, NumPy scalars become plain Python numbers, tuples become lists, sets are
+sorted, and paths, enum members, dates, `Decimal` and dataclasses get tagged, OS-independent
+forms. `1`, `1.0` and `True` are **different** parameters, so they are different trials. A value
+with no stable form (an arbitrary object, a function, a DataFrame) is **refused** with an
+`UnstableParamError` that names the parameter and its type: there is no `repr` fallback.
 
 <!-- runnable -->
 ```python
@@ -345,21 +506,24 @@ print(canonical_params({"b": 1, "a": np.int64(2)}))
 print("key order irrelevant:", canonical_params({"a": 2, "b": 1}) == canonical_params({"b": 1, "a": 2}))
 print("tuple becomes list:", canonical_params({"a": (1, 2)}))
 print("1 vs 1.0 distinct:", canonical_params({"a": 1}) != canonical_params({"a": 1.0}))
-print("object() uses a memory-address repr:", "0x" in canonical_params({"a": object()}))
+try:
+    canonical_params({"a": object()})
+except ValueError as e:
+    print(type(e).__name__, "-", str(e).split(",")[0])
 ```
 
 <!-- output -->
 ```text
-{"a": 2, "b": 1}
+{"a":2,"b":1}
 key order irrelevant: True
-tuple becomes list: {"a": [1, 2]}
+tuple becomes list: {"a":[1,2]}
 1 vs 1.0 distinct: True
-object() uses a memory-address repr: True
+UnstableParamError - param 'a' has a value of type builtins.object
 ```
 
-The last line is a warning: do not put arbitrary objects in parameters. Their `repr` can change
-from run to run, which defeats the cache and inflates N with phantom trials. Use numbers,
-strings, booleans, `None`, and lists or dicts of those.
+Do not put arbitrary objects in parameters: a model name (a string) is a parameter, a model object
+is not. The same function canonicalizes parameters for the cache key and for de-duplicating the
+grid, and it runs before any trial, so a bad value stops the sweep before it writes anything.
 
 Grids are expanded before any of this: a dict is a Cartesian product, a scalar is a single value,
 and duplicate configurations are removed.
@@ -376,22 +540,24 @@ print(expand_grid({"k": [1, 1, 2], "w": 0.5}))
 [{'k': 1, 'w': 0.5}, {'k': 2, 'w': 0.5}]
 ```
 
-The **cache key** is the SHA-256 of the three parts joined by `|`:
+The **cache key** is `v1-` plus the SHA-256 of the scheme, the code id, the data id and the
+canonical parameters, joined by NUL bytes:
 
 <!-- runnable -->
 ```python
 import hashlib
 
 params = {"k": 5}
-ch, dh = code_hash(v1), data_hash(data)
-manual = hashlib.sha256(f"{ch}|{dh}|{canonical_params(params)}".encode()).hexdigest()
-print("cache_key is sha256(code|data|params):", cache_key(ch, dh, params) == manual)
+ch, dh = code_id(v1), data_id(data)
+manual = "v1-" + hashlib.sha256(
+    f"honestsweep\0v1\0{ch}\0{dh}\0{canonical_params(params)}".encode()).hexdigest()
+print("cache_key is sha256(scheme|code|data|params):", cache_key(ch, dh, params) == manual)
 print("different params, different key:", cache_key(ch, dh, {"k": 6}) != cache_key(ch, dh, params))
 ```
 
 <!-- output -->
 ```text
-cache_key is sha256(code|data|params): True
+cache_key is sha256(scheme|code|data|params): True
 different params, different key: True
 ```
 
@@ -602,6 +768,7 @@ If you want to start over without the trail, nothing stops you; see the next sec
 | Same, but the previous trial `failed` | not an `ok` hit | rerun every time; N unchanged after the first failure |
 | Logic edited (non-normalized change) | new code hash | everything reruns; every config is a new trial |
 | Comment, docstring, whitespace, decorator, function name edited | unchanged | all cache hits |
+| A helper the strategy calls, or a simple module-level constant it reads, edited | new code hash | everything reruns; every config is a new trial |
 | Data changed (any value, index, column, dtype) | new data hash | everything reruns, but N is not increased (see below) |
 | Grid grows | new params only | only the new configurations run and count |
 | `force=True` | ignored for `ok` hits | rerun, new `ok` row appended, stored returns replaced, N unchanged |
@@ -723,8 +890,9 @@ overlapping dates, so see the [FAQ](faq.md) caveat about common indexes.)
 
 ### Strategy variants hidden in config files or the environment
 
-If your strategy reads a YAML/JSON file, an environment variable, or a module-level constant, a
-change there does not change the code hash, so you get stale cache hits and no new trials.
+If your strategy reads a YAML/JSON file, an environment variable, or a module-level object that
+is not a simple constant (a DataFrame, a model), a change there does not change the code hash, so
+you get stale cache hits and no new trials.
 
 <!-- runnable -->
 ```python
@@ -753,7 +921,7 @@ config. Remedies, in order of preference:
 
 1. Make the knob a grid parameter, so it is a recorded trial dimension.
 2. Load the config outside the strategy and pass it in through a closure or default argument;
-   simple values there are hashed.
+   plain values and arrays there are hashed.
 
 <!-- runnable -->
 ```python
@@ -764,7 +932,7 @@ def make_configured(cfg):
 
 
 print("closed-over config 1 vs 2 gives different hashes:",
-      code_hash(make_configured({"scale": 1})) != code_hash(make_configured({"scale": 2})))
+      code_id(make_configured({"scale": 1})) != code_id(make_configured({"scale": 2})))
 ```
 
 <!-- output -->
@@ -778,11 +946,11 @@ numbers moved.
 
 ### Parameters outside the grid
 
-Anything you vary by hand that is not in the grid (a global, an environment variable, a cell you
-re-execute with a different constant) is invisible, for the same reasons as above: globals are
-not hashed (shown earlier), and objects that are not simple values are skipped in closures.
-Remedy: put every degree of freedom in the grid, or in a hashed closure or default argument, and
-list helpers in `depends_on`.
+Anything you vary by hand that is not in the grid is invisible unless the hash can see it. Simple
+module-level constants and the helpers you call are hashed (shown earlier); environment variables,
+files, and globals that are objects are not. Remedy: put every degree of freedom in the grid, or in
+a hashed closure or default argument, and list functions that are reached dynamically in
+`depends_on`.
 
 ### Data changed in place after the Study was created
 
@@ -794,7 +962,7 @@ ledger keeps recording the old hash.
 mutable = data.copy()
 m = Study("mutated", data=mutable)
 mutable.iloc[0, 0] += 1  # in-place edit after construction
-print("study still holds the old data hash:", m._data_hash != data_hash(mutable))
+print("study still holds the old data hash:", m.data_hash != data_id(mutable))
 ```
 
 <!-- output -->
@@ -824,6 +992,20 @@ rows after deleting the folder: 0
 Remedy: commit or archive the ledger folder, and treat it as part of the research record.
 
 ### Other limits
+
+- Reading `os.environ`, files, random number generator state or the network is not seen by the code
+  hash (library calls are recorded by name). Put such values in the grid or a captured variable.
+- Two lambdas on one source line are told apart by their names and constants, not only by the
+  line's text; a multi-line lambda is hashed from whitespace-collapsed text, so reformatting it
+  makes a new id.
+- A date index's frequency is part of the data hash: the same frame reloaded from CSV or parquet
+  loses it and gets a different `data_hash` (a cache miss; N is not affected).
+- `int64` and nullable `Int64` with the same values are different data. A `dateutil` time zone and
+  the same zone by name (`"UTC"`) are different data; `pytz`/`zoneinfo` names are stable.
+- Project dataclasses and enums used as **params** are keyed by their qualified name and field
+  values, not their module: two unrelated `Config` dataclasses with equal fields give the same key.
+- `ignore_captures` on a helper's variable removes that variable from the hash, including a helper
+  function passed in that way: it then hides the helper's logic.
 
 For Optuna, the `space(trial)` call shape and the required `n_trials` are deliberate; see the
 [design notes](guide.md#design-notes).

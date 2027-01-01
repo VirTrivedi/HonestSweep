@@ -1,7 +1,7 @@
-
+import pytest
 
 import honestsweep as hs
-from honestsweep.hashing import code_hash
+from honestsweep.identity import code_id as code_hash
 from tests.helpers import store
 
 
@@ -22,16 +22,24 @@ def test_closure_and_default_values_change_hash():
     assert code_hash(with_default) != code_hash(with_default2)
 
 
-def test_closure_over_unhashable_object_is_stable():
+def test_closure_over_unhashable_object_is_an_error_not_a_silent_null():
+    import threading
+
+    from honestsweep.errors import UnstableCaptureError
+
     class Thing:
-        pass
+        def __init__(self):
+            self.lock = threading.Lock()
 
     def make(obj):
         def f(d, a):
             return d * (1 if obj else 2)
         return f
 
-    assert code_hash(make(Thing())) == code_hash(make(Thing()))  # no per-process addresses
+    # a silent null would make two different captured objects the same trial (under-counting N)
+    with pytest.raises(UnstableCaptureError, match="captures closure variable 'obj'"):
+        code_hash(make(Thing()))
+    assert code_hash(make(Thing()), ignore_captures=["obj"]) == code_hash(make(Thing()), ignore_captures=["obj"])
 
 
 def test_old_ledger_without_run_columns_is_migrated(tmp_path):

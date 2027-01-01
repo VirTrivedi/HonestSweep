@@ -14,7 +14,8 @@ __all__ = [
     "AnalysisError", "BackendUnavailableError", "ExecutionError", "HonestSweepError",
     "IdentityError", "LedgerCorruptError", "LedgerError", "LedgerLostHistoryError",
     "LedgerReadOnlyError", "MissingDataError", "NoSuccessfulTrialsError", "StrategyNotRegisteredError",
-    "StrategySourceError", "StudyNotFoundError", "UnknownTrialError", "UnstableParamError",
+    "StrategySourceError", "StudyNotFoundError", "UnknownTrialError", "UnstableCaptureError",
+    "UnstableParamError",
     "UsageError", "UsageTypeError", "WorkerPoolError", "exit_code_for",
 ]
 
@@ -63,7 +64,11 @@ class StrategySourceError(IdentityError):
 
 
 class UnstableParamError(IdentityError):
-    """A parameter value has no stable canonical form (e.g. a repr with a memory address)."""
+    """A parameter value has no stable canonical form (an arbitrary object, a function ...)."""
+
+
+class UnstableCaptureError(IdentityError):
+    """A value the strategy captures (closure variable, default argument) has no stable hash."""
 
 
 class LedgerError(HonestSweepError, RuntimeError):

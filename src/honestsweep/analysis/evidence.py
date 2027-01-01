@@ -127,6 +127,7 @@ def compute_evidence(snap: Snapshot, S: int = 16, seed: int = 0) -> Evidence:
         diags.append(dg.external_trials(n_ext))
     if snap.env_diagnostic is not None:
         diags.append(snap.env_diagnostic)
+    diags.extend(snap.study_diagnostics)
     if (d := autocorr_diagnostic(ac1, vif)) is not None:
         diags.append(d)
     if (d := dg.data_windows(n_win, n_multi)) is not None:

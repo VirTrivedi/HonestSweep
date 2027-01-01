@@ -18,7 +18,7 @@ from hypothesis import strategies as st
 
 import honestsweep as hs
 from honestsweep.grid import expand_grid
-from honestsweep.hashing import cache_key, canonical_params, code_hash, data_hash
+from honestsweep.identity import cache_key, canonical_params, code_id, data_id
 from tests.helpers import store
 
 FAST = settings(max_examples=40, deadline=None)
@@ -71,17 +71,17 @@ def _load(srcdir, source: str, name: str):
 def test_code_hash_ignores_cosmetics(srcdir, name, doc, c1, c2, blank, k, k2):
     base = _load(srcdir, _render(k=k, k2=k2), "f")
     other = _load(srcdir, _render(name=name, k=k, k2=k2, doc=doc, c1=c1, c2=c2, blank=blank), name)
-    assert code_hash(base) == code_hash(other)
+    assert code_id(base) == code_id(other)
 
 
 @FAST
 @given(k=_const, k2=_const, dk=st.integers(1, 50))
 def test_code_hash_changes_with_logic(srcdir, k, k2, dk):
     base = _load(srcdir, _render(k=k, k2=k2), "f")
-    assert code_hash(base) != code_hash(_load(srcdir, _render(k=k + dk, k2=k2), "f"))
-    assert code_hash(base) != code_hash(_load(srcdir, _render(k=k, k2=k2 + dk), "f"))
+    assert code_id(base) != code_id(_load(srcdir, _render(k=k + dk, k2=k2), "f"))
+    assert code_id(base) != code_id(_load(srcdir, _render(k=k, k2=k2 + dk), "f"))
     op = _render(k=k, k2=k2).replace("return x + ", "return x - ")
-    assert code_hash(base) != code_hash(_load(srcdir, op, "f"))
+    assert code_id(base) != code_id(_load(srcdir, op, "f"))
 
 
 def _make(c):
@@ -93,9 +93,9 @@ def _make(c):
 @FAST
 @given(c=st.integers(-100, 100), d=st.integers(-100, 100))
 def test_code_hash_tracks_closure_values(c, d):
-    assert code_hash(_make(c)) == code_hash(_make(c))
+    assert code_id(_make(c)) == code_id(_make(c))
     if c != d:
-        assert code_hash(_make(c)) != code_hash(_make(d))
+        assert code_id(_make(c)) != code_id(_make(d))
 
 
 def _with_default(v):
@@ -107,7 +107,7 @@ def _with_default(v):
 @FAST
 @given(c=st.integers(-100, 100), d=st.integers(-100, 100))
 def test_code_hash_tracks_defaults(c, d):
-    assert (code_hash(_with_default(c)) == code_hash(_with_default(d))) == (c == d)
+    assert (code_id(_with_default(c)) == code_id(_with_default(d))) == (c == d)
 
 
 def _helper_a(x):
@@ -123,10 +123,10 @@ def _uses_helper(data):
 
 
 def test_code_hash_depends_on_helpers():
-    base = code_hash(_uses_helper, [_helper_a])
-    assert base == code_hash(_uses_helper, [_helper_a])
-    assert base != code_hash(_uses_helper, [_helper_b])
-    assert base != code_hash(_uses_helper)
+    base = code_id(_uses_helper, [_helper_a])
+    assert base == code_id(_uses_helper, [_helper_a])
+    assert base != code_id(_uses_helper, [_helper_b])
+    assert base != code_id(_uses_helper)
 
 
 # ---------------------------------------------------------------- data_hash
@@ -137,38 +137,38 @@ _frames = st.lists(st.floats(-1e6, 1e6, allow_nan=False), min_size=2, max_size=4
 @FAST
 @given(df=_frames)
 def test_data_hash_content_based(df):
-    assert data_hash(df) == data_hash(df.copy())
-    assert data_hash(df) == data_hash(pd.DataFrame(df.to_numpy().copy(), index=df.index.copy(),
+    assert data_id(df) == data_id(df.copy())
+    assert data_id(df) == data_id(pd.DataFrame(df.to_numpy().copy(), index=df.index.copy(),
                                                    columns=list(df.columns)))
-    assert data_hash(df.ret) == data_hash(df.ret.copy())
+    assert data_id(df.ret) == data_id(df.ret.copy())
 
 
 @FAST
 @given(df=_frames, i=st.integers(0, 39), delta=st.floats(0.5, 100))
 def test_data_hash_sensitive_to_value_index_columns_order(df, i, delta):
-    h = data_hash(df)
+    h = data_id(df)
     edited = df.copy()
     edited.iloc[i % len(df), 0] += delta
-    assert data_hash(edited) != h
-    assert data_hash(df.rename(columns={"ret": "other"})) != h
+    assert data_id(edited) != h
+    assert data_id(df.rename(columns={"ret": "other"})) != h
     shifted = df.copy()
     shifted.index = shifted.index + pd.Timedelta(days=1)
-    assert data_hash(shifted) != h
+    assert data_id(shifted) != h
     rev = df.iloc[::-1]
     if not df.equals(rev):
-        assert data_hash(rev) != h
+        assert data_id(rev) != h
 
 
 @FAST
 @given(v=st.lists(st.integers(0, 100), min_size=2, max_size=30))
 def test_data_hash_array_dtype_and_shape(v):
     a = np.array(v, dtype="int64")
-    assert data_hash(a) == data_hash(a.copy())
-    assert data_hash(a) != data_hash(a.astype("int32"))
-    assert data_hash(a) != data_hash(a.astype("float64"))
+    assert data_id(a) == data_id(a.copy())
+    assert data_id(a) == data_id(a.astype("int32"))  # ints are widened to int64: the values are what count
+    assert data_id(a) != data_id(a.astype("float64"))
     if len(v) % 2 == 0:
-        assert data_hash(a) != data_hash(a.reshape(2, -1))
-    assert data_hash(None) == "none"
+        assert data_id(a) != data_id(a.reshape(2, -1))
+    assert data_id(None) == "v1-none"
 
 
 # ---------------------------------------------------------------- cache_key / params
@@ -184,7 +184,7 @@ def test_cache_key_deterministic_and_order_independent(p, data):
     shuffled = {k: p[k] for k in data.draw(st.permutations(keys))}
     assert canonical_params(p) == canonical_params(shuffled)
     assert cache_key("c", "d", p) == cache_key("c", "d", shuffled) == cache_key("c", "d", dict(p))
-    assert len(cache_key("c", "d", p)) == 64
+    assert len(cache_key("c", "d", p)) == 3 + 64
 
 
 @FAST

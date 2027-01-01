@@ -127,47 +127,56 @@ def test_missing_optional_packages(tmp_path, monkeypatch):
             lambda: s.run(lambda t: {"k": 1}, sampler=object(), n_trials=1))
 
 
-def test_stale_global_is_not_hashed():
-    from honestsweep.hashing import code_hash
-    ns1: dict = {}
-    ns2: dict = {}
-    src = "def f(d):\n    return d * SCALE\n"
+def _load(name, src, **globs):
     import linecache
-    for i, (ns, val) in enumerate(((ns1, 1), (ns2, 5))):
-        fname = f"<doc-global-{i}>"
-        linecache.cache[fname] = (len(src), None, src.splitlines(True), fname)
-        ns["SCALE"] = val
-        exec(compile(src, fname, "exec"), ns)
-    assert code_hash(ns1["f"]) == code_hash(ns2["f"])
+    fname = f"<doc-{name}>"
+    linecache.cache[fname] = (len(src), None, src.splitlines(True), fname)
+    ns: dict = dict(globs)
+    exec(compile(src, fname, "exec"), ns)
+    return ns["f"]
 
 
-def test_portability_limits_are_real_and_documented():
-    import pathlib
+def test_simple_constants_are_hashed_but_other_globals_are_not():
+    from honestsweep.identity import code_id
+    src = "def f(d):\n    return d * SCALE * len(REF)\n"
+    a = _load("a", src, SCALE=1, REF=[1])
+    b = _load("b", src, SCALE=5, REF=[1])
+    c = _load("c", src, SCALE=1, REF=[5])
+    assert code_id(a) != code_id(b)      # a simple module-level constant is part of the identity
+    assert code_id(a) == code_id(c)      # a list global is not (documented under "Stale cache")
+    for fragment in ("module-level constants the strategy reads (numbers, strings, tuples)",
+                     "`SCALE = 1` to `SCALE = 5` is a new code version", "REF=[5]"):
+        assert fragment in DOC or fragment.replace("\n", " ") in DOC.replace("\n", " "), fragment
 
-    from honestsweep.hashing import canonical_params, code_hash, data_hash
 
-    for fragment in ("`Path` parameters hash differently on Windows and POSIX",
-                     "Closures hash non-plain captured values as null",
-                     "`datetime64[ns]` and `datetime64[us]` indexes change the data hash",
-                     "WindowsPath('C:/data/x')", "silent cache misses"):
+def test_identity_errors_are_real_and_documented():
+    from honestsweep.errors import IdentityError, UnstableCaptureError, UnstableParamError
+    from honestsweep.identity import canonical_params, code_id, data_id
+
+    for fragment in ("### `UnstableParamError`", "### `UnstableCaptureError`", "### `IdentityError` for the data",
+                     "ignore_captures", "Timestamps outside 1677-2262", "Library versions are not part of the identity"):
         assert fragment in DOC, fragment
-    # Path params hash by repr, which names the concrete class.
-    assert "PosixPath(" in canonical_params({"p": pathlib.Path("/x")}) or "WindowsPath(" in canonical_params(
-        {"p": pathlib.Path("/x")})
-    # Non-plain captured values do not affect the code hash.
+
+    import threading
+
+    class Model:
+        def __init__(self):
+            self.lock = threading.Lock()
+
+    with pytest.raises(UnstableParamError, match="no stable canonical form"):
+        canonical_params({"model": Model()})
+
     def make(o):
         def f(d):
             return d * len(o)
         return f
-    assert code_hash(make(np.zeros(2))) == code_hash(make(np.zeros(3)))
-    assert code_hash(make([1, 2])) != code_hash(make([1, 2, 3]))
-    # The index unit changes the data hash (units need pandas >= 2.0).
-    if not hasattr(pd.DatetimeIndex([]), "as_unit"):
-        pytest.skip("DatetimeIndex.as_unit needs pandas >= 2.0; ns-vs-us part not testable here")
-    idx = pd.bdate_range("2020-01-01", periods=5)
-    ns = pd.DataFrame({"r": range(5)}, index=idx.as_unit("ns"))
-    us = pd.DataFrame({"r": range(5)}, index=idx.as_unit("us"))
-    assert data_hash(ns) != data_hash(us)
+
+    with pytest.raises(UnstableCaptureError, match="has no stable hash"):
+        code_id(make(Model()))
+    with pytest.raises(IdentityError):
+        data_id(pd.DataFrame({"a": [Model()]}))
+    # library functions are recorded by name: same identity, whatever the library version
+    assert code_id(make(np.mean)) == code_id(make(np.mean))
 
 
 @pytest.mark.parametrize("bad", [-5, 0, float("nan"), "252"])

@@ -57,6 +57,7 @@ class Snapshot:
     invalid_rows: int = 0
     invalid_keys: frozenset = frozenset()
     env_diagnostic: Diagnostic | None = None
+    study_diagnostics: tuple = ()  # identity diagnostics of the study's strategy (uncaptured globals, drift)
     _loader: Callable[[str], pd.Series] | None = None
     _returns: dict = field(default_factory=dict, repr=False)
 

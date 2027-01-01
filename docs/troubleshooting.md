@@ -58,7 +58,7 @@ shells.
 
 **Fix.** Define the strategy in a `.py` file (or a notebook cell) as a normal `def`. A single-line
 `lambda` in a file is accepted; a lambda whose source cannot be parsed on its own (for example
-inside a multi-line expression) is hashed from its bytecode instead.
+inside a multi-line expression) is hashed from its whitespace-collapsed text instead.
 
 ### `unknown backend`
 
@@ -200,9 +200,11 @@ N is the number of distinct (code hash, parameters) pairs ever run, failures inc
     growth: 4 ledger rows, 4 distinct trials, 0 failed, 2 code version(s)
     ```
 
-  Comments, docstrings, whitespace, decorators and the function name do not count.
+  Comments, docstrings, whitespace, the text of decorators on the strategy and the function name
+  do not count (a decorator's own code and the values it closes over do).
 - **You added parameter values.** Each new combination is a new trial. Old ones stay cached.
-- **You edited a helper listed in `depends_on`**, or a closure variable or default argument.
+- **You edited a helper the strategy calls** (or one listed in `depends_on`), a module-level
+  constant it reads, or a closure variable or default argument.
 - **Some trials failed.** A failed trial is rerun on the next call, but the pair is counted once.
 - **The data changed.** A new row, a different dtype or index gives new cache keys and everything
   reruns, although `honest()` still counts the whole ledger. See the
@@ -216,49 +218,51 @@ edits are the reason.
 
 ```text
 UserWarning: study 'demo': this ledger was written under a different environment
-(Python 3.12 -> 3.13): code_hash, data_hash and cache_key may differ, so earlier cached trials
-can run again and N can inflate
+(Python 3.12 -> 3.13): trial identities do not depend on these versions, so cached trials are
+reused, but their stored returns were computed under the old environment and a rerun may give
+slightly different numbers
 ```
-
-`code_hash` is built from `ast.dump`, whose text changes between Python minor versions
-(3.11, 3.12 and 3.13 all differ; patch releases usually do not). `data_hash` depends on how
-pandas serializes the data, which can change across a pandas major version. Either one changes
-`cache_key`, so after an upgrade every configuration can miss the cache and run again, and
-the rerun counts as a new `(code_hash, params)` pair, so N can roughly double and the deflated
-Sharpe gets harsher for no real reason.
 
 honestsweep records the Python minor, pandas major, numpy major and its own version in the
 ledger when the study gets its first trial. Opening the study under a different Python minor or
-pandas major gives the warning once per process, and the same text appears in `honest().flags`,
+pandas major gives this warning once per process, and the same text appears in `honest().flags`,
 in the report and as a `warning:` line in `honestsweep show`. Ledgers created before 0.2.0
-record nothing and never warn. Nothing about hashing changed: this is only a warning.
+record nothing and never warn.
 
-What to do: keep running a study under the interpreter and pandas that created it (a pinned
-virtualenv or container), or accept that after the upgrade the old trials are no longer cache
-hits and read N with that in mind. Check `honestsweep show <study>`: the number of code versions
-jumping without any edit is the symptom. To start over deliberately, `reset(confirm=True)`
-re-records the baseline.
+Since 0.3.0 this is information, not a cache problem: `code_hash` (a canonical AST walk),
+`data_hash` (canonical bytes, independent of the datetime unit) and `cache_key` are the same on
+Python 3.11 to 3.14 and on pandas 2 and 3, so an upgrade does not rerun or re-count anything. The
+warning stays because the *returns* already in the ledger were computed by the old libraries: a
+rerun with `force=True` after an upgrade can differ in the last digits, or more if a library
+changed behaviour. Ledgers written by honestsweep before 0.3.0 use an older hash format
+(16-hex-digit hashes, Python-version dependent) and do not match new keys; start a new study.
 
 ### Stale cache after editing a global
 
-The opposite problem: nothing reruns after you edit something the hash does not see. Editing a
-module-level constant that the strategy reads (here `SCALE = 1` changed to `SCALE = 5`) left the
+The opposite problem: nothing reruns after you edit something the hash does not see. Simple
+module-level constants the strategy reads (numbers, strings, tuples) and the helper functions it
+calls **are** hashed: editing `SCALE = 1` to `SCALE = 5` is a new code version and reruns the
+grid, and so does a global array, Series or DataFrame. What is not hashed is any other global: a
+list, dict or set (mutable state), an object, an enum member, a module
+attribute such as `config.WINDOW`, and anything read from files or the environment. The strategy's
+`Honest.diagnostics` then carries an `identity.uncaptured_global` caution naming them. Editing those leaves the
 cache untouched:
 
 ```text
-== SCALE=1
+== REF=[1]
 best sharpe 0.08567360994996215 ledger rows 2
-== SCALE=5
+== REF=[5]
 best sharpe 0.08567360994996215 ledger rows 2
 ```
 
-**Cause.** Only the strategy's source, its closure values and default arguments, and the
-`depends_on` helpers are hashed. Global variables are not.
+**Cause.** Only the strategy's source, its closure values and default arguments, the functions it
+calls, the simple constants it reads and the `depends_on` helpers are hashed.
 
-**Fix.** Pass it as a parameter (`grid={"scale": [5]}`), make it a default argument, or run with
-`force=True` after changing it. A forced rerun replaces the stored result (the latest `ok` row
-wins; the old row stays in the ledger as history) and does not add to N, so the rerun is not
-counted as a new trial. A parameter is the honest way, because it is then recorded and counted.
+**Fix.** Pass it as a parameter (`grid={"scale": [5]}`), make it a default argument or a closure
+variable (plain data and arrays there are hashed), or run with `force=True` after changing it. A
+forced rerun replaces the stored result (the latest `ok` row wins; the old row stays in the
+ledger as history) and does not add to N, so the rerun is not counted as a new trial. A parameter
+is the honest way, because it is then recorded and counted.
 
 ## Numbers look wrong
 
@@ -308,33 +312,60 @@ honestsweep: error: argument cmd: invalid choice: 'bogus' (choose from ls, show,
 honestsweep report: error: the following arguments are required: study
 ```
 
+## Identity errors
+
+### `UnstableParamError`: a parameter value has no stable form
+
+```text
+UnstableParamError: param 'model' has a value of type sklearn.linear_model._base.LinearRegression,
+which has no stable canonical form. Pass plain data instead ...
+```
+
+**Cause.** Parameters are turned into canonical JSON for the cache key. Numbers, strings, bools,
+`None`, lists and tuples, dicts with string keys, sets, paths, enum members, dates, `Decimal` and
+dataclasses of those are accepted; anything else (a model object, a function, a DataFrame) is
+refused rather than hashed by its `repr`, which would differ in every process.
+
+**Fix.** Pass a name (`"ridge"`) and build the object inside the strategy.
+
+### `UnstableCaptureError`: the strategy captures something that cannot be hashed
+
+```text
+UnstableCaptureError: strategy 'make.<locals>.f' captures closure variable 'model' (a
+sklearn.linear_model._base.LinearRegression) that has no stable hash: ... Fix it by (a) passing the
+value as a param ...
+```
+
+**Cause.** A closure variable, default argument or keyword default is part of the code hash. Plain
+data, arrays and DataFrames are hashed by content; an arbitrary object is refused instead of being
+skipped, because two different captured objects would then count as the same trial.
+
+**Fix.** Pass it as a grid parameter (by name), build it inside the strategy, or, if it cannot change
+the output (a logger, a lock), exclude it: `@study.strategy(ignore_captures=["name"])`.
+
+### `IdentityError` for the data
+
+`Study(data=...)` accepts a DataFrame, Series, array, or a dict or list of those. A column that
+holds arbitrary Python objects, or any other type, raises `IdentityError` rather than being hashed
+by `repr`. Convert the column to numbers, strings or categories.
+
 ## Portability limits
 
-These are known and documented, not changed. They matter when a ledger or a study moves between
-machines or library versions.
+These are known and documented. They matter when a ledger or a study moves between machines or
+library versions.
 
-### `Path` parameters hash differently on Windows and POSIX
+### Library versions are not part of the identity
 
-A `pathlib.Path` in a parameter grid is hashed by its `repr`, which is `PosixPath('/data/x')` on
-Linux and macOS and `WindowsPath('C:/data/x')` on Windows. The same grid therefore gets different
-cache keys on the two systems, and a ledger copied between them reruns those configurations.
-Pass the path as a string (`str(path)`) if the ledger must be portable.
+A function the strategy calls from the standard library or site-packages (`np.mean`, a function
+from your installed indicator package) is recorded by name, not by source, and the library
+version is not hashed. Upgrading the library does not re-key or recount your trials, even if its
+behaviour changed. Use `force=True` to recompute after an upgrade you care about.
 
-### Closures hash non-plain captured values as null
+### Timestamps outside 1677-2262
 
-A closure variable or default argument is part of the code hash only if it is a plain value (a
-number, string, bool, `None`, or a list, tuple or dict of those). Anything else, such as a NumPy
-array, a DataFrame or your own object, is hashed as null. Two closures that capture different
-non-plain objects get the same code hash, so the second can be a false cache hit and reuse the
-first one's results. Pass such values as parameters, or list the helper in `depends_on`.
-
-### `datetime64[ns]` and `datetime64[us]` indexes change the data hash
-
-pandas 3 can produce `datetime64[us]` indexes where pandas 2 gives `datetime64[ns]`. The index
-unit is part of `data_hash`, so the same data has a different `data_hash` and `cache_key` under
-the two. Moving a ledger across a pandas major version causes silent cache misses: everything
-reruns, and each configuration is counted again in the ledger. Convert the index to one unit
-(for example `df.index = df.index.as_unit("ns")`) before creating the study to keep hashes stable.
+Datetime columns are hashed as nanoseconds since the epoch. Values outside that range are hashed
+as microseconds instead (still independent of the pandas version); outside the microsecond range
+the data cannot be hashed and `IdentityError` is raised.
 
 ## Not covered
 

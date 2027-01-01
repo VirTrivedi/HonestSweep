@@ -18,10 +18,25 @@ Without `root`, `name` must be a plain folder name.
 ### `Study.open(name, data=None, root=None) -> Study`
 Class method. Reopens an existing study; raises `StudyNotFoundError` (a `FileNotFoundError`) if there is no ledger.
 
-### `Study.strategy(fn=None, *, depends_on=None)`
+### `Study.strategy(fn=None, *, depends_on=None, ignore_captures=None)`
 Decorator (or plain call) that registers the strategy `fn(data, **params) -> pd.Series` and
-computes its code hash. `depends_on` is a list of helper functions whose source is included in
-the hash. Returns the function unchanged.
+computes its code hash at once. The hash covers the normalized source, closure variables, default
+arguments, the functions the strategy calls (recursively) and the simple module-level constants it
+reads. `depends_on` is a list of extra functions, for ones reached dynamically (a registry,
+`getattr`). `ignore_captures` is a list of the strategy's own closure, default or global names left out of
+the hash (a logger, a lock); a name that matches none is an `IdentityError`; `"function.name"` reaches a helper's or decorator's variable. Decorator layers
+(`functools.wraps` wrappers) and project classes are hashed too; see
+[concepts](concepts.md#decorators-classes-and-module-level-values). Raises `StrategySourceError` if the source cannot be read and `UnstableCaptureError` if a
+captured value has no stable hash (see [`honestsweep.identity`](#honestsweepidentity)). Returns
+the function unchanged.
+
+### `Study.code_hash`, `Study.data_hash`, `Study.strategy_source`, `Study.trial_key(params)`
+Read-only identity of the study: `code_hash` is the registered strategy's `v1-...` id (`None`
+before registration), `data_hash` the data's (`None` without data), `strategy_source` its
+normalized source text (also stored in the ledger's `code_versions` table). `trial_key(params)`
+returns the `TrialKey` of one configuration, whose `.cache_key` names its ledger row and returns
+file; it raises `StrategyNotRegisteredError` or `MissingDataError` when either is missing, and
+`UnstableParamError` for a parameter value without a stable form.
 
 ### `Study.run(grid, backend="local", n_jobs=None, periods_per_year=None, force=False, progress=True, timeout=None, ray_address=None, sampler=None, n_trials=None) -> Results`
 
@@ -31,7 +46,7 @@ the hash. Returns the function unchanged.
 | `backend` | `"local"` or `"ray"` |
 | `n_jobs` | worker processes: `None` or `-1` = all CPUs, a positive `N` = N workers, `1` = in-process. `0`, `-2` and other values raise `ValueError`. For Ray, a positive `N` caps in-flight trials and `None`/`-1` mean no cap. With `sampler=`, the batch size of parallel ask-and-tell, and `None` means 1 (sequential) |
 | `periods_per_year` | annualization factor, a finite number > 0 (`ValueError` otherwise); inferred from the index frequency if `None` |
-| `force` | rerun cached configurations (not counted as new trials; the latest result replaces the stored one) |
+| `force` | rerun cached configurations (never adds to N; the latest result replaces the stored one) |
 | `progress` | `None` (default): show the tqdm bar only when stderr is a TTY or notebook; `True`/`False` force it. `HONESTSWEEP_PROGRESS=0/1` applies when `None`. The bar goes to stderr |
 | `timeout` | per-trial limit in seconds; local backend only (also with `sampler=`) |
 | `ray_address` | address of an existing Ray cluster |
@@ -62,7 +77,7 @@ Record that `n` more trials were run elsewhere; they count toward N in `honest()
 Attach a note and optional tags to an existing trial, by `cache_key` or params dict. Stored separately; trial rows are never changed. `Study.annotations()` lists them.
 
 ### `Study.reset(confirm=False)`
-Wipes the trial history. Requires `confirm=True`; logs the event.
+Wipes the trial history and the stored strategy sources (`code_versions`). Requires `confirm=True`; logs the event.
 
 ## `honestsweep.results.Results`
 
@@ -72,6 +87,7 @@ Returned by `Study.run`. A view of the study's trials on the current data.
 |---|---|
 | `trials` | DataFrame of trials deduplicated by cache key, in run order, with `sharpe_annualized` |
 | `all_trials` | the raw ledger |
+| `data_hash` | the data hash whose trials are shown: the study's own, or the value passed as `Results(study, ppy, data_hash=...)` (the CLI passes the latest recorded one) |
 | `ok()` | successful trials only |
 | `returns_matrix()` | T x N DataFrame of the successful trials' returns on their common index |
 | `best()` | dict: `params`, `sharpe`, `sharpe_annualized`, `cache_key`, `trial_id` |
@@ -123,6 +139,23 @@ decided by a `Policy`. `ThresholdPolicyV1` is the only policy and `DEFAULT_POLIC
 `DSR_MIN = 0.95` and `PBO_MAX = 0.5`. `render_verdict` is the one place verdict text is written;
 `n_trials` is the one definition of N. `Evidence.best_params` is a read-only mapping (`thaw` gives a mutable copy); `Honest.best_params` is a plain dict. `Results.honest(S, seed, policy)` caches per policy object, so two different policies never share an entry; changing `Results.ppy` rebuilds the snapshot.
 
+## `honestsweep.identity`
+
+What makes two trials the same trial (hash scheme v1; see [the ledger format](ledger-format.md#hash-scheme-v1)).
+Pure functions, no I/O. Every id is prefixed `v1-`.
+
+| Name | Meaning |
+|---|---|
+| `HASH_SCHEME`, `PREFIX` | the scheme number (1) and the `"v1-"` prefix of every id |
+| `canonical_params(params) -> str` | canonical JSON of a params dict (algorithm p1); raises `UnstableParamError` for a value with no stable form. Used by the cache key and by grid de-duplication |
+| `code_id(fn, depends_on=None, ignore_captures=())` | the `code_hash` of a function (algorithm c1) |
+| `strategy_identity(fn, depends_on=None, ignore_captures=(), *, source_cache=None)` | a `StrategyIdentity` with `.code_id`, the normalized `.source` and `.uncaptured` (globals read but not hashed). Pass the same `source_cache` dict on later calls to keep the source read the first time |
+| `data_id(data)` | the `data_hash` of a DataFrame, Series, array or dict/list of them (algorithm d1); `"v1-none"` for `None`; raises `IdentityError` for an unsupported type |
+| `cache_key(code_id, data_id, params)` | the cache key of one trial; `params` is a dict or its canonical text |
+| `trial_key(code_id, data_id, params) -> TrialKey` | `TrialKey(scheme, code_id, data_id, params_json, cache_key)` |
+| `trial_identity(fn, data, params, *, depends_on=None, ignore_captures=())` | all of the above from scratch, for tooling and tests |
+| `canonical_value(value)` | canonical JSON of one value |
+
 ## `honestsweep.ledger`
 
 Mostly internal; these names are public because they appear in errors and behaviour you can observe.
@@ -132,6 +165,7 @@ Mostly internal; these names are public because they appear in errors and behavi
 | `LedgerError` | `RuntimeError` subclass (also a `HonestSweepError`, see [`honestsweep.errors`](#honestsweeperrors)) raised when the ledger on disk lost history it should have (an empty `trials` table next to `returns/*.parquet` files) or cannot be used (a read-only open refused because a non-empty `-wal` file exists). Import it from `honestsweep.ledger` |
 | `Ledger.readonly` | `True` when the study folder or database is not writable; the ledger is then opened for reading only (SQLite `immutable=1`) and writing raises `LedgerReadOnlyError` (a `PermissionError`) |
 | `Ledger.returns_file_ok(cache_key, n_obs)` | `True` if the Parquet file for `cache_key` exists, has a `returns` column and as many rows as the ledger records; a failing file is re-run by `Study.run` rather than treated as cached |
+| `Ledger.add_code_version(code_hash, source)`, `Ledger.code_versions()` | record (once per `code_hash`) and list the normalized strategy source kept in the `code_versions` table |
 | `Ledger.add(row, returns=None, replace=False)` | records one trial; keeps one `ok` row per `cache_key` unless `replace=True` (used by `force=True`, the latest `ok` row wins) |
 
 ## `honestsweep.errors`
@@ -151,9 +185,10 @@ working; catch the honestsweep class, the builtin base will be dropped.
 | `MissingDataError` | `UsageError`, `RuntimeError` | the call needs `data=...` and the study has none | 2 |
 | `UnknownTrialError` | `UsageError`, `KeyError` | `annotate()` with a cache_key or params that match no trial | 2 |
 | `StudyNotFoundError` | `FileNotFoundError` | `Study.open` of a study that does not exist | 1 |
-| `IdentityError` | `ValueError` | a strategy or params that cannot be hashed stably | 1 |
+| `IdentityError` | `ValueError` | a strategy, params or data that cannot be hashed stably | 1 |
 | `StrategySourceError` | `IdentityError` | the strategy's source cannot be read | 1 |
-| `UnstableParamError` | `IdentityError` | a param value whose repr contains a memory address | 1 |
+| `UnstableParamError` | `IdentityError` | a param value with no stable canonical form (an arbitrary object, a function, a DataFrame), named by path and type | 1 |
+| `UnstableCaptureError` | `IdentityError` | a closure variable or default argument of the strategy that has no stable hash | 1 |
 | `LedgerError` | `RuntimeError` | base of the ledger errors | 1 |
 | `LedgerLostHistoryError` | `LedgerError` | `returns/*.parquet` files exist but the ledger has no rows | 1 |
 | `LedgerReadOnlyError` | `LedgerError`, `PermissionError` | writing to read-only storage, or a read-only open with an unmerged `-wal` file | 1 |
@@ -180,7 +215,7 @@ warning never changes a statistic or the verdict.
 
 | Code | Severity | Meaning | `details` keys |
 |---|---|---|---|
-| `env.mismatch` | warning | the ledger was written under a different Python minor or pandas major; `cache_key` may differ and N can inflate. Warned once per process when the study is opened | `differences` |
+| `env.mismatch` | warning | the ledger was written under a different Python minor or pandas major. Identities do not depend on these, so cached trials are reused, but their stored returns came from the old environment. Warned once per process when the study is opened | `differences` |
 | `keys.invalid_skipped` | warning | ledger rows with an unsafe `cache_key` were left out of the results (they still count toward N). Warned once per key per `Results` | `rows`, `keys` |
 | `windows.multi` | warning | the same trials were run on several data hashes; N does not grow with data windows. Warned once per `Study` object | `n_windows`, `n_pairs` |
 | `autocorr.high` | caution | the best trial's returns are autocorrelated (20-lag VIF above 2), so PSR and DSR are probably overconfident | `lag1`, `vif`, `threshold` |
@@ -190,6 +225,8 @@ warning never changes a statistic or the verdict.
 | `pbo.high` | caution | probability of backtest overfitting above 0.5 | `pbo`, `threshold` |
 | `n.few_trials` | caution | fewer than 20 successful trials, statistics are rough | `n_ok` |
 | `n.external` | info | external trials count toward raw N only | `n` |
+| `identity.uncaptured_global` | caution | the strategy reads module-level names that are not part of its `code_hash` (lists, dicts, sets, objects, project modules): changing them does not make a new trial | `names` |
+| `identity.capture_drift` | warning | the strategy changed something it captures while a run executed (a memoize cache, a counter). The run's trials are recorded and returned, under the identity taken before the run; the next `run()` would see a different identity and rerun everything. The message names the variable and gives the exact `ignore_captures=[...]` | `names`, `ignore_captures` |
 
 | Name | Meaning |
 |---|---|
@@ -198,7 +235,7 @@ warning never changes a statistic or the verdict.
 | `Channel` | collects diagnostics; `emit(d, once=..., scope=..., context=..., stacklevel=2)` also raises a `UserWarning` for a `warning`-severity one, `collect(d)` only records it |
 | `render_warning(d, context="")`, `render_cli(d)` | the Python-warning text and the `honestsweep show` line |
 | `reset_seen()` | forget which once-per-process warnings were already shown |
-| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials` | the builders: the one place each code's message is written |
+| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift` | the builders: the one place each code's message is written |
 
 ## `honestsweep.stats`
 

@@ -19,7 +19,7 @@ PKG = "honestsweep"
 # module (or package prefix) -> layer. Longest prefix wins.
 LAYERS = {
     "honestsweep.errors": 0, "honestsweep.diagnostics": 0,
-    "honestsweep.hashing": 1, "honestsweep.grid": 1, "honestsweep.stats": 1,
+    "honestsweep.identity": 1, "honestsweep.grid": 1, "honestsweep.stats": 1,
     "honestsweep.ledger": 2,
     "honestsweep.backends": 3, "honestsweep.analysis": 3,
     "honestsweep.results": 4,
@@ -29,8 +29,8 @@ LAYERS = {
     "honestsweep": 99,  # the package root (__init__): nothing below may import from it (R5)
 }
 
-# same-layer imports between different packages that the design states (grid builds on hashing)
-SIBLINGS_OK = {("honestsweep.grid", "honestsweep.hashing")}
+# same-layer imports between different packages that the design states (grid builds on identity)
+SIBLINGS_OK = {("honestsweep.grid", "honestsweep.identity.params")}
 
 # (importer, imported) edges that break the layer rule today.
 KNOWN_VIOLATIONS = {
@@ -53,10 +53,7 @@ KNOWN_PRIVATE_IMPORTS = {
 # (file relative to src/honestsweep, attribute) for `obj._attr` on something that is not self/cls,
 # in the modules that must use only the public API of Study and Results (cli, adapters)
 KNOWN_PRIVATE_POKES = {
-    ("cli.py", "_data_hash"),
     ("cli.py", "_autocorrelation"),
-    ("adapters/optuna.py", "_code_hash"),
-    ("adapters/optuna.py", "_data_hash"),
 }
 POKE_CHECKED = ("cli.py", "adapters/optuna.py")
 

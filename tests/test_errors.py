@@ -128,15 +128,27 @@ def test_analysis_and_backend_errors(home):
         s.run({"k": [1]}, periods_per_year=0)
 
 
-def test_identity_errors():
-    from honestsweep.hashing import canonical_params, check_stable_params
+def test_identity_errors(home):
+    import threading
+
+    from honestsweep.identity import canonical_params
 
     class Odd:
-        pass
+        def __init__(self):
+            self.lock = threading.Lock()
 
     with pytest.raises(errors.UnstableParamError):
-        check_stable_params({"x": Odd()})
+        canonical_params({"x": Odd()})
     assert canonical_params({"a": 1})
+
+    def make(o):
+        def f(d):
+            return d * len(o)
+        return f
+
+    with pytest.raises(errors.UnstableCaptureError) as ei:
+        _study(home).strategy(make(Odd()))
+    assert isinstance(ei.value, errors.IdentityError) and "ignore_captures" in str(ei.value)
 
 
 def test_ledger_errors(home):

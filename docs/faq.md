@@ -55,11 +55,12 @@ a script that calls `study.run(...)` at top level without the
 there, the strategy is killing its process (segfault, `os._exit`, out of memory); run with
 `n_jobs=1` to see why.
 
-**Does editing a comment add trials?** No. Comments, docstrings, whitespace, decorators and the
+**Does editing a comment add trials?** No. Comments, docstrings, whitespace, the text of decorators on the strategy and the
 function name are normalized away. Changing a constant or any logic does.
 
-**I changed a helper function, why did N not grow?** Helpers are only hashed if you list them:
-`@study.strategy(depends_on=[helper])`.
+**I changed a helper function, why did N not grow?** Helpers the strategy calls by name are part
+of its hash, so this adds trials. If it did not, the helper is reached dynamically (a registry,
+`getattr`) or is a non-constant global: list it with `@study.strategy(depends_on=[helper])`.
 
 **Why does `honest()` count failed trials?** A configuration that crashed was still something
 you tried and could have fixed and rerun. Dropping failures would let you hide search effort.

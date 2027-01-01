@@ -18,7 +18,13 @@ repository root.
 | `src/honestsweep/diagnostics.py` | `Diagnostic` (code, severity, message, details), `Channel` (collect and emit as Python warnings), and one builder per code. The only place diagnostic text is written. |
 | `src/honestsweep/study.py` | `Study`: strategy registration, `run()` orchestration, `reset()`, periods-per-year inference. The only place trials are turned into ledger rows. |
 | `src/honestsweep/grid.py` | `expand_grid`: Cartesian product of a dict (keys sorted) or an explicit list of dicts, deduplicated. |
-| `src/honestsweep/hashing.py` | `code_hash`, `data_hash`, `canonical_params`, `cache_key`: what counts as "the same trial". |
+| `src/honestsweep/identity/__init__.py` | Hash scheme v1: pure functions with no I/O that decide "the same trial". Re-exports the public names (`HASH_SCHEME`, `canonical_params`, `code_id`, `data_id`, `cache_key`, `trial_identity`, `TrialKey`, `StrategyIdentity`). |
+| `src/honestsweep/identity/scheme.py` | `HASH_SCHEME`, the `v1-` prefix and id lengths. Any algorithm change must bump it. |
+| `src/honestsweep/identity/params.py` | `canonical_params` (algorithm p1): canonical JSON, one function for cache keys and grid de-duplication, no `repr` fallback. |
+| `src/honestsweep/identity/code.py` | `code_id`, `strategy_identity` (algorithm c1): canonical AST walk plus captured values, helper functions, decorator layers, project classes and global constants and data. |
+| `src/honestsweep/identity/_library.py` | What counts as library code (standard library, site-packages) versus project code; project types are named without their module. |
+| `src/honestsweep/identity/data.py` | `data_id` (algorithm d1): canonical column-wise bytes, independent of the pandas version and datetime unit. |
+| `src/honestsweep/identity/keys.py` | `cache_key`, `trial_key`, `trial_identity`, `TrialKey`. |
 | `src/honestsweep/ledger.py` | `Ledger`: SQLite database plus one Parquet file of returns per trial; schema and migrations. |
 | `src/honestsweep/results.py` | `Results`: reads the ledger once into a `Snapshot` (deduplicated, ordered view) and builds `Evidence`, the `Verdict` and the `Honest` view from it. |
 | `src/honestsweep/analysis/__init__.py` | The analysis layer: Snapshot, Evidence, Verdict, Policy, Honest. Pure: no Study, no connection. |
@@ -57,8 +63,8 @@ nothing from the package.) `tests/test_import_rules.py` checks the layer order s
 ## Data flow of `Study.run`
 
 ```text
-Study(name, data)  --> data_hash(data) computed once, in the constructor
-@study.strategy    --> code_hash(fn, depends_on) computed at registration
+Study(name, data)  --> data_id(data) computed once, in the constructor
+@study.strategy    --> strategy_identity(fn, depends_on) computed at registration
         |
 study.run(grid, ...)
         |
@@ -78,21 +84,24 @@ Results.honest()  -> statistics computed from the ledger, cached by ledger signa
 
 Step by step, with the code that does it:
 
-1. **Hashing.** `Study.__init__` computes `data_hash(data)` once (values and index for pandas
-   objects, shape/dtype/bytes for arrays, `repr` otherwise). `strategy()` computes
-   `code_hash`, a 16-hex-digit SHA-256 prefix over the normalized AST of the function
-   (docstrings, comments, whitespace, decorators and the function's own name do not matter) plus
-   its closure cells and default arguments. Values that are not plain JSON-like data
-   (for example a captured object whose `repr` varies) are hashed as `null`. Functions listed in
-   `depends_on=` are hashed in too, in order. If the source cannot be read
-   (`inspect.getsource` fails) a `ValueError` is raised; if the fragment does not parse (a
-   multi-line lambda) it falls back to hashing bytecode. Changing the data after constructing
-   `Study` is not detected: the hash was taken at construction.
+1. **Hashing.** `Study.__init__` computes `data_id(data)` once: canonical bytes of the values, index
+   and column names of pandas objects (datetimes as int64 nanoseconds, so the pandas version and
+   unit do not matter), shape, dtype and bytes for arrays; an unsupported type raises
+   `IdentityError`. `strategy()` computes `strategy_identity`: a `v1-` id over the canonical walk of
+   the function's normalized AST (docstrings, comments, whitespace, decorators and the function's own
+   name do not matter; no bytecode or `ast.dump`, so it is the same on every supported Python), plus
+   its closure cells, default arguments, the helper functions it calls (recursively) and the simple
+   module-level constants it reads. A captured value with no stable form raises
+   `UnstableCaptureError`; `depends_on=` adds functions that are reached dynamically, in order. If
+   the source cannot be read (`inspect.getsource` fails) a `StrategySourceError` is raised; if the
+   fragment does not parse (a multi-line lambda) its whitespace-collapsed text is hashed instead.
+   The normalized source is stored once per `code_hash` in the ledger's `code_versions` table.
+   Changing the data after constructing `Study` is not detected: the hash was taken at construction.
 2. **Grid expansion.** `expand_grid` sorts dict keys, takes the product, converts numpy values
-   to Python values, and drops duplicate configs (by sorted-key JSON). A scalar, string or dict
+   to Python values, and drops duplicate configs (by `canonical_params`, the same text the cache key uses; an unsupported value raises `UnstableParamError` here, before any trial). A scalar, string or dict
    value is a single value, not an iterable of values. The position of each config in the
    expanded list is its `grid_pos`.
-3. **Cache pre-check.** `cache_key = sha256(code_hash | data_hash | canonical_params)`.
+3. **Cache pre-check.** `cache_key = "v1-" + sha256(scheme, code_hash, data_hash, canonical_params)`, computed once per config (`trial_key`).
    A config is skipped when `Ledger.has_ok(key)` is true: an `ok` row exists *and* the Parquet
    file for that key exists. Failed rows never count as cached, so a failing config is retried on
    every run. `force=True` bypasses the check, and the new result replaces the old one on read.

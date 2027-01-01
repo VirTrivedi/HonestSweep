@@ -68,8 +68,11 @@ class Results:
     from that snapshot only.
     """
 
-    def __init__(self, study, periods_per_year: int = 252):
+    def __init__(self, study, periods_per_year: int = 252, data_hash: str | None = None):
         self.study = study
+        # the data identity whose trials to show: default the study's own (the CLI passes the
+        # latest recorded one when it opens a study without data)
+        self._data_hash_arg = data_hash
         self.ppy = check_periods_per_year(periods_per_year)
         self._snap: Snapshot | None = None
         self._snap_sig: tuple | None = None
@@ -77,10 +80,20 @@ class Results:
         self._honest: dict = {}      # (S, seed, policy object) -> Honest
         self._skipped: set = set()   # unsafe cache_keys already warned about
 
+    @property
+    def data_hash(self) -> str | None:
+        return self._data_hash_arg if self._data_hash_arg is not None else self.study.data_hash
+
+    def _study_diagnostics(self) -> tuple:
+        """What the strategy's identity says about itself: globals it reads but does not hash, and
+        state it changed during the last run."""
+        return tuple(d for d in (getattr(self.study, "_identity_diag", None),
+                                 getattr(self.study, "_drift_diag", None)) if d is not None)
+
     # -- the snapshot: the one place the ledger is read -----------------------------------------
     def snapshot(self) -> Snapshot:
         """The current read of the ledger; rebuilt only when the ledger, the data hash or ``ppy`` changed."""
-        sig = (self.study.ledger.signature(), self.study._data_hash, self.ppy)
+        sig = (self.study.ledger.signature(), self.data_hash, self.ppy, self._study_diagnostics())
         if self._snap is None or self._snap_sig != sig:
             self._snap = self._load_snapshot()
             self._snap_sig = sig
@@ -91,7 +104,7 @@ class Results:
     def _load_snapshot(self) -> Snapshot:
         ledger = self.study.ledger
         all_t = ledger.trials()
-        df = all_t[all_t["data_hash"] == self.study._data_hash]
+        df = all_t[all_t["data_hash"] == self.data_hash]
         bad = pd.Series([not (isinstance(k, str) and _SAFE_KEY.fullmatch(k)) for k in df["cache_key"]],
                         index=df.index, dtype=bool)
         invalid_rows = 0
@@ -113,8 +126,8 @@ class Results:
         df = df.reset_index(drop=True)
         df["sharpe_annualized"] = df["sharpe"] * np.sqrt(self.ppy)
         return Snapshot(all_trials=all_t, trials=df, n_external=ledger.external_total(),
-                        ppy=self.ppy, data_hash=self.study._data_hash, invalid_rows=invalid_rows,
-                        invalid_keys=invalid_keys, env_diagnostic=ledger.env_diagnostic(),
+                        ppy=self.ppy, data_hash=self.data_hash, invalid_rows=invalid_rows,
+                        invalid_keys=invalid_keys, env_diagnostic=ledger.env_diagnostic(), study_diagnostics=self._study_diagnostics(),
                         _loader=ledger.load_returns)
 
     # -- data ------------------------------------------------------------------

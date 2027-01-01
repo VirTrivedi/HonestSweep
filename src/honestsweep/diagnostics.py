@@ -23,6 +23,8 @@ dsr.effective_diagnostic info    effective-N DSR passes while raw-N does not (di
 pbo.high                 caution probability of backtest overfitting above 0.5
 n.few_trials             caution fewer than 20 ok trials
 n.external               info    external trials count toward raw N only
+identity.uncaptured_global caution the strategy reads globals that are not part of its code_hash
+identity.capture_drift   warning the strategy changed something it captures while it ran
 ======================== ======= =========================================================
 """
 from __future__ import annotations
@@ -37,6 +39,7 @@ __all__ = [
     "Channel",
     "Diagnostic",
     "autocorr_high",
+    "capture_drift",
     "data_windows",
     "dsr_below_threshold",
     "dsr_effective_diagnostic",
@@ -49,6 +52,7 @@ __all__ = [
     "render_warning",
     "reset_seen",
     "stats_undefined",
+    "uncaptured_globals",
 ]
 
 # code -> (severity, hint appended to the Python-warning text only)
@@ -63,6 +67,8 @@ CODES: dict[str, tuple[str, str | None]] = {
     "pbo.high": ("caution", None),
     "n.few_trials": ("caution", None),
     "n.external": ("info", None),
+    "identity.uncaptured_global": ("caution", None),
+    "identity.capture_drift": ("warning", None),
 }
 
 _SEEN: set = set()  # process-wide dedupe for warnings about things that do not change within a run
@@ -150,8 +156,9 @@ def env_mismatch(diffs: list[str]) -> Diagnostic | None:
         return None
     return _make("env.mismatch",
                  "this ledger was written under a different environment (" + ", ".join(diffs) + "): "
-                 "code_hash, data_hash and cache_key may differ, so earlier cached trials can run "
-                 "again and N can inflate", differences=list(diffs))
+                 "trial identities do not depend on these versions, so cached trials are reused, but "
+                 "their stored returns were computed under the old environment and a rerun may give "
+                 "slightly different numbers", differences=list(diffs))
 
 
 def invalid_keys(n_rows: int, keys: Iterable[str]) -> Diagnostic:
@@ -209,3 +216,27 @@ def few_trials(n_ok: int) -> Diagnostic:
 def external_trials(n: int) -> Diagnostic:
     return _make("n.external", f"{n} external trials count toward raw N only; effective N is "
                  "estimated from locally recorded trials", n=n)
+
+
+def uncaptured_globals(names: Iterable[str]) -> Diagnostic | None:
+    names = sorted(names)
+    if not names:
+        return None
+    return _make("identity.uncaptured_global",
+                 f"the strategy reads module-level {', '.join(repr(n) for n in names)} that "
+                 f"{'is' if len(names) == 1 else 'are'} not part of its code_hash (only numbers, strings, "
+                 "tuples, arrays and DataFrames are): changing them does not make a new trial. Pass them "
+                 "as params, capture them in a closure, or list the function that uses them in depends_on; "
+                 "silence this with ignore_captures if they cannot change the result",
+                 names=names)
+
+
+def capture_drift(names: Iterable[str], specs: Iterable[str]) -> Diagnostic:
+    names, specs = sorted(names), sorted(set(specs))
+    what = ", ".join(repr(n) for n in names) or "a captured value"
+    return _make("identity.capture_drift",
+                 f"the strategy changed something it captures while it ran: {what}. The trials of this run "
+                 "were recorded and are in the results, but under the identity the strategy had before the "
+                 "run; the next run() would see a different one and rerun every config as a new trial "
+                 f"(raw N would grow). Exclude it: @study.strategy(ignore_captures={specs!r})",
+                 names=names, ignore_captures=specs)
