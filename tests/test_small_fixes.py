@@ -15,8 +15,9 @@ from honestsweep.grid import expand_grid
 from honestsweep.hashing import cache_key
 from honestsweep.ledger import Ledger
 from honestsweep.study import resolve_ppy
+from tests.helpers.subprocess import child_env
 
-ENV = {**os.environ, "LOKY_MAX_CPU_COUNT": "2"}
+ENV = {**child_env(), "LOKY_MAX_CPU_COUNT": "2"}
 
 
 def _data(n=120):
