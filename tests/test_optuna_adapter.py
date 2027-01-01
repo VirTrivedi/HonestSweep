@@ -82,7 +82,7 @@ def a_space(lo, hi):
 def test_study_run_no_longer_takes_sampler(tmp_path, data):
     s = mk(tmp_path, data, S.momentum)
     for kw in ({"sampler": new_opt()}, {"n_trials": 3}):
-        with pytest.raises(TypeError, match=r"no longer takes .*run_optuna\(study, optuna_study, space, n_trials"):
+        with pytest.raises(TypeError, match=r"no longer takes .*adapters\.optuna\.run\(study, optuna_study, space, n_trials"):
             s.run(space, progress=False, **kw)
     with pytest.raises(TypeError, match="unexpected keyword argument 'bogus'"):
         s.run({"lookback": [5]}, bogus=1)
@@ -221,14 +221,11 @@ def test_space_keyboard_interrupt_leaves_no_running_trials(tmp_path, data):
 def test_keyboard_interrupt_cleans_optuna_state(tmp_path, data, monkeypatch):
     s = mk(tmp_path, data, S.momentum)
     opt = new_opt()
-    real = hs.Study.run
 
     def boom(self, *a, **k):
-        if k.get("sampler") is None and len(a) and isinstance(a[0], list):
-            raise KeyboardInterrupt
-        return real(self, *a, **k)
+        raise KeyboardInterrupt
 
-    monkeypatch.setattr(hs.Study, "run", boom)
+    monkeypatch.setattr(hs.Study, "run_proposed", boom)
     with pytest.raises(KeyboardInterrupt):
         run_opt(s, space, sampler=opt, n_trials=4, n_jobs=2, progress=False)
     assert len(opt.trials) == 2

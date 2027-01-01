@@ -44,7 +44,6 @@ class Capabilities:
     """What a backend can do, so the driver can reject an unsupported option before running."""
 
     supports_timeout: bool   # can stop a trial that runs past ``timeout``
-    needs_pickling: bool     # ``fn`` and ``data`` are serialized to reach the workers
 
 
 class Backend(Protocol):
@@ -56,10 +55,6 @@ class Backend(Protocol):
 
     name: str
     capabilities: Capabilities
-
-    def max_in_flight(self, n_jobs: int | None, n_tasks: int) -> int:
-        """How many trials can run at once for this ``n_jobs`` (``None``/-1: backend default)."""
-        ...
 
     def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | None = -1,
             timeout: float | None = None) -> Iterator[TrialOutcome]: ...

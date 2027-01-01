@@ -15,10 +15,7 @@ def run_serial(fn: Callable, data, tasks: list[Task]) -> Iterator[TrialOutcome]:
 
 class SerialBackend:
     name = "serial"
-    capabilities = Capabilities(supports_timeout=False, needs_pickling=False)
-
-    def max_in_flight(self, n_jobs: int | None, n_tasks: int) -> int:
-        return 1
+    capabilities = Capabilities(supports_timeout=False)
 
     def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | None = 1,
             timeout: float | None = None) -> Iterator[TrialOutcome]:

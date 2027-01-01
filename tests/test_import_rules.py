@@ -50,9 +50,7 @@ KNOWN_PRIVATE_IMPORTS: set[tuple[str, str, str]] = set()
 
 # (file relative to src/honestsweep, attribute) for `obj._attr` on something that is not self/cls,
 # in the modules that must use only the public API of Study and Results (cli, adapters)
-KNOWN_PRIVATE_POKES = {
-    ("cli.py", "_autocorrelation"),
-}
+KNOWN_PRIVATE_POKES: set[tuple[str, str]] = set()
 POKE_CHECKED = ("cli.py", "adapters/optuna.py")
 
 # module prefix allowed to import each heavy or optional third-party module (R2)

@@ -64,7 +64,10 @@ class Recorder:
                **self._env}
         ret = outcome.returns
         if ret is None:
-            row.update(status="failed", error=outcome.error, failure_kind=FAILURE_KIND[outcome.kind])
+            error, kind = outcome.error, FAILURE_KIND.get(outcome.kind, "infra")
+            if outcome.kind == "ok":  # a backend bug: it claims success but returned nothing
+                error = "backend reported an ok trial without returns"
+            row.update(status="failed", error=error, failure_kind=kind)
             return TrialRecord(row, None)
         sd = float(ret.std(ddof=1)) if len(ret) > 1 else float("nan")
         skew, kurt = moments(ret.values)

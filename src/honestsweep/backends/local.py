@@ -15,10 +15,7 @@ from .serial import run_serial
 
 class LocalBackend:
     name = "local"
-    capabilities = Capabilities(supports_timeout=True, needs_pickling=True)
-
-    def max_in_flight(self, n_jobs: int | None, n_tasks: int) -> int:
-        return max(1, min(resolve_n_jobs(n_jobs), n_tasks))
+    capabilities = Capabilities(supports_timeout=True)
 
     def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | None = -1,
             timeout: float | None = None) -> Iterator[TrialOutcome]:

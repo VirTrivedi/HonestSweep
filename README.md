@@ -39,7 +39,7 @@ if __name__ == "__main__":                  # required in scripts on macOS/Windo
 Put `study.run(...)` under an `if __name__ == "__main__":` guard when you run a script; see
 [why](https://virtrivedi.github.io/HonestSweep/troubleshooting/). Notebooks do not need it.
 
-CLI: `honestsweep ls`, `honestsweep show <study>`, `honestsweep report <study> -o report.html`.
+CLI: `honestsweep ls`, `honestsweep show <study>`, `honestsweep export <study>`, `honestsweep verify <study>`, `honestsweep report <study> -o report.html`.
 
 ![honestsweep report for momentum on a random walk: best Sharpe 1.47 fails deflation](docs/assets/report.png)
 
@@ -67,4 +67,4 @@ version or the OS, so upgrading either does not re-run or re-count trials; see
 
 Optional Ray backend: `backend="ray"` tested on a real single-machine Ray, not yet on a multi-node cluster. Per-trial
 `timeout=` is local-backend only. Optuna adapter:
-`run_optuna(study, optuna_study, space, n_trials=N)` from `honestsweep.adapters.optuna`.
+`run(study, optuna_study, space, n_trials=N)` from `honestsweep.adapters.optuna`.

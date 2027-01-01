@@ -138,7 +138,7 @@ failed configuration.
 | `hostname` | TEXT | `socket.gethostname()` of the parent process. |
 | `run_id` | INTEGER | Sweep number: each `Study.run` call takes the next number from a counter kept in `meta` (1 for a new study). |
 | `grid_pos` | INTEGER | Position of the configuration in that sweep's expanded grid, so run order does not depend on completion order. Position within the batch for trials from the Optuna adapter. |
-| `optuna_trial` | INTEGER | Optuna's trial number, for rows made through `run_optuna(study, optuna_study, space, n_trials)`. `NULL` otherwise. Set when the row is inserted. |
+| `optuna_trial` | INTEGER | Optuna's trial number, for rows made through `honestsweep.adapters.optuna.run(study, optuna_study, space, n_trials)`. `NULL` otherwise. Set when the row is inserted. |
 | `writer_id` | TEXT | A random id of the process-level store that wrote the row (one per opened `Ledger`). With `seq` it identifies a row across ledgers, so two ledgers can be merged without renumbering. |
 | `seq` | INTEGER | The row's number among the rows of its `writer_id`: 1, 2, 3 ... (gaps are possible). |
 | `failure_kind` | TEXT | Why a `failed` row failed: `strategy` (the function raised), `timeout`, `infra` (the worker process died) or `undefined_vol` (zero or undefined volatility). `NULL` for `ok` rows. |

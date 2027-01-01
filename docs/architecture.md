@@ -53,7 +53,7 @@ repository root.
 | `src/honestsweep/recording.py` | `Recorder`: turns each backend `TrialOutcome` into the ledger row (metrics, `failed` status, `failure_kind`) that `Study.run` writes. |
 | `src/honestsweep/ppy.py` | Periods per year: validation, inference from the data index, and the one resolver used by the API and the CLI. |
 | `src/honestsweep/progress.py` | The stderr progress bar: when it shows (`resolve_progress`) and what it counts (`SweepProgress`). |
-| `src/honestsweep/adapters/optuna.py` | `run_optuna`: ask/tell loop that routes each Optuna proposal through `Study.run`. |
+| `src/honestsweep/adapters/optuna.py` | `run`: ask/tell loop that routes each Optuna proposal through `Study.run_proposed`. (`run_optuna` is a deprecated alias.) |
 | `src/honestsweep/adapters/__init__.py` | Docstring only. |
 | `src/honestsweep/stats/core.py` | `sharpe`, `moments`, `psr`, `expected_max_sharpe`, `dsr`, `mintrl`, `running_curve`. |
 | `src/honestsweep/stats/cscv.py` | `cscv` and `CSCVResult` (probability of backtest overfitting). |
@@ -130,7 +130,7 @@ Step by step, with the code that does it:
 5. **Backend dispatch.** `get_backend(backend)` returns a `Backend`: `LocalBackend` for
    `"local"`, `RayBackend` for `"ray"`. Its `run(fn, data, todo, n_jobs=, timeout=)` is a generator
    of `TrialOutcome` in completion order. See [Backends](#backends). (`Study.run(sampler=...)` no
-   longer exists; adaptive search is `run_optuna`, see [Optuna adapter](#optuna-adapter).)
+   longer exists; adaptive search is `honestsweep.adapters.optuna.run`, see [Optuna adapter](#optuna-adapter).)
 6. **Result recording.** `recording.Recorder` builds the row for each outcome and `Study.run` writes it: provenance columns
    (`honestsweep_version`, `python_version`, `hostname`), `run_id`, `grid_pos`, and either
    `status="ok"` with `n_obs, mean, std, sharpe, skew, kurtosis` (std uses `ddof=1`, kurtosis is
@@ -231,7 +231,7 @@ takes `tasks` as `[(index, params)]` and yields a `TrialOutcome(idx, returns, er
 as each trial finishes. `kind` says how it ended: `ok`, `strategy` (the function raised or
 returned something unusable), `timeout`, or `infra` (the worker was lost); `recording` maps it to
 the ledger's `failure_kind` without reading the error text. A backend also declares `Capabilities`
-(`supports_timeout`, `needs_pickling`) and `max_in_flight`. Every backend calls
+(`supports_timeout`). Every backend calls
 `backends.worker.evaluate` for the per-trial work, which converts array-likes to a float
 `Series` and turns an exception, an empty result, NaN or inf into a failed trial with a message.
 
@@ -256,9 +256,9 @@ Strategies and data must be picklable with cloudpickle for any parallel path.
 
 ## Optuna adapter
 
-`run_optuna(study, optuna_study, space, n_trials)` (in `honestsweep.adapters.optuna`) replaces the removed
+`run(study, optuna_study, space, n_trials)` (in `honestsweep.adapters.optuna`) replaces the removed
 `Study.run(space, sampler=..., n_trials=...)`. `space(trial)` returns a params dict. For each of the `n_trials` rounds the adapter calls `ask()`, builds the params,
-runs that one config through the normal `Study.run` (so caching, failure isolation, hashing and
+runs that one config through `Study.run_proposed`, the public seam for optimizer adapters (so caching, failure isolation, hashing and
 ledger writes are shared), passes the Optuna trial numbers into the inserted rows, and `tell`s Optuna
 the stored per-period Sharpe (or FAIL). Limits: the Optuna study must maximize; only the local
 backend with no timeout is allowed; trials run one at a time; a config already in the ledger is
@@ -321,7 +321,7 @@ compute it in `analysis/evidence.py` (`compute_evidence`; keep it `None` when it
 then show it in the `kv` list in `report`. Add known-value tests and a hypothesis property test.
 
 **A new backend.** Write a class in `src/honestsweep/backends/` that satisfies the `Backend`
-protocol: `name`, `capabilities`, `max_in_flight` and a generator `run(fn, data, tasks, *, n_jobs,
+protocol: `name`, `capabilities` and a generator `run(fn, data, tasks, *, n_jobs,
 timeout) -> Iterator[TrialOutcome]`. Call `evaluate` for the per-trial work so failure handling is
 identical, give each outcome the right `kind`, never touch the ledger, and
 clean up in a `finally` (the caller calls `.close()` on the generator when a run is interrupted).

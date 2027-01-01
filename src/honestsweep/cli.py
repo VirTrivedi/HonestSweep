@@ -10,10 +10,11 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .analysis import autocorr_diagnostic, data_window_stats
 from .diagnostics import data_windows, render_cli
 from .errors import HonestSweepError, LedgerError, exit_code_for
 from .ppy import resolve_ppy
-from .results import Results, autocorr_diagnostic, data_window_stats
+from .results import Results
 from .store import DB_NAME, home, is_reset_folder
 from .study import Study
 
@@ -95,6 +96,9 @@ def _main(argv=None) -> int:
     ex.add_argument("study")
     ex.add_argument("--format", choices=["csv", "json"], default="csv")
     ex.add_argument("--out", default=None, help="write to this file (parent dirs are created); default stdout")
+    vf = sub.add_parser("verify", help="check every ledger row against its returns file (exit 1 if any is damaged)")
+    vf.add_argument("study")
+    vf.add_argument("--json", action="store_true", help="print the integrity report as JSON")
     rp = sub.add_parser("report", help="write the self-contained HTML report for a study"); rp.add_argument("study"); rp.add_argument("-o", "--output", default="report.html")
     a = ap.parse_args(argv)
     if a.cmd == "ls":
@@ -108,7 +112,7 @@ def _main(argv=None) -> int:
                 with Study.open(p.parent.name) as st:
                     rows, distinct = st.ledger.count_rows(), st.ledger.count_trials()
             except LedgerError as e:
-                print(f"honestsweep: {e}", file=sys.stderr); rc = 1
+                print(f"honestsweep: {e}", file=sys.stderr); rc = max(rc, exit_code_for(e))
                 continue
             print(f"{p.parent.name}\t{distinct} distinct trials, {rows} ledger rows")
         if not found:
@@ -120,11 +124,33 @@ def _main(argv=None) -> int:
         print(f"honestsweep: {e}", file=sys.stderr); return exit_code_for(e)
     try:
         return _command(a, s)
+    except HonestSweepError as e:  # a ledger or analysis error: one clean line, not a traceback
+        print(f"honestsweep: {e}", file=sys.stderr); return exit_code_for(e)
     finally:
         s.close()
 
 
+def _verify(a, s) -> int:
+    rep = s.ledger.verify()
+    if a.json:
+        doc = {"ok": rep.ok, "checked": rep.checked,
+               "problems": [{"kind": p.kind, "cache_key": p.cache_key, "detail": p.detail} for p in rep.problems],
+               "orphans": rep.orphans, "superseded": rep.superseded}
+        _write_bytes_stdout((_dumps(doc, indent=2) + "\n").encode("utf-8"))
+    else:
+        print(rep)
+        if not rep.ok:
+            print(f"{len(rep.problems)} problem(s) in {rep.checked} returns file(s) checked")
+        # informational only: neither changes the exit status
+        for label, names in (("orphan", rep.orphans), ("superseded", rep.superseded)):
+            if names:
+                print(f"{len(names)} {label} returns file(s) (informational): {', '.join(names)}")
+    return 0 if rep.ok else 1
+
+
 def _command(a, s) -> int:
+    if a.cmd == "verify":
+        return _verify(a, s)
     if a.cmd == "export":
         cols, rows = _ledger_rows(s)
         data = _render_export(cols, rows, a.format).encode("utf-8")
@@ -150,19 +176,20 @@ def _command(a, s) -> int:
         _write_bytes_stdout((_dumps(h.to_dict(), indent=2) + "\n").encode("utf-8"))
         return 0
     if a.cmd == "show":
-        print(f"{a.study}: {len(t)} ledger rows, {t[['code_hash','params']].drop_duplicates().shape[0]} distinct trials, "
+        ok = t[t.status == "ok"]
+        res = Results(s, _ledger_ppy(s), data_hash=ok.iloc[-1]["data_hash"] if not ok.empty else None)
+        n_ext = s.ledger.external_total()
+        print(f"{a.study}: {len(t)} ledger rows, {res.n_trials() - n_ext} distinct trials, "
               f"{(t.status == 'failed').sum()} failed, {t.code_hash.nunique()} code version(s)")
         if (d := s.ledger.env_diagnostic()) is not None:
             print(render_cli(d))
-        n_ext = s.ledger.external_total()
         if n_ext:
             print(f"{n_ext} external trial(s) recorded; they count toward N")
         if (d := data_windows(*data_window_stats(t))) is not None:
             print(render_cli(d))
         print(t.tail(10)[["trial_id", "params", "status", "sharpe"]].to_string(index=False))
-        ok = t[t.status == "ok"]
         if not ok.empty:
-            ac1, vif = Results(s, _ledger_ppy(s), data_hash=ok.iloc[-1]["data_hash"])._autocorrelation()
+            ac1, vif = res.autocorrelation()
             if (d := autocorr_diagnostic(ac1, vif)) is not None:
                 print(render_cli(d))
         return 0

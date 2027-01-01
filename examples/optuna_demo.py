@@ -26,7 +26,7 @@ def space(trial):
 if __name__ == "__main__":
     import optuna
 
-    from honestsweep.adapters.optuna import run_optuna
+    from honestsweep.adapters.optuna import run
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     n_trials = int(os.environ.get("HONESTSWEEP_EXAMPLE_TRIALS", "100"))
@@ -36,6 +36,6 @@ if __name__ == "__main__":
     study = hs.Study("optuna-demo", data=data)
     study.strategy(momentum)
     ostudy = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=1))
-    res = run_optuna(study, ostudy, space, n_trials, progress=False)
+    res = run(study, ostudy, space, n_trials, progress=False)
     print(res.best())
     print(res.honest())

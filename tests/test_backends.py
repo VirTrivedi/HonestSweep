@@ -27,14 +27,10 @@ def test_get_backend_registry():
         assert isinstance(backend.name, str)
 
 
-def test_capabilities_and_max_in_flight():
+def test_capabilities():
     assert get_backend("local").capabilities.supports_timeout
     assert not get_backend("ray").capabilities.supports_timeout
-    assert not SerialBackend().capabilities.needs_pickling
-    assert LocalBackend().max_in_flight(3, 10) == 3 and LocalBackend().max_in_flight(8, 2) == 2
-    assert SerialBackend().max_in_flight(8, 2) == 1
-    ray = get_backend("ray")
-    assert ray.max_in_flight(None, 5) == 5 and ray.max_in_flight(-1, 5) == 5 and ray.max_in_flight(2, 5) == 2
+    assert not SerialBackend().capabilities.supports_timeout
 
 
 def test_outcome_kinds_serial(data):

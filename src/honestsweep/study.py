@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import functools
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Self
+from typing import Any, Self, TypeVar
 
 import numpy as np
 import pandas as pd
@@ -37,6 +38,25 @@ from .progress import SweepProgress, resolve_progress
 from .recording import Recorder
 from .results import Results
 from .store import DB_NAME, Ledger, home
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _reject_removed_keywords(fn: _F) -> _F:
+    """``sampler=`` / ``n_trials=`` left ``Study.run``: raise a TypeError that says where they went.
+
+    A wrapper rather than a ``**kwargs`` catch-all, so ``inspect.signature(Study.run)`` (it follows
+    ``__wrapped__``) and IDEs show only the real parameters. Any other unknown keyword falls
+    through to Python's own TypeError."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        for name in ("sampler", "n_trials"):
+            if name in kwargs:
+                raise TypeError(
+                    f"Study.run() no longer takes {name}=: adaptive search moved out of Study.run. Call "
+                    "honestsweep.adapters.optuna.run(study, optuna_study, space, n_trials, ...) instead.")
+        return fn(*args, **kwargs)
+    return wrapper  # type: ignore[return-value]
 
 
 def _check_name(name: str) -> None:
@@ -276,12 +296,34 @@ class Study:
         return self.ledger.reset()
 
     # -- running ---------------------------------------------------------------
+    @_reject_removed_keywords
     def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
             force: bool = False, progress: bool | None = None, timeout: float | None = None,
-            ray_address: str | None = None, _run_id: int | None = None, _refresh: bool = True,
-            _optuna_trials: dict[str, int] | None = None, **removed) -> Results:
-        if removed:
-            _reject_removed(removed)
+            ray_address: str | None = None) -> Results:
+        return self._run(grid, backend=backend, n_jobs=n_jobs, periods_per_year=periods_per_year, force=force,
+                         progress=progress, timeout=timeout, ray_address=ray_address, new_snapshot=True)
+
+    def run_proposed(self, configs: Sequence[dict], *, n_jobs: int | None = None,
+                     periods_per_year: int | None = None, force: bool = False, progress: bool | None = None,
+                     timeout: float | None = None, optuna_trials: Mapping[str, int] | None = None,
+                     new_snapshot: bool = True) -> Results:
+        """Run an explicit list of configs that an external optimizer proposed (local backend).
+
+        This is the supported entry point for adapters such as ``honestsweep.adapters.optuna.run``;
+        ``run(grid)`` is for grids. Each config goes through the same cache, ledger and failure
+        isolation as ``run``. ``optuna_trials`` maps a config's ``cache_key`` to the Optuna trial
+        number that proposed it; it is stored in the row's ``optuna_trial`` column when the row is
+        inserted. ``new_snapshot=False`` keeps the strategy identity of the previous call instead of
+        re-reading what the strategy captures, and skips the capture-drift check: an adapter that
+        calls this once per batch passes True for the first batch only.
+        """
+        return self._run(list(configs), backend="local", n_jobs=n_jobs, periods_per_year=periods_per_year,
+                         force=force, progress=progress, timeout=timeout, ray_address=None,
+                         optuna_trials=optuna_trials, new_snapshot=new_snapshot)
+
+    def _run(self, grid, *, backend: str, n_jobs: int | None, periods_per_year: int | None, force: bool,
+             progress: bool | None, timeout: float | None, ray_address: str | None,
+             new_snapshot: bool, optuna_trials: Mapping[str, int] | None = None) -> Results:
         progress = resolve_progress(progress)
         resolve_n_jobs(n_jobs)  # reject 0, -2, bool etc. up front, for every backend
         if periods_per_year is not None:
@@ -296,7 +338,7 @@ class Study:
         check_timeout(timeout)
         if timeout is not None and not runner.capabilities.supports_timeout:
             raise UsageError("timeout is only supported by the 'local' backend")
-        if _refresh:
+        if new_snapshot:
             self._refresh_identity()  # one snapshot per explicit run (the Optuna adapter takes it once per call)
         else:
             self._ensure_identity()
@@ -310,12 +352,12 @@ class Study:
         self.ledger.set_meta("periods_per_year", ppy)
         hits = set() if force else self.ledger.has_ok_many(k.cache_key for k in tkeys)
         todo = [(i, p) for i, p in enumerate(configs) if tkeys[i].cache_key not in hits]
-        run_id = _run_id if _run_id is not None else self.ledger.next_run_id()
+        run_id = self.ledger.next_run_id()
         self.ledger.record_env()
         if (msg := self.ledger.env_warning()) and todo:
             self.ledger.log_event(f"run {run_id}: {msg}")
         recorder = Recorder(study=self.name, code_id=ch, data_id=dh, run_id=run_id, version=__version__,
-                            keys=tkeys, optuna_trials=_optuna_trials)
+                            keys=tkeys, optuna_trials=optuna_trials)
         bar = SweepProgress(self.name, len(configs), len(configs) - len(todo), enabled=progress)
         outcomes = None
         try:
@@ -330,18 +372,8 @@ class Study:
             if outcomes is not None:
                 outcomes.close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
-        if _refresh:
+        if new_snapshot:
             self._drift_diag = self._check_no_drift()
             Channel().emit(self._drift_diag, once=self._diag_seen, scope=self.name)
         return Results(self, ppy)
 
-
-def _reject_removed(kwargs: dict) -> None:
-    """``sampler=`` / ``n_trials=`` left ``Study.run``; say where they went. Any other keyword is
-    a plain unexpected-argument TypeError."""
-    name = next(iter(kwargs))
-    if name in ("sampler", "n_trials"):
-        raise TypeError(
-            f"Study.run() no longer takes {name}=: adaptive search moved out of Study.run. Call "
-            "honestsweep.adapters.optuna.run_optuna(study, optuna_study, space, n_trials, ...) instead.")
-    raise TypeError(f"Study.run() got an unexpected keyword argument {name!r}")
