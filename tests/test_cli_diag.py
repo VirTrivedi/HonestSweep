@@ -25,6 +25,8 @@ def test_run_cli_hang_reports_thread_dump(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX abort")
+@pytest.mark.skipif(sys.platform == "darwin",
+                    reason="deliberate os.abort() triggers the macOS crash reporter dialog; covered on Linux CI")
 def test_run_cli_abort_dumps_stack(tmp_path):
     boot = "import os\ndef boom(): os.abort()\nboom()\n"
     r = run_cli([], dict(os.environ, HONESTSWEEP_HOME=str(tmp_path)), timeout=30, _boot=boot)
