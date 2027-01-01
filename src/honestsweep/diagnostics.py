@@ -186,7 +186,7 @@ def stats_undefined() -> Diagnostic:
                  "returns contain non-finite values or degenerate statistics")
 
 
-def dsr_below_threshold(dsr: float, n: int, threshold: float = 0.95) -> Diagnostic:
+def dsr_below_threshold(dsr: float, n: int, threshold: float) -> Diagnostic:
     return _make("dsr.below_threshold", f"deflated Sharpe probability {dsr:.2f} < {threshold:g} at N={n}",
                  dsr=dsr, n=n, threshold=threshold)
 
@@ -197,7 +197,7 @@ def dsr_effective_diagnostic(dsr_eff: float) -> Diagnostic:
                  "(it can pass pure noise); the verdict uses the raw-N figure", dsr_effective_n=dsr_eff)
 
 
-def pbo_high(pbo: float, threshold: float = 0.5) -> Diagnostic:
+def pbo_high(pbo: float, threshold: float) -> Diagnostic:
     return _make("pbo.high", f"probability of backtest overfitting {pbo:.2f} > {threshold:g}",
                  pbo=pbo, threshold=threshold)
 

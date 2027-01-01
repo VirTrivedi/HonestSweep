@@ -97,6 +97,12 @@ statement is about the code in `honestsweep.stats`.) When the returns of the bes
 positively autocorrelated, the true standard error of its Sharpe is larger than the formula says,
 so PSR and DSR are overconfident and the verdict can say `survives deflation` too often.
 
+The standard error is the `SharpeSE` extension point (`honestsweep.stats.SharpeSE`; `psr` and `dsr`
+take an `se_model=` argument). 0.3.0 ships only the iid model, `IIDSharpeSE`, the formula above, and
+the verdict always uses it. An autocorrelation-aware model is future work and will not be offered
+until it is validated against a published example. `Evidence` reports the autocorrelation measure
+(lag-1 and the 20-lag VIF) as a diagnostic.
+
 honestsweep does **not** adjust any statistic for this. It measures the problem on the best
 trial's returns and warns:
 

@@ -3,6 +3,8 @@
 All Sharpe ratios here are per-period (not annualized). No Study dependency.
 """
 from .core import (
+    IIDSharpeSE,
+    SharpeSE,
     autocorr_vif,
     dsr,
     expected_max_sharpe,
@@ -22,6 +24,8 @@ from .effective_n import (
 
 __all__ = [
     "CSCVResult",
+    "IIDSharpeSE",
+    "SharpeSE",
     "autocorr_vif",
     "cluster_representatives",
     "cscv",
