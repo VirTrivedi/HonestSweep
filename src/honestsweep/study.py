@@ -16,6 +16,7 @@ from tqdm.auto import tqdm
 from . import __version__
 from . import diagnostics as dg
 from .backends.local import check_timeout, run_local
+from .backends.njobs import resolve_n_jobs
 from .diagnostics import Channel
 from .errors import (
     MissingDataError,
@@ -79,6 +80,15 @@ def _infer_ppy(idx) -> int:
         days = (idx[-1] - idx[0]).days or 1
         return max(1, round((len(idx) - 1) / days * 365.25))
     return 252
+
+
+def resolve_ppy(ledger, data):
+    """The annualization factor for a study: the value recorded in the ledger meta, else inferred
+    from the data index (252 when there is no data). The one resolver for the API and the CLI."""
+    ppy = periods_per_year_from_meta(ledger.get_meta("periods_per_year"), None)
+    if ppy is None:
+        ppy = _infer_ppy(data.index if hasattr(data, "index") else None)
+    return ppy
 
 
 def _check_name(name: str) -> None:
@@ -217,11 +227,8 @@ class Study:
         cached = t[(t["code_hash"] == self._code_hash) & (t["data_hash"] == self._data_hash)
                    & (t["status"] == "ok")]
         if cached.empty:
-            raise UsageError("nothing cached for this strategy and data: call study.run(grid) first")
-        ppy = periods_per_year_from_meta(self.ledger.get_meta("periods_per_year"), None)
-        if ppy is None:
-            ppy = _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
-        return Results(self, ppy)
+            raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
+        return Results(self, resolve_ppy(self.ledger, self.data))
 
     def honest(self, S: int = 16, seed: int = 0):
         """Shortcut for ``study.results().honest(S, seed)``."""
@@ -245,6 +252,7 @@ class Study:
             ray_address: str | None = None, sampler=None, n_trials: int | None = None,
             _run_id: int | None = None) -> Results:
         progress = _resolve_progress(progress)
+        resolve_n_jobs(n_jobs)  # reject 0, -2, bool etc. up front, for every backend
         if periods_per_year is not None:
             periods_per_year = check_periods_per_year(periods_per_year)
         if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
@@ -269,6 +277,10 @@ class Study:
             raise UsageError("timeout is only supported by the 'local' backend")
         ch, dh = self._code_hash, self._data_hash
         configs = expand_grid(grid)
+        # record it now, so a sweep that is interrupted still leaves the factor it was run with
+        ppy = periods_per_year if periods_per_year is not None else _infer_ppy(
+            self.data.index if hasattr(self.data, "index") else None)
+        self.ledger.set_meta("periods_per_year", ppy)
         todo, cached = [], 0
         for i, p in enumerate(configs):
             key = cache_key(ch, dh, p)
@@ -328,6 +340,4 @@ class Study:
             if results is not None:
                 results.close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
-        ppy = periods_per_year if periods_per_year is not None else _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
-        self.ledger.set_meta("periods_per_year", ppy)
         return Results(self, ppy)

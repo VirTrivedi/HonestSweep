@@ -36,13 +36,14 @@ A fourth flag, `effective-N deflated Sharpe probability 0.98 is a diagnostic onl
 noise); the verdict uses the raw-N figure`, appears when the effective-N DSR is at least 0.95 but the
 raw-N DSR is below it, so the two disagree in the flattering direction.
 
-The third flag appears when fewer than 20 trials succeeded, and the last one when the same trials ran on more than one data hash. The 0.95 and 0.5 cut-offs are
+The third flag appears when fewer than 20 trials succeeded (successful ones only; failed trials do not count towards the 20), and the last one when the same trials ran on more than one data hash. The 0.95 and 0.5 cut-offs are
 conventions built into the code: 0.95 corresponds to the 5 percent level described in
 [How the statistics work](statistics.md#deflated-sharpe-ratio-dsr-and-sr0), and 0.5 is the point
 where the in-sample winner is as likely to land below the out-of-sample median as above it. They
 are not calibrated to your problem.
 
-The full object also carries these fields (`res.honest().to_dict()`):
+The full object also carries these fields (`res.honest().to_dict()`; meanings and types are in
+the [API reference](api.md#honestsweepresultshonest)):
 
 ```text
 best_sharpe_ann
@@ -74,7 +75,7 @@ chose this backtest out of many. It is nearly always the most flattering number 
 
 **DSR (`dsr_raw_n`, `dsr_effective_n`).** `dsr_raw_n` is the number the verdict uses.
 `dsr_effective_n` is a **diagnostic that can pass pure noise**: in the repository's null
-calibration (`benchmarks/results/null_calibration_reps300.md`), on grids of 250 independent noise
+calibration (`benchmarks/research/results/null_calibration_reps300.md`), on grids of 250 independent noise
 trials the clustering collapsed the effective N to about 2 and the effective-N DSR exceeded 0.95
 in 85 to 99 percent of sweeps, while the raw-N DSR never did. Do not treat a high effective-N DSR
 as evidence of skill. The PSR against a bar that rises with the number of
@@ -222,7 +223,7 @@ detect lookahead, survivorship, costs, or selection done outside the study.
   verdict. Typical causes are a rolling mean of the P&L, overlapping holding periods, stale or
   illiquid prices and smoothed marks. On a simulated null grid whose P&L was smoothed with a
   rolling mean, 20 percent of sweeps said `survives deflation`
-  (`benchmarks/results/correlated_grid_fp_reps200.md`); treat a flagged `survives deflation` as
+  (`benchmarks/research/results/correlated_grid_fp_reps200.md`); treat a flagged `survives deflation` as
   unreliable.
 - **DSR's SR0.** It uses the variance of the trial Sharpes and an approximation to the expected
   maximum of N normal draws. It assumes that the trials' Sharpes behave like draws from one

@@ -2,8 +2,8 @@
 
 Not collected by pytest. Run from the repo root:
 
-    python benchmarks/null_calibration.py --reps 300 --workers 3
-    python benchmarks/null_calibration.py --reps 20 --quick          # smoke test
+    python benchmarks/research/null_calibration.py --reps 300 --workers 3
+    python benchmarks/research/null_calibration.py --reps 20 --quick          # smoke test
 
 Every simulated sweep is pure i.i.d. Gaussian noise (zero true Sharpe for every trial), so any
 "positive" outcome is a false positive. The statistics are computed with the same stats

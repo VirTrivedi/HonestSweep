@@ -1,7 +1,5 @@
 import json
 import os
-import subprocess
-import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -13,21 +11,11 @@ import honestsweep as hs
 from honestsweep.study import _infer_ppy
 from tests import qa_fixtures as Q
 from tests.cli_diag import run_cli
+from tests.helpers.study import mk, run
+from tests.helpers.subprocess import run_py
 
 REPO = Path(__file__).resolve().parents[1]
 ENV = {**os.environ, "PYTHONPATH": str(REPO), "LOKY_MAX_CPU_COUNT": "2"}
-
-
-def mk(tmp_path, data, fn, name="t"):
-    s = hs.Study(name, data=data, root=tmp_path / name)
-    s.strategy(fn)
-    return s
-
-
-def run(s, grid, **kw):
-    kw.setdefault("n_jobs", 1)
-    kw.setdefault("progress", False)
-    return s.run(grid, **kw)
 
 
 class Tags(HTMLParser):
@@ -276,8 +264,7 @@ if __name__ == "__main__":
     s.strategy(Q.{fn_name})
     s.run({{"a": {grid}}}, n_jobs=1, progress=False)
 """
-    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
-                          env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(home.parent))
+    return run_py("-c", code, env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=home.parent)
 
 
 def test_cli_empty_home(tmp_path):
@@ -309,7 +296,7 @@ def test_cli_populated(tmp_path):
     p = populate(home)
     assert p.returncode == 0, p.stderr[-800:]
     ls = cli(["ls"], home)
-    assert ls.stdout.strip() == "demo\t4 trials"
+    assert ls.stdout.strip() == "demo\t4 distinct trials, 4 ledger rows"
     sh = cli(["show", "demo"], home)
     assert sh.returncode == 0 and "4 distinct trials" in sh.stdout and "0 failed" in sh.stdout
     out = tmp_path / "cli.html"
@@ -400,7 +387,7 @@ def test_cli_ls_multiple_and_ignores_stray_dirs(tmp_path):
     (home / "stray").mkdir()
     (home / "file.txt").write_text("x")
     out = cli(["ls"], home).stdout.split("\n")
-    assert out[:2] == ["a1\t4 trials", "b1\t4 trials"]
+    assert out[:2] == ["a1\t4 distinct trials, 4 ledger rows", "b1\t4 distinct trials, 4 ledger rows"]
 
 
 def test_cli_report_uses_last_ok_trial_data_hash(tmp_path):

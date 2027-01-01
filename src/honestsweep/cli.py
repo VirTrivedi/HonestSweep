@@ -11,15 +11,10 @@ from pathlib import Path
 
 from . import __version__
 from .diagnostics import data_windows, render_cli
-from .errors import HonestSweepError, UsageError, exit_code_for
+from .errors import HonestSweepError, LedgerError, exit_code_for
 from .ledger import home
-from .study import Study
-
-
-def _check_name(name: str) -> None:
-    # same rule as Study(): a plain folder name, so a study can never resolve outside the home dir
-    if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
-        raise UsageError(f"invalid study name {name!r}: must be a plain folder name")
+from .results import Results, autocorr_diagnostic, data_window_stats
+from .study import Study, resolve_ppy
 
 
 def _finite(o):
@@ -71,8 +66,7 @@ def _write_bytes_stdout(data: bytes) -> None:
 
 
 def _ledger_ppy(s):
-    from .results import periods_per_year_from_meta
-    return periods_per_year_from_meta(s.ledger.get_meta("periods_per_year"))
+    return resolve_ppy(s.ledger, s.data)
 
 
 def main(argv=None) -> int:
@@ -104,15 +98,21 @@ def _main(argv=None) -> int:
     if a.cmd == "ls":
         root = home()
         found = sorted(root.glob("*/ledger.sqlite")) if root.exists() else []
+        rc = 0
         for p in found:
-            s = Study.open(p.parent.name)
-            print(f"{p.parent.name}\t{len(s.trials())} trials")
+            try:
+                con = Study.open(p.parent.name).ledger.con
+            except LedgerError as e:
+                print(f"honestsweep: {e}", file=sys.stderr); rc = 1
+                continue
+            rows = con.execute("SELECT COUNT(*) FROM trials").fetchone()[0]
+            distinct = con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT code_hash, params FROM trials)").fetchone()[0]
+            print(f"{p.parent.name}\t{distinct} distinct trials, {rows} ledger rows")
         if not found:
             print(f"honestsweep: no studies under {root}", file=sys.stderr)
-        return 0
+        return rc
     try:
-        _check_name(a.study)
-        s = Study.open(a.study)
+        s = Study.open(a.study)  # validates the name too (UsageError)
     except HonestSweepError as e:
         print(f"honestsweep: {e}", file=sys.stderr); return exit_code_for(e)
     if a.cmd == "export":
@@ -136,7 +136,6 @@ def _main(argv=None) -> int:
         ok = t[t.status == "ok"]
         if ok.empty:
             print("no successful trials", file=sys.stderr); return 1
-        from .results import Results
         s._data_hash = ok.iloc[-1]["data_hash"]
         h = Results(s, _ledger_ppy(s)).honest()
         _write_bytes_stdout((_dumps(h.to_dict(), indent=2) + "\n").encode("utf-8"))
@@ -149,20 +148,17 @@ def _main(argv=None) -> int:
         n_ext = s.ledger.external_total()
         if n_ext:
             print(f"{n_ext} external trial(s) recorded; they count toward N")
-        from .results import autocorr_diagnostic, data_window_stats
         if (d := data_windows(*data_window_stats(t))) is not None:
             print(render_cli(d))
         print(t.tail(10)[["trial_id", "params", "status", "sharpe"]].to_string(index=False))
         ok = t[t.status == "ok"]
         if not ok.empty:
-            from .results import Results
             s._data_hash = ok.iloc[-1]["data_hash"]
             ac1, vif = Results(s, _ledger_ppy(s))._autocorrelation()
             if (d := autocorr_diagnostic(ac1, vif)) is not None:
                 print(render_cli(d))
         return 0
     # report needs the data hash of the latest ok trial; reopen without data via ledger only
-    from .results import Results
     if t.empty:
         print(f"{a.study}: no trials recorded; nothing to report", file=sys.stderr); return 1
     ok = t[t.status == "ok"]

@@ -12,6 +12,7 @@ from honestsweep import stats as st
 from honestsweep.results import Results, check_periods_per_year, periods_per_year_from_meta
 from honestsweep.stats import core
 from honestsweep.stats.cscv import _sharpe_from_sums
+from tests.helpers import store
 
 RNG = np.random.default_rng(0)
 R = RNG.normal(0.001, 0.01, 200)
@@ -219,7 +220,7 @@ def test_study_run_rejects_bad_ppy_before_running(tmp_path, request, bad):
 def test_study_run_stores_ppy(tmp_path, request):
     s = _study(tmp_path, request)
     s.run({"k": [1, 2]}, periods_per_year=12, progress=False, n_jobs=1)
-    assert s.ledger.get_meta("periods_per_year") == "12"
+    assert store.meta(s, "periods_per_year") == "12"
     assert s.results().ppy == 12
 
 

@@ -13,7 +13,6 @@ line-ending normalization.
 """
 import json
 import shutil
-import sqlite3
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +21,7 @@ import pytest
 
 import honestsweep as hs
 from honestsweep import cli
+from tests.helpers import store
 
 FIX = Path(__file__).parent / "fixtures" / "ledger_0_1_0"
 EXP = json.loads((FIX / "expected.json").read_text())
@@ -37,11 +37,7 @@ def home(tmp_path, monkeypatch):
 
 
 def dump(home):
-    con = sqlite3.connect(home / "legacy" / "ledger.sqlite")
-    try:
-        return con.execute("SELECT * FROM trials ORDER BY trial_id").fetchall()
-    finally:
-        con.close()
+    return store.sql(home / "legacy", "SELECT * FROM trials ORDER BY trial_id")
 
 
 def opened(home):
@@ -49,7 +45,7 @@ def opened(home):
     ok = s.trials()
     ok = ok[ok.status == "ok"]
     s._data_hash = ok.iloc[-1]["data_hash"]
-    return s, hs.results.Results(s, int(s.ledger.get_meta("periods_per_year", 252)))
+    return s, hs.results.Results(s, int(store.meta(s, "periods_per_year", 252)))
 
 
 def test_trials_summary(home):
@@ -88,13 +84,13 @@ def test_honest_matches_recorded_values(home):
 def test_returns_load(home):
     s, res = opened(home)
     for k in res.ok().cache_key:
-        r = s.ledger.load_returns(k)
+        r = store.returns(s, k)
         assert isinstance(r, pd.Series) and len(r) > 100 and np.isfinite(r).all()
 
 
 def test_cli(home, capsys, tmp_path):
     assert cli.main(["ls"]) == 0
-    assert f"legacy\t{EXP['n_rows']} trials" in capsys.readouterr().out
+    assert f"legacy\t{EXP['n_rows']} distinct trials, {EXP['n_rows']} ledger rows" in capsys.readouterr().out
     assert cli.main(["show", "legacy"]) == 0
     out = capsys.readouterr().out
     assert f"{EXP['n_rows']} ledger rows" in out and "15 distinct trials" in out

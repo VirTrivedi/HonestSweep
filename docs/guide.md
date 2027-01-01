@@ -86,21 +86,11 @@ of the hash, so a factory that builds `make(5)` and `make(7)` gives two differen
 
 ## What counts as a trial
 
-A **trial** is a distinct *(code hash, parameters)* pair.
-
-- The **code hash** comes from the strategy's source parsed to an AST. Comments, docstrings,
-  whitespace, decorators and the function's name do not change it. Any real change to the logic
-  does, including changing a constant, and so does editing a `depends_on` helper.
-- The **counting rule:** N is the number of distinct (code hash, parameters) pairs ever run in
-  the study, **including failed ones**. Rerunning an identical configuration is a cache hit and
-  adds nothing. Editing the logic makes every configuration a new trial, so N grows. This is the
-  point: editing and rerunning is searching.
-- Data changes produce new cache keys too, but N in `honest()` is computed over the whole
-  ledger. The variance of trial Sharpes, the effective N and PBO use only the successful trials
-  on the *current* data, since they need comparable return series.
-
-`res.honest()` reports both numbers: `n_trials_raw` (the counting rule above) and `n_trials_ok`
-(successful trials on the current data used for variance and clustering).
+A **trial** is a distinct *(code hash, parameters)* pair, and **N** is the number of such pairs
+ever run in the study, failed ones included. Rerunning an identical configuration is a cache hit
+and adds nothing; editing the logic makes every configuration a new trial, so N grows. This is the
+point: editing and rerunning is searching. [What counts as a trial](concepts.md#the-rule) is the
+full definition, including what the hash ignores and what it cannot see.
 
 ## Cache and resume
 
@@ -138,32 +128,14 @@ initializer, not once per task. `n_jobs=-1` uses all CPUs and `n_jobs=1` runs in
 Workers only compute; the parent writes the ledger.
 
 !!! warning "Scripts need an `if __name__ == \"__main__\":` guard"
-    On macOS and Windows (and Linux with Python 3.14+), worker processes start by re-importing
-    your script. Without a guard they re-run `Study.run` themselves and die, and honestsweep
-    raises `WorkerPoolError` (a `RuntimeError`): `A worker process died before returning a result...` (chained to the
-    original `BrokenProcessPool`). Keep the run under the guard:
-
-    ```python
-    import honestsweep as hs
-
-    study = hs.Study("momentum", data=prices)
-
-    @study.strategy
-    def momentum(data, lookback): ...
-
-    if __name__ == "__main__":
-        res = study.run({"lookback": range(5, 100, 5)})
-        print(res.honest())
-    ```
-
-    Notebooks and the REPL do not need it. `n_jobs=1` runs in-process and never needs it. The
-    same error appears if a strategy kills its interpreter (segfault, `os._exit`, out of memory);
-    use `n_jobs=1` to see the real traceback.
+    With `n_jobs > 1`, put `study.run(...)` under the guard or the workers die. See
+    [the guard](troubleshooting.md#missing-if-__name__-__main__-guard) for why and what the
+    error looks like.
 
 **ray.** An optional backend (`pip install "honestsweep[ray]"`). The data is `ray.put` once and
 each trial is a Ray task. `ray_address` connects to an existing cluster; with `None`, honestsweep
-starts a local Ray, and shuts it down afterwards if it started it. `n_jobs > 0` caps the number
-of in-flight trials.
+starts a local Ray, and shuts it down afterwards if it started it. A positive `n_jobs` caps the number
+of in-flight trials; `None` and `-1` mean no cap.
 
 A runnable version is [`examples/ray_demo.py`](https://github.com/VirTrivedi/honestsweep/blob/main/examples/ray_demo.py).
 
@@ -253,27 +225,12 @@ the effective-N DSR can pass pure noise). Neither is exact for adaptive search; 
 | `res.report(path)` | writes the HTML report, returns its absolute path |
 
 `res.honest()` returns an `Honest` object (`str(h)` is the one-line verdict, `h.to_dict()` the
-fields):
-
-| Field | Meaning |
-|---|---|
-| `best_params`, `best_sharpe`, `best_sharpe_ann` | the winner, per-period and annualized Sharpe |
-| `n_trials_raw` | N by the counting rule |
-| `n_trials_ok` | successful trials on the current data |
-| `n_trials_effective` | clusters of similar trials (ONC-style clustering) |
-| `n_trials_effective_simple` | simple fallback estimate (see the [status note](faq.md#effective-n-fallback-formula)) |
-| `var_sharpe` | variance of trial Sharpes used for SR0 with raw N |
-| `psr` | probabilistic Sharpe ratio against 0 |
-| `dsr_raw_n`, `dsr_effective_n` | deflated Sharpe ratio under each N; the verdict uses raw N, the effective-N one is a diagnostic that can pass pure noise |
-| `pbo` | probability of backtest overfitting (CSCV, `S` blocks) |
-| `mintrl_periods`, `mintrl_years` | minimum track record length |
-| `best_autocorr_lag1`, `best_autocorr_vif`, `autocorr_warning` | serial-correlation caution for the best trial (VIF above 2); informational, see [statistics](statistics.md#serial-correlation-the-independent-returns-assumption) |
-| `verdict`, `flags` | plain-language summary and warnings |
-
-The verdict says "likely overfit" if DSR (raw N) is below 0.95 **or** PBO is above 0.5, otherwise
-"survives deflation". Flags also warn when fewer than 20 trials were run, since the statistics
-are rough then. Annualization uses `periods_per_year`, inferred from the data's index
-frequency (252 for business-daily); pass `periods_per_year=` to `run` to override it.
+fields). Every field is listed in the [API reference](api.md#honestsweepresultshonest); how to
+read them is on [Interpreting the verdict](interpreting.md). The verdict says "likely overfit" if
+DSR (raw N) is below 0.95 **or** PBO is above 0.5, otherwise "survives deflation", and `flags`
+explains why ([thresholds](interpreting.md#what-honest-returns)). Annualization uses
+`periods_per_year`, inferred from the data's index frequency (252 for business-daily); pass
+`periods_per_year=` to `run` to override it.
 
 ## HTML report
 

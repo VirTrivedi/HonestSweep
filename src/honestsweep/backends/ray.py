@@ -7,6 +7,7 @@ import pandas as pd
 
 from ..errors import BackendUnavailableError
 from .local import evaluate
+from .njobs import resolve_n_jobs
 
 _MISSING = "the 'ray' backend requires Ray: pip install honestsweep[ray]"
 
@@ -29,7 +30,8 @@ def run_ray(fn: Callable, data, tasks: list[tuple[int, dict]], address: str | No
     """Yield (task_index, returns, error, duration) as trials finish.
 
     `address` connects to an existing cluster; if Ray is already initialised in this process
-    it is reused and left running. n_jobs > 0 caps the number of in-flight trials.
+    it is reused and left running. A positive n_jobs caps the number of in-flight trials;
+    None and -1 mean no cap.
     """
     ray = _import_ray()
     if not tasks:
@@ -41,7 +43,8 @@ def run_ray(fn: Callable, data, tasks: list[tuple[int, dict]], address: str | No
     try:
         data_ref = ray.put(data)  # once; workers share it via the object store
         remote = ray.remote(num_cpus=1)(_task)
-        cap = len(tasks) if n_jobs is None or n_jobs <= 0 else n_jobs
+        # None and -1 mean "no cap": the driver cannot know the cluster's size
+        cap = len(tasks) if n_jobs in (None, -1) else resolve_n_jobs(n_jobs)
         pending: dict = {}
         queue = iter(tasks)
 

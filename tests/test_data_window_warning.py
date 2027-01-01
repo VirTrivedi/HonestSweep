@@ -5,7 +5,6 @@ import json
 import warnings
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -19,9 +18,8 @@ def strat(data, k):
 
 
 @pytest.fixture
-def data():
-    rng = np.random.default_rng(1)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 400)}, index=pd.bdate_range("2018-01-01", periods=400))
+def data(make_data):
+    return make_data(400, 1)
 
 
 @pytest.fixture

@@ -351,10 +351,6 @@ class Ledger:
         except (OSError, ValueError, pa.ArrowException):
             return False
 
-    def seen_pair(self, code_hash: str, params: str) -> bool:
-        return self.con.execute("SELECT 1 FROM trials WHERE code_hash=? AND params=? LIMIT 1",
-                                (code_hash, params)).fetchone() is not None
-
     def load_returns(self, cache_key: str) -> pd.Series:
         return pd.read_parquet(self._returns_path(cache_key))["returns"]
 

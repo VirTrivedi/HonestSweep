@@ -30,7 +30,6 @@ from __future__ import annotations
 import warnings
 from collections.abc import Iterable, Iterator, MutableSet
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import Any
 
 __all__ = [
@@ -79,7 +78,7 @@ class Diagnostic:
     code: str
     severity: str
     message: str
-    details: Any = field(default_factory=lambda: MappingProxyType({}))
+    details: Any = field(default_factory=dict)
 
     def __str__(self) -> str:
         return self.message
@@ -90,7 +89,7 @@ class Diagnostic:
 
 
 def _make(code: str, message: str, **details) -> Diagnostic:
-    return Diagnostic(code, CODES[code][0], message, MappingProxyType(details))
+    return Diagnostic(code, CODES[code][0], message, details)
 
 
 def render_warning(d: Diagnostic, context: str = "") -> str:

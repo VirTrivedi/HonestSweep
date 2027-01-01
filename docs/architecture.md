@@ -19,6 +19,7 @@ repository root.
 | `src/honestsweep/ledger.py` | `Ledger`: SQLite database plus one Parquet file of returns per trial; schema and migrations. |
 | `src/honestsweep/results.py` | `Results` (deduplicated, ordered view of the ledger) and the `Honest` dataclass returned by `honest()`. |
 | `src/honestsweep/backends/local.py` | `run_local`: serial, process pool, or killable timeout workers. Also `evaluate`, the per-trial function every backend shares. |
+| `src/honestsweep/backends/njobs.py` | `resolve_n_jobs`: the one meaning of `n_jobs` for the local, Ray and Optuna paths. |
 | `src/honestsweep/backends/ray.py` | `run_ray`: optional Ray backend with the same yield contract. |
 | `src/honestsweep/backends/__init__.py` | Re-exports `run_local` only. |
 | `src/honestsweep/adapters/optuna.py` | `run_optuna`: ask/tell loop that routes each Optuna proposal through `Study.run`. |
@@ -190,8 +191,8 @@ calls `backends.local.evaluate` for the per-trial work, which converts array-lik
 
 - **Local, serial.** With `n_jobs <= 1` or a single task, trials run in the calling process.
 - **Local, process pool.** Otherwise a `ProcessPoolExecutor` of `min(n_jobs, len(tasks))`
-  workers, initialised once with the cloudpickled strategy and data. `n_jobs=-1` means
-  `os.cpu_count()`. Pending futures are cancelled when the generator is closed.
+  workers, initialised once with the cloudpickled strategy and data. `n_jobs=-1` (or `None`) means
+  `os.cpu_count()`; `0` and values below -1 raise `ValueError` (one shared `resolve_n_jobs`). Pending futures are cancelled when the generator is closed.
 - **Local, timeout workers.** With `timeout=` set, `_run_with_timeout` uses its own `spawn`ed
   processes connected by pipes, because a stuck pool worker cannot be killed. A worker sends
   `"ready"` after loading the strategy and data; a trial's deadline starts when it is dispatched
@@ -201,7 +202,7 @@ calls `backends.local.evaluate` for the per-trial work, which converts array-lik
   number, not a bool).
 - **Ray.** `run_ray` imports Ray lazily (error message points at `honestsweep[ray]`), reuses an
   already-initialised Ray or starts and shuts down its own, `ray.put`s the data once, and keeps at
-  most `n_jobs` tasks in flight (`n_jobs <= 0` means no cap). A task that raises at the Ray level
+  most `n_jobs` tasks in flight (`None` and `-1` mean no cap). A task that raises at the Ray level
   is reported as a failed trial. `timeout=` with Ray raises `ValueError`. It has not been run on a
   multi-node cluster (see the [FAQ](faq.md)).
 
@@ -255,16 +256,9 @@ Tests live in `tests/` and run with `python -m pytest -q`; `testpaths` is `tests
 registered marker is `ray` (needs a real Ray install; `tests/test_ray_real.py` carries it and
 skips when Ray is missing).
 
-| Files | Covers |
-| --- | --- |
-| `test_study.py`, `test_qa_study.py`, `test_fixes.py` | `Study`, caching, failures, ledger behavior (including concurrent writers and kill-and-resume), migrations, regressions |
-| `test_qa_hashing_grid.py` | `code_hash` normalization, `data_hash`, `expand_grid` |
-| `test_stats_core.py`, `test_stats_reference.py`, `test_stats_overfit.py`, `test_qa_stats.py` | statistics: known values, reference values, planted-signal and noise simulations, edge cases |
-| `test_timeout.py` | timeout workers |
-| `test_ray_backend.py`, `test_ray_real.py` | Ray backend against a fake, and against real Ray |
-| `test_optuna_adapter.py` | the Optuna adapter (needs the `optuna` extra) |
-| `test_qa_report_cli.py` | report, CLI, periods-per-year inference |
-| `tests/strategies.py`, `tests/qa_fixtures.py` | strategy functions used by tests; they must live in real modules because hashing reads source |
+Test files are named for what they cover (`test_study*`, `test_stats_*`, `test_qa_hashing_grid.py`,
+`test_timeout.py`, `test_ray_*`, `test_optuna_adapter.py`, `test_qa_report_cli.py`, ...); list `tests/`
+for the current set. `tests/strategies.py` and `tests/qa_fixtures.py` hold strategy functions.
 
 Strategies used in tests cannot be defined inside a test body if they are hashed or run in a
 spawned worker: `inspect.getsource` and pickling need importable module-level functions.

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -71,9 +71,8 @@ class Honest:
         return [d.message for d in self.diagnostics]
 
     def to_dict(self) -> dict:
-        d = dict(self.__dict__)
-        d["diagnostics"] = [x.to_dict() for x in self.diagnostics]
-        d["flags"] = self.flags
+        d = asdict(self)
+        d["flags"] = self.flags  # `diagnostics` is already plain dicts via asdict
         return d
 
     def __str__(self) -> str:
@@ -111,7 +110,6 @@ class Results:
         self.ppy = check_periods_per_year(periods_per_year)
         self._honest: Honest | None = None
         self._honest_sig: tuple | None = None
-        self._cache: dict = {}
         self._skipped: set = set()   # unsafe cache_keys already warned about
         self._bad_rows = 0           # rows with an unsafe cache_key in the last `trials` read
 
