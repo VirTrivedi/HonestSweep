@@ -374,7 +374,7 @@ mount does not provide.
   WAL, and reports a `store.network_fs` diagnostic (a `UserWarning`). Do not sweep the same study
   from several machines: locking over a network is not reliable, and there are no cross-machine
   leases in 0.3. Detection is best effort; if it misses a mount, nothing changes.
-* `Study.reset` moves the folder; a handle that was open on the old folder is refused at its next write (`LedgerError`: reset or moved while open) instead of writing into the wrong place. Do not reset while other processes use the study.
+* `Study.reset` moves the folder; a handle that was open on the old folder is refused at its next write (`LedgerError`: reset or moved while open) instead of writing into the wrong place. Do not reset while other processes use the study. On Windows the move fails with a `LedgerError` (after a short bounded retry) while any other handle or process has a file of the study open, or the folder is the current directory; close them and retry.
 * Several drivers on one host do not coordinate which configurations to run: two sweeps of the same
   grid can both compute a configuration. The ledger keeps one `ok` row per `cache_key` anyway.
 

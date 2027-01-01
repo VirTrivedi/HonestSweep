@@ -36,7 +36,7 @@ from . import returns as rfiles
 from .connection import _is_busy, open_immutable, open_rw, write_txn
 from .fs import network_fs
 from .integrity import IntegrityReport, check_not_emptied, verify
-from .layout import DB_NAME, is_safe_key
+from .layout import DB_NAME, is_safe_key, retry_permission
 from .schema import DDL, INSERT_COLUMNS, ROW_COLUMNS, SCHEMA_VERSION, TABLES
 
 _IN_CHUNK = 500  # cache keys per ``IN (...)`` query
@@ -514,10 +514,13 @@ class SqliteParquetStore:
             ("events", "SELECT ts, message FROM events ORDER BY rowid"))}
         self.close()
         try:
-            os.rename(root, aside)
+            retry_permission(os.rename, root, aside)  # Windows: a handle may be closing
         except OSError as e:
             self._open()
-            raise LedgerError(f"cannot move {root} aside to {aside}: {e}") from e
+            hint = (" (on Windows a folder cannot be moved while another handle or process has a file "
+                    "in it open, or while it is the current directory: close them and retry)"
+                    if isinstance(e, PermissionError) else "")
+            raise LedgerError(f"cannot move {root} aside to {aside}: {e}{hint}") from e
         self.root, self.db_path = root, root / DB_NAME  # a relative root ("." ...) must not follow the move
         self._open()
         with self._txn() as con:

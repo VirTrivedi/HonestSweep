@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import sys
 import warnings
 from pathlib import Path
 
@@ -552,12 +553,14 @@ def test_write_through_a_stale_handle_after_reset_is_refused(tmp_path):
     a = Ledger(tmp_path / "s")
     a.add(_row(), _ret())
     b = Ledger(tmp_path / "s")
+    _release_files(a)
     aside = b.reset()
     for attempt in (lambda: a.add(_row(key="k2"), _ret()), lambda: a.set_meta("x", 1), a.next_run_id):
         with pytest.raises(LedgerError, match="reset or moved while this handle was open"):
             attempt()
     assert list((tmp_path / "s" / "returns").iterdir()) == []  # nothing leaked into the new folder
-    assert Ledger(aside).count_rows() == 1
+    with Ledger(aside) as old:
+        assert old.count_rows() == 1
     a.close()
     b.close()
 
@@ -598,6 +601,7 @@ def test_failed_rename_leaves_no_false_event_and_a_usable_ledger(tmp_path, monke
     lg.close()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot rename the current directory")
 def test_reset_of_a_dot_root(tmp_path, monkeypatch):
     (tmp_path / "study").mkdir()
     monkeypatch.chdir(tmp_path / "study")
@@ -620,12 +624,14 @@ def test_refused_open_creates_nothing(tmp_path):
 
 
 def test_proc_mounts_octal_escapes_and_more_network_types(tmp_path, monkeypatch):
+    from pathlib import PurePosixPath
     table = fs.parse_proc_mounts("srv:/x /mnt/my\\040share\\011tab nfs4 rw 0 0\n/dev/sda1 / ext4 rw 0 0\n")
     assert table == [("/mnt/my share\ttab", "nfs4"), ("/", "ext4")]
-    monkeypatch.setattr(fs, "_table", lambda: (("/", "virtiofs"),))
-    assert fs.network_fs(tmp_path) == "virtiofs"
-    monkeypatch.setattr(fs, "_table", lambda: (("/", "ext4"),))
-    assert fs.network_fs(tmp_path) is None
+    # the table and the path are passed explicitly (pure POSIX paths), so this is the same on every platform
+    assert fs.fs_type(table, PurePosixPath("/mnt/my share\ttab/study")) == "nfs4"
+    assert fs.fs_type(table, PurePosixPath("/home/me/study")) == "ext4"
+    assert fs.fs_type([("/", "virtiofs")], PurePosixPath("/x/y")) == "virtiofs"
+    assert {"virtiofs", "prl_fs", "vmhgfs", "afs", "nfs4"} <= set(fs.NETWORK_TYPES)
 
 
 def test_windows_extended_unc_path_is_remote():
@@ -669,6 +675,7 @@ def test_opening_and_reporting_does_not_modify_the_ledger(tmp_path):
 # -- round 3: reset guard, Windows retries, first-write marker failures ------------------------------------
 def test_reset_through_a_stale_handle_is_refused(tmp_path):
     e, o = Ledger(tmp_path / "s"), Ledger(tmp_path / "s")
+    _release_files(o)
     aside = e.reset()
     e.add(_row(), _ret())  # a live study in the new folder
     with pytest.raises(LedgerError, match="reset or moved while this handle was open"):
@@ -677,6 +684,37 @@ def test_reset_through_a_stale_handle_is_refused(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["s", aside.name])
     e.close()
     o.close()
+
+
+def _release_files(h):
+    """Windows cannot move a folder while a file in it is open. Close the stale handle's SQLite connection
+    (its file locks) but keep the handle object, so the stale-handle guard is still what gets tested."""
+    if sys.platform == "win32":
+        h._con.close()
+
+
+def test_reset_rename_is_retried_on_windows_only(tmp_path, monkeypatch):
+    from honestsweep.store import layout
+    monkeypatch.setattr(layout.time, "sleep", lambda s: None)
+    real = os.rename
+    calls = []
+
+    def flaky(a, b):
+        calls.append(1)
+        if len(calls) <= 2:
+            raise PermissionError("in use")
+        return real(a, b)
+    lg = Ledger(tmp_path / "s")
+    monkeypatch.setattr(sp.os, "rename", flaky)
+    monkeypatch.setattr(layout, "_IS_WINDOWS", True)
+    aside = lg.reset()
+    assert len(calls) == 3 and aside.is_dir()
+    calls.clear()
+    monkeypatch.setattr(layout, "_IS_WINDOWS", False)
+    with pytest.raises(LedgerError, match="cannot move.*Windows"):
+        lg.reset()
+    assert len(calls) == 1 and lg.count_rows() == 0
+    lg.close()
 
 
 def _flaky_replace(real, fails):
