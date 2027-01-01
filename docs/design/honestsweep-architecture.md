@@ -2,7 +2,7 @@
 
 ![Layered architecture: layers L0 to L7, the adapters and the import rules](architecture.svg)
 
-*The target layering and the import rules (section 5.1). Arrows point from importer to imported. The diagram is also available as a standalone file: [architecture.svg](architecture.svg).*
+*The target layering and the import rules (section 5.1). Module names and the report/results placement differ as built: see "As built versus the target" in the Status section. Arrows point from importer to imported. The diagram is also available as a standalone file: [architecture.svg](architecture.svg).*
 
 ## Status
 
@@ -36,28 +36,65 @@ with a recommended default (section 10), and the maintainer accepted the default
 
 | PR | State | What |
 |---|---|---|
-| #86 | merged | Error tree (`errors.py`) and one diagnostics channel (`diagnostics.py`); `tests/test_import_rules.py` with a `KNOWN_VIOLATIONS` list that shrinks as the layers are built (section 6.e, layer L0) |
-| #91 | in review (draft), not merged | `identity/` package: hash scheme v1 (p1 params, c1 code, d1 data, `v1-` cache keys), public `code_hash`, `data_hash`, `trial_key`, additive `code_versions` table (section 6.c, layer L1) |
+| #86 | merged | Error tree (`errors.py`) and one diagnostics channel (`diagnostics.py`); `tests/test_import_rules.py` (section 6.e, layer L0) |
+| #91 | merged | `identity/` package: hash scheme v1 (p1 params, c1 code, d1 data, `v1-` cache keys), public `code_hash`, `data_hash`, `trial_key`, additive `code_versions` table (section 6.c, layer L1) |
+| #96 | merged | `store/` package: storage format 1 (`manifest.json`, `PRAGMA user_version`), `Store` protocol, append-only `trials` (a trigger refuses UPDATE and DELETE of attempt rows), content-addressed returns files `returns/<cache_key>.<sha16>.parquet`, `first_write_done` lost-history check, `reset()` moves the folder aside |
+| #93 | merged | `analysis/`: immutable `Snapshot`, `Evidence` (measurements), `Policy` and `Verdict` (`ThresholdPolicyV1`, the iid policy), `SharpeSE` interface, `Honest` derived from them |
+| #94 | merged | `report/` package: `string.Template` templates and package data, capped cluster heatmap, paginated trials table, reads the analysis layer |
+| #97 | merged | `backends/` (`Backend` protocol, `TrialOutcome`, local and Ray), `recording.py`, `ppy.py`, `progress.py`; `Study` slimmed to an orchestrator; `Study.run(sampler=, n_trials=)` removed; failure kinds `strategy`, `timeout`, `infra` |
+| #98 | merged | Optuna adapter `honestsweep.adapters.optuna.run` over the public `Study.run_proposed` seam (`run_optuna` kept as a deprecated alias); CLI on public APIs only; `honestsweep verify` |
+| PR 8 (this PR) | draft | Close-out: mypy `ignore_errors` overrides removed and the errors fixed; import rules are hard (empty allowlists); `__version__` in the leaf module `_version.py`; this status update |
 
 Smaller fixes and test, CI and docs hygiene PRs also landed (for example #85 `n_jobs` semantics and
 grid dedupe by cache key, #84 docs deduplication); they are not part of the layering work.
 
-### Roadmap (remaining PRs, in order)
+### Roadmap
 
-Each PR is small and must leave `main` green. The order follows the layering: lower layers first.
+Each step left `main` green. The order followed the layering: lower layers first.
 
 | Step | Layer | Scope | Status |
 |---|---|---|---|
-| 1 | L0 | Errors and diagnostics | done (#86) |
-| 2 | L1 | Identity, hash scheme v1 | in review (#91) |
-| 3 | L2 | Storage split (`schema`, `catalog`, `returns_store`, `integrity`, `layout`), `Store` protocol, manifest and `user_version`, append-only trigger on `trials`, delete the migration shims and the old-ledger back-compat test | planned |
-| 4 | L3, L5 | Execution: `Backend` protocol, `TrialOutcome.kind`, `recording.py`; `Study` slimmed to an orchestrator, `sampler=` removed | in review (`ppy`, `progress` modules too) |
-| 5 | L4 | Analysis: `Snapshot`, `Results` from a snapshot, `Evidence`, verdict `Policy` (v1 policy, `SharpeSE` interface) | planned |
-| 6 | L5, L7 | Optuna adapter and CLI de-coupled onto public APIs; `verify` command | planned |
-| 7 | L6 | Report package with templates and capped heatmap, consuming `Evidence` | planned |
-| 8 | all | Lint and import-rules hardening: remove the mypy `ignore_errors` overrides module by module, empty `KNOWN_VIOLATIONS` | planned, shrinks with each step |
+| 1 | L0 | Errors and diagnostics | merged (#86) |
+| 2 | L1 | Identity, hash scheme v1 | merged (#91) |
+| 3 | L2 | Storage: `Store` protocol, manifest and `user_version`, append-only trigger on `trials`, migration shims and old-ledger back-compat removed | merged (#96) |
+| 4 | L3, L5 | Execution: `Backend` protocol, `TrialOutcome.kind`, `recording.py`; `Study` slimmed, `sampler=` removed | merged (#97) |
+| 5 | L4 | Analysis: `Snapshot`, `Evidence`, verdict `Policy` (v1 policy, `SharpeSE` interface) | merged (#93) |
+| 6 | L5, L7 | Optuna adapter and CLI on public APIs; `verify` command | merged (#98) |
+| 7 | L6 | Report package with templates and capped heatmap | merged (#94) |
+| 8 | all | mypy overrides removed, import rules hard, `_version.py` | this PR |
 
-This table is the place to update as PRs land.
+### As built versus the target in sections 5 and 6
+
+The target names and layer numbers below were a plan. The merged code differs in these ways; the
+code and `tests/test_import_rules.py` (which holds the real layer table) win.
+
+| Target | As built |
+|---|---|
+| `storage/` (`catalog`, `returns_store`, `integrity`, `ledger`) | `store/` (`sqlite_parquet`, `returns`, `integrity`, `manifest`, `layout`, `schema`, `protocol`, `connection`, `fs`, `env`) |
+| `execution/` | `backends/` (`base`, `worker`, `local`, `pool`, `serial`, `ray`, `njobs`) |
+| `analysis/results.py` (Results view) | `results.py` at the top level: `Results` builds a `Snapshot` and calls `analysis/` |
+| `report` at L6, above `Results` | `report` sits at layer 4, below `results` (layer 5): `Results.report()` calls it, and it reads a duck-typed `Results` and the analysis layer, so no import goes upward. `study` and `adapters` are layer 6 as a result |
+| `_version.py` (L0), R5 | done: `honestsweep/_version.py`, re-exported by `__init__` |
+| Import rules R1, R2, R5, R6 as a test | enforced with no allowlist: a violation fails `tests/test_import_rules.py` |
+
+### Not done (known limits after PR 8)
+
+* **Infra auto-retry.** Section 9 proposed one automatic retry of an `infra` failure. Nothing
+  retries: a lost worker is recorded as a failed trial of kind `infra`, counts in N, and a later
+  `run()` reruns it.
+* **Cross-driver leases.** Several drivers running the same grid can compute the same trial twice.
+  N is unaffected (set semantics); there is no lease or claim table.
+* **Corrected-SE policies.** Only the iid policy exists. The `SharpeSE` interface is in place;
+  autocorrelation-corrected standard errors are not wired into a policy (Q3).
+* **Orphan pruning.** Returns files left by a crash between the Parquet write and the row insert,
+  or by a forced rerun, are not deleted or counted.
+* **Network filesystems.** The detection and rollback-journal fallback exist, but they have only
+  been tested against simulated mounts, not on a real NFS or SMB mount. Windows behavior of
+  `reset()` with open handles is documented but was not run in CI on a real share.
+* **Ray** has no per-trial `timeout=`, and the Ray backend has been run only in the single-node CI
+  job.
+* **Formatting.** `ruff format` is not enforced and the tree is not ruff-format clean
+  (`.pre-commit-config.yaml` says so); PR 8 did not reformat it.
 
 ### Conventions used in this document
 
@@ -189,7 +226,7 @@ res = study.run(grid, *, backend="local", n_jobs=-1,         # keyword-only afte
                 force=False, progress=None)                  # -> hs.Results
 res.honest(policy="v1") -> hs.Honest                         # frozen dataclass
 res.report("report.html")
-hs.optuna.run(study, optuna_study, space, n_trials=50)       # adapter is a function, not a Study.run mode
+honestsweep.adapters.optuna.run(study, optuna_study, space, n_trials=50)  # adapter is a function, not a Study.run mode
 hs.errors.*  (HonestSweepError and subclasses)
 hs.stats.*   (pure functions)
 ```
@@ -336,7 +373,7 @@ R6. Public names are exactly those re-exported in `honestsweep/__init__.py` and 
 |---|---|---|
 | `identity/` | N5, N8 | `trial_identity(fn, data, params, scheme=HASH_SCHEME) -> TrialKey(scheme, code_id, data_id, params_json, cache_key)` pure, no I/O |
 | `storage/` | N3, N4, I1-I9 | `Store` protocol: `open(root, mode)`, `append_attempt(record, returns|None)`, `has_ok(key)`, `snapshot() -> Snapshot`, `next_run_id()`, `append_external`, `append_annotation`, `log_event`, `schema_version`; one implementation (SQLite+Parquet) in 0.3.0 |
-| `execution/` | F1, 2.3 | `Backend.run(fn, data, tasks) -> Iterator[TrialOutcome]`; outcomes carry `kind in {ok, strategy_error, timeout, infra_error}` so infra failures are distinguishable |
+| `execution/` | F1, 2.3 | `Backend.run(fn, data, tasks) -> Iterator[TrialOutcome]`; outcomes carry `kind in {ok, strategy, timeout, infra}` so infra failures are distinguishable |
 | `recording.py` | I3, N1 | single place that turns an outcome into a `TrialRecord` (metrics, status); moves the Sharpe/moments code out of `Study.run` |
 | `analysis/snapshot.py` | A2, 2.4 | one consistent read of trials + external total + meta, plus lazy returns access with a bounded loader |
 | `analysis/verdict.py` | I11, 6.g | `Verdict = policy(Evidence)`; policy id recorded on `Honest` |
@@ -521,7 +558,7 @@ Verdict   (frozen): label in {survives, likely_overfit, undefined}, policy_id, t
 - **Caching (by cache_key):** the cache is the ledger itself (cache = "ok row + valid Parquet"). Semantics to keep: hit requires the file to validate (footer: columns + row count); `force` appends a new attempt and does not change N; failed rows are never hits (retried on next run, which adds a row but no pair). Change: batch the lookup (5.3 step 4) and cache the `has_ok` set in memory during one sweep. No external cache tier is needed (50k lookups = seconds).
 - **Sequencer (ids):** `trial_id` AUTOINCREMENT is fine under SQLite (single file serializes); `run_id` comes from a counter under `BEGIN IMMEDIATE` (`ledger.py:276`). Keep; add `writer_id` (random UUID per process) and a per-writer `seq` to every record so a future segment store (6.a B) or merging two ledgers needs no re-id. Display order stays `(run_id, grid_pos)`. Distributed snowflake ids are not needed (single logical writer per sweep).
 - **Blob store (per-trial Parquet):** keep Parquet files with the atomic temp-write + fsync + `os.replace` (already right). Policy additions: sharded directory only when file count crosses ~100k (`returns/ab/<key>.parquet`, decided at schema version bump), optional float32 or index-dedup packing is a storage optimization for the next order of magnitude, content hash of the Parquet (sha256) stored on the row for integrity (cheap, catches bit rot and truncated copies). Parquet write options pinned (compression, `store_schema`/index unit written as int64 ns UTC) so files do not differ by pandas version (the ns-vs-us index unit in `docs/ledger-format.md` is a reader-visible inconsistency).
-- **Task scheduling / leases:** see 6.a; backends are pull-model by construction (the local pool and Ray both pull tasks from a driver-held queue). Failure classes in `TrialOutcome.kind` give retry policy: `infra_error` (worker lost) is retried once automatically before recording; `strategy_error` and `timeout` are recorded immediately and never auto-retried. Whether `infra_error` counts toward N (it is "tried") is Q1.
+- **Task scheduling / leases:** see 6.a; backends are pull-model by construction (the local pool and Ray both pull tasks from a driver-held queue). Failure classes in `TrialOutcome.kind` give retry policy: `infra` (worker lost) was planned to be retried once automatically before recording (not implemented: it is recorded immediately, like `strategy` and `timeout`, and never auto-retried). Whether `infra` counts toward N (it is "tried") is Q1: it counts.
 - **Observability:** this is a library: the "flags/warnings/events" are the observability story. Add: structured per-sweep summary (counts: configs, cached, run, ok, strategy_error, timeout, infra_error; wall time; driver write time vs worker time) logged to `events` and returned on `Results.last_run` (lets users see the driver-bound case from 2.3); optional `logging` logger `honestsweep` for debug (stdlib, no dependency). No metrics endpoint, no tracing.
 - **Skipped as not applicable (single-library design):** dns, load-balancing, content-delivery, messaging-streaming (no async transport beyond the executor), distributed-search, distributed-logging (stdlib logging suffices), sharded-counters (no hot counter; `last_run_id` increments once per sweep), api-design in the HTTP sense (done as Python/CLI contract in section 3), caching tiers.
 
@@ -600,14 +637,14 @@ Breaking point of the design as proposed: the single driver write ceiling (about
 | Network FS | WAL unsafe | detection -> diagnostic and rollback-journal mode; documented unsupported for concurrent drivers (policy 6.a) |
 | `ledger.sqlite` lost/replaced | N silently resets | `LedgerLostHistoryError` (kept, I8); with the manifest present and a missing/zero-row DB the check no longer needs the 3 s timing heuristic if `manifest.json` records `first_write_done` (set after the first committed trial) |
 | Partial copy (db without -wal) | missing recent rows | documented; `honestsweep verify` command (new, small) cross-checks rows vs files vs `returns_sha256` |
-| Worker killed / OOM / Ray node loss | trial lost | recorded as `infra` failure kind; auto-retry once; counted per Q3; sweep continues |
+| Worker killed / OOM / Ray node loss | trial lost | recorded as `infra` failure kind; counted per Q3; sweep continues. (Planned auto-retry once is not implemented; see "Not done".) |
 | Strategy hangs | worker blocked | `timeout=` kills the worker (local only; Ray has no timeout, documented gap, A7) |
 | Report on huge N | memory blowup | capped heatmap, bounded matrix load; diagnostic `report.truncated` |
 | Read-only storage | cannot write | explicit `LedgerReadOnlyError`; `immutable=1` open stays; refused if non-empty WAL (kept) |
 | Hash scheme / schema mismatch | wrong identity | refused with a named error; never guessed |
 | Python/pandas upgrade | (today) N doubles | with scheme v1: stable; the `env_python/env_pandas` mismatch diagnostic can be demoted to info, and recorded env stays for forensics |
 
-Retry policy: there is no automatic retry of strategies (they may be non-idempotent or expensive); only infra failures get one retry. This avoids retry amplification by construction.
+Retry policy: there is no automatic retry of strategies (they may be non-idempotent or expensive). The design proposed one retry for infra failures only; that is not implemented, so nothing retries. This avoids retry amplification by construction.
 
 ---
 

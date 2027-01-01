@@ -7,7 +7,7 @@ split by concern: ``adapter`` (the one place that reads the analysis result), ``
 """
 from __future__ import annotations
 
-from .. import __version__
+from .._version import __version__
 from . import build
 from .constants import DEFAULT_PAGE_SIZE
 from .panels import effective_n_summary, mintrl_summary

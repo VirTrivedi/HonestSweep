@@ -30,22 +30,22 @@
 <text x="30" y="356" fill="#64748b" font-size="10">analysis</text>
 <rect x="130" y="324" width="570" height="40" rx="6" fill="rgba(6,78,59,0.55)" stroke="#34d399" stroke-width="1.5"/>
 <text x="415" y="342" fill="#f1f5f9" font-size="12" font-weight="bold" text-anchor="middle">analysis/</text>
-<text x="415" y="356" fill="#cbd5e1" font-size="9.5" text-anchor="middle">Snapshot, Results, Evidence, verdict policy</text>
+<text x="415" y="356" fill="#cbd5e1" font-size="9.5" text-anchor="middle">Snapshot, Evidence, verdict policy, Honest</text>
 <rect x="20" y="398" width="690" height="56" rx="8" fill="#111c33" stroke="#334155" stroke-dasharray="5 4"/>
 <text x="30" y="420" fill="#f1f5f9" font-size="14" font-weight="bold">L3</text>
 <text x="30" y="438" fill="#64748b" font-size="10">execution</text>
 <rect x="130" y="406" width="280" height="40" rx="6" fill="rgba(251,146,60,0.3)" stroke="#fb923c" stroke-width="1.5"/>
-<text x="270" y="424" fill="#f1f5f9" font-size="12" font-weight="bold" text-anchor="middle">execution/</text>
+<text x="270" y="424" fill="#f1f5f9" font-size="12" font-weight="bold" text-anchor="middle">backends/</text>
 <text x="270" y="438" fill="#cbd5e1" font-size="9.5" text-anchor="middle">Backend protocol, worker, local, ray</text>
 <rect x="420" y="406" width="280" height="40" rx="6" fill="rgba(6,78,59,0.55)" stroke="#34d399" stroke-width="1.5"/>
 <text x="560" y="424" fill="#f1f5f9" font-size="12" font-weight="bold" text-anchor="middle">recording.py</text>
-<text x="560" y="438" fill="#cbd5e1" font-size="9.5" text-anchor="middle">outcome to TrialRecord</text>
+<text x="560" y="438" fill="#cbd5e1" font-size="9.5" text-anchor="middle">outcome to ledger row</text>
 <rect x="20" y="480" width="690" height="56" rx="8" fill="#111c33" stroke="#334155" stroke-dasharray="5 4"/>
 <text x="30" y="502" fill="#f1f5f9" font-size="14" font-weight="bold">L2</text>
 <text x="30" y="520" fill="#64748b" font-size="10">storage</text>
 <rect x="130" y="488" width="570" height="40" rx="6" fill="rgba(76,29,149,0.55)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="415" y="506" fill="#f1f5f9" font-size="12" font-weight="bold" text-anchor="middle">storage/</text>
-<text x="415" y="520" fill="#cbd5e1" font-size="9.5" text-anchor="middle">schema, catalog, returns_store, integrity</text>
+<text x="415" y="506" fill="#f1f5f9" font-size="12" font-weight="bold" text-anchor="middle">store/</text>
+<text x="415" y="520" fill="#cbd5e1" font-size="9.5" text-anchor="middle">sqlite_parquet, manifest, returns, integrity</text>
 <rect x="20" y="562" width="690" height="56" rx="8" fill="#111c33" stroke="#334155" stroke-dasharray="5 4"/>
 <text x="30" y="584" fill="#f1f5f9" font-size="14" font-weight="bold">L1</text>
 <text x="30" y="602" fill="#64748b" font-size="10">base</text>
@@ -82,9 +82,9 @@
 <rect x="730" y="70" width="256" height="261" rx="8" fill="rgba(30,41,59,0.6)" stroke="#94a3b8"/>
 <text x="745" y="94" fill="#f1f5f9" font-size="13" font-weight="bold">Import rules</text>
 <text x="745" y="116" fill="#cbd5e1" font-size="9" xml:space="preserve">R1 imports go strictly downward</text>
-<text x="745" y="133" fill="#cbd5e1" font-size="9" xml:space="preserve">R2 only storage/ imports sqlite3 and</text>
+<text x="745" y="133" fill="#cbd5e1" font-size="9" xml:space="preserve">R2 only store/ imports sqlite3 and</text>
 <text x="745" y="150" fill="#cbd5e1" font-size="9" xml:space="preserve">   pyarrow.parquet; only report/ plotly;</text>
-<text x="745" y="167" fill="#cbd5e1" font-size="9" xml:space="preserve">   only execution/ray.py ray; only</text>
+<text x="745" y="167" fill="#cbd5e1" font-size="9" xml:space="preserve">   only backends/ray.py ray; only</text>
 <text x="745" y="184" fill="#cbd5e1" font-size="9" xml:space="preserve">   adapters/optuna.py optuna (all lazy)</text>
 <text x="745" y="201" fill="#cbd5e1" font-size="9" xml:space="preserve">R3 Study is the only writer; analysis/</text>
 <text x="745" y="218" fill="#cbd5e1" font-size="9" xml:space="preserve">   reads an immutable Snapshot</text>

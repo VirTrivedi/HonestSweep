@@ -73,13 +73,15 @@ def cscv(returns_df, S: int = 16, max_combinations: int = 5000, seed: int = 0) -
         combos = list(itertools.combinations(range(S), half))
     else:
         rng = np.random.default_rng(seed)
-        seen = set()
+        seen: set[tuple[int, ...]] = set()
         while len(seen) < max_combinations:
             seen.add(tuple(sorted(rng.choice(S, size=half, replace=False).tolist())))
         combos = sorted(seen)
 
     all_idx = np.arange(S)
-    logits, is_sr, oos_sr = [], [], []
+    logit_list: list[float] = []
+    is_sr: list[float] = []
+    oos_sr: list[float] = []
     n = half * L
     for c in combos:
         ins = np.array(c)
@@ -89,10 +91,10 @@ def cscv(returns_df, S: int = 16, max_combinations: int = 5000, seed: int = 0) -
         b = int(np.argmax(sr_is))
         rank = rankdata(sr_oos)[b]  # 1..N
         omega = rank / (N + 1)
-        logits.append(math.log(omega / (1 - omega)))
+        logit_list.append(math.log(omega / (1 - omega)))
         is_sr.append(sr_is[b])
         oos_sr.append(sr_oos[b])
-    logits = np.array(logits)
+    logits = np.array(logit_list)
     return CSCVResult(
         pbo=float(np.mean(logits <= 0)),
         logits=logits,

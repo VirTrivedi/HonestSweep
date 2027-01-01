@@ -9,7 +9,7 @@ import pandas as pd
 def current_env() -> dict:
     import numpy as np
 
-    from .. import __version__  # lazy: the package root imports this package
+    from .._version import __version__
     return {"env_python": f"{sys.version_info.major}.{sys.version_info.minor}",
             "env_honestsweep": __version__,
             "env_pandas": pd.__version__.split(".")[0],

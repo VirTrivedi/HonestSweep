@@ -7,7 +7,7 @@ the git history and the releases so far (v0.1.0 to v0.2.1). Replace `X.Y.Z` with
 ## What happened for v0.1.0
 
 1. A version-bump PR (`chore: release 0.1.0`, #11) changed four files: `pyproject.toml`
-   (`version`), `src/honestsweep/__init__.py` (`__version__`), `docs/index.md` (the "alpha
+   (`version`), `src/honestsweep/_version.py` (`__version__`), `docs/index.md` (the "alpha
    software (`0.1.0`)" note) and `CHANGELOG.md` (the heading got its date). It was merged to `main`.
 2. An annotated tag `v0.1.0` was pushed on that merge commit.
 3. The tag push started the `Release` workflow (`release.yml`, trigger `push: tags: ["v*"]`).
@@ -34,7 +34,7 @@ GitHub Release whose notes are the tag's `CHANGELOG.md` section (`.github/script
       Release notes, and the `verify` job fails the release before publishing if it is missing
       (`python .github/scripts/extract_changelog.py vX.Y.Z` prints what will be used).
 - [ ] Version bumped in **both** `pyproject.toml` (`version = "X.Y.Z"`) and
-      `src/honestsweep/__init__.py` (`__version__ = "X.Y.Z"`). Nothing reads one from the other,
+      `src/honestsweep/_version.py` (`__version__ = "X.Y.Z"`). Nothing reads one from the other,
       so they can drift. Also update the version mentioned in `docs/index.md`
       (`grep -rn "0\.1\.0" docs README.md pyproject.toml src` shows stale ones).
 - [ ] Open these changes as a `chore: release X.Y.Z` PR and merge it. Pull `main` afterwards.

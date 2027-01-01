@@ -8,8 +8,8 @@ from typing import Any, Self, TypeVar
 import numpy as np
 import pandas as pd
 
-from . import __version__
 from . import diagnostics as dg
+from ._version import __version__
 from .backends import get_backend
 from .backends.base import check_timeout
 from .backends.njobs import resolve_n_jobs
@@ -151,19 +151,21 @@ class Study:
         recorded, and an exception would hide the results the user just paid for. The trials are
         under the snapshot taken before the run; a later run() would see the new state and rerun
         everything, which the message says, with the exact ``ignore_captures`` to use."""
-        before = self._identity
+        before, fn = self._identity, self._fn
+        if before is None or fn is None:
+            return None
         depends_on, ignore = self._hash_opts
         try:
-            after = strategy_identity(self._fn, depends_on, ignore, source_cache=self._source_cache)
+            after = strategy_identity(fn, depends_on, ignore, source_cache=self._source_cache)
         except UnstableCaptureError as e:  # what it captures became unhashable (a memo with int keys)
-            spec = getattr(e, "spec", None)
+            spec: str | None = getattr(e, "spec", None)
             return dg.capture_drift([spec] if spec else [], [spec] if spec else [])
         if after.code_id == before.code_id:
             return None
         keys = sorted(k for k in set(before.capture_digests) | set(after.capture_digests)
                       if before.capture_digests.get(k) != after.capture_digests.get(k))
-        specs = [after.capture_specs.get(k) or before.capture_specs.get(k) for k in keys]
-        specs = [x for x in specs if x]
+        maybe = [after.capture_specs.get(k) or before.capture_specs.get(k) for k in keys]
+        specs = [x for x in maybe if x]
         return dg.capture_drift(specs, specs)
 
     # -- identity (public, read-only) ------------------------------------------------
@@ -275,6 +277,7 @@ class Study:
             raise MissingDataError("Study needs data=... to select the trials of the current data; "
                                "reopen with Study.open(name, data=...)")
         self._ensure_identity()
+        assert self._identity is not None  # _fn is set, so register() stored an identity
         t = self.ledger.trials()
         cached = t[(t["code_hash"] == self._identity.code_id) & (t["data_hash"] == self._data_hash)
                    & (t["status"] == "ok")]
@@ -342,11 +345,13 @@ class Study:
             self._refresh_identity()  # one snapshot per explicit run (the Optuna adapter takes it once per call)
         else:
             self._ensure_identity()
-        ch, dh = self._identity.code_id, self._data_hash
+        identity, dh = self._identity, self._data_hash
+        assert identity is not None and dh is not None  # a strategy and data are set (checked above)
+        ch = identity.code_id
         configs = expand_grid(grid)
         tkeys = [trial_key(ch, dh, p) for p in configs]  # once per config
         check_source_files(self._source_cache)  # no ledger row for code whose file changed since import
-        self.ledger.add_code_version(ch, self._identity.source)
+        self.ledger.add_code_version(ch, identity.source)
         # record it now, so a sweep that is interrupted still leaves the factor it was run with
         ppy = sweep_ppy(periods_per_year, self.data)
         self.ledger.set_meta("periods_per_year", ppy)
@@ -369,8 +374,9 @@ class Study:
                 self.ledger.add(rec.row, rec.returns, replace=force and rec.ok)
                 bar.advance(failed=not rec.ok)
         finally:
-            if outcomes is not None:
-                outcomes.close()  # stop/cancel in-flight trials now, not when the traceback is freed
+            close = getattr(outcomes, "close", None)  # generators have it; the protocol says Iterator
+            if close is not None:
+                close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
         if new_snapshot:
             self._drift_diag = self._check_no_drift()

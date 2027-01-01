@@ -2,9 +2,7 @@
 
 Imports are read with `ast` (lazy, in-function imports included), never executed. Layers run
 bottom (0) to top; a module may import only from a lower layer, or from a sibling in its own layer
-inside the same package. `KNOWN_VIOLATIONS` lists the edges that break a rule today. Later
-refactors delete entries; the test fails both for a new violation and for a listed one that no
-longer exists, so the list can only shrink.
+inside the same package. The rules are hard: there is no allowlist, a violation fails the test.
 """
 from __future__ import annotations
 
@@ -18,14 +16,15 @@ PKG = "honestsweep"
 
 # module (or package prefix) -> layer. Longest prefix wins.
 LAYERS = {
-    "honestsweep.errors": 0, "honestsweep.diagnostics": 0,
+    "honestsweep.errors": 0, "honestsweep.diagnostics": 0, "honestsweep._version": 0,
     "honestsweep.identity": 1, "honestsweep.grid": 1, "honestsweep.stats": 1,
     "honestsweep.ppy": 1, "honestsweep.progress": 1,
     "honestsweep.store": 2,
     "honestsweep.backends": 3, "honestsweep.analysis": 3,
-    "honestsweep.results": 4, "honestsweep.recording": 4,
-    "honestsweep.study": 5, "honestsweep.adapters": 5,
-    "honestsweep.report": 6,
+    # report reads the analysis layer and a duck-typed Results; Results.report() calls it, so it sits below
+    "honestsweep.report": 4, "honestsweep.recording": 4,
+    "honestsweep.results": 5,
+    "honestsweep.study": 6, "honestsweep.adapters": 6,
     "honestsweep.cli": 7,
     "honestsweep": 99,  # the package root (__init__): nothing below may import from it (R5)
 }
@@ -33,17 +32,8 @@ LAYERS = {
 # same-layer imports between different packages that the design states (grid builds on identity)
 SIBLINGS_OK = {("honestsweep.grid", "honestsweep.identity.params")}
 
-# (importer, imported) edges that break the layer rule today.
-KNOWN_VIOLATIONS = {
-    # results <-> report: Results.report imports the report, which imports results.autocorr_message
-    ("honestsweep.results", "honestsweep.report"),
-    # `from . import __version__` works only because __init__ assigns it before importing study (R5)
-    ("honestsweep.study", "honestsweep"),
-    ("honestsweep.report", "honestsweep"),
-    ("honestsweep.cli", "honestsweep"),
-    ("honestsweep.store.manifest", "honestsweep"),
-    ("honestsweep.store.env", "honestsweep"),
-}
+# The allowlists below must stay empty: the rules are hard, fix the import instead.
+KNOWN_VIOLATIONS: set[tuple[str, str]] = set()
 
 # (importer, imported module, name) for `from mod import _private` across modules (R6)
 KNOWN_PRIVATE_IMPORTS: set[tuple[str, str, str]] = set()
@@ -148,9 +138,8 @@ def test_no_new_layer_violations():
         f"fix the import, or move the module: {sorted(found - KNOWN_VIOLATIONS)}")
 
 
-def test_known_layer_violations_still_exist():
-    stale = KNOWN_VIOLATIONS - _layer_violations()
-    assert not stale, f"fixed: delete from KNOWN_VIOLATIONS: {sorted(stale)}"
+def test_allowlists_are_empty():
+    assert not KNOWN_VIOLATIONS and not KNOWN_PRIVATE_IMPORTS and not KNOWN_PRIVATE_POKES
 
 
 def _private_imports() -> set[tuple[str, str, str]]:

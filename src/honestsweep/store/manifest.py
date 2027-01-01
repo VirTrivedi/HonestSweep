@@ -23,7 +23,7 @@ SCHEMA_VERSION = 1  # also the database's PRAGMA user_version
 
 
 def _library_version() -> str:
-    from .. import __version__  # lazy: the package root imports this package
+    from .._version import __version__
     return __version__
 
 

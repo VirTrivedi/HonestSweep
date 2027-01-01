@@ -12,6 +12,7 @@ from .analysis import (
     Snapshot,
     autocorr_diagnostic,
     autocorr_measure,
+    autocorr_message,
     best_trial,
     build_honest,
     compute_evidence,
@@ -19,18 +20,10 @@ from .analysis import (
 )
 from .diagnostics import Channel
 from .ppy import check_periods_per_year, periods_per_year_from_meta
-from .stats.core import AUTOCORR_VIF_FLAG
 from .store import is_safe_key
 
 __all__ = ["Honest", "Results", "autocorr_diagnostic", "autocorr_message", "check_periods_per_year",
            "data_window_stats", "periods_per_year_from_meta"]
-
-
-def autocorr_message(ac1, vif) -> str:
-    """Caution text shown in flags, the report and `honestsweep show` when the best trial's returns
-    are serially correlated. Does not change any statistic or the verdict."""
-    return dg.autocorr_high(ac1, vif, AUTOCORR_VIF_FLAG).message
-
 
 
 

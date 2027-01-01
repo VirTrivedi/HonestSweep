@@ -14,6 +14,7 @@ repository root.
 | Module | Role |
 | --- | --- |
 | `src/honestsweep/__init__.py` | Exports `Study`, `stats`, `errors`, `diagnostics` and `__version__`. |
+| `src/honestsweep/_version.py` | `__version__`: a leaf module (no imports) so any layer can read the version. Release bumps edit this file. |
 | `src/honestsweep/errors.py` | `HonestSweepError` and its subclasses: the one error tree, each class also inheriting the builtin it replaced; carries the CLI `exit_code`. |
 | `src/honestsweep/diagnostics.py` | `Diagnostic` (code, severity, message, details), `Channel` (collect and emit as Python warnings), and one builder per code. The only place diagnostic text is written. |
 | `src/honestsweep/study.py` | `Study`: strategy registration, `run()` orchestration, `reset()`, periods-per-year inference. The only place trials are turned into ledger rows. |

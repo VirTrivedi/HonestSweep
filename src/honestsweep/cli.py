@@ -9,7 +9,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__
+from ._version import __version__
 from .analysis import autocorr_diagnostic, data_window_stats
 from .diagnostics import data_windows, render_cli
 from .errors import HonestSweepError, LedgerError, exit_code_for
