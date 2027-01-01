@@ -182,6 +182,6 @@ def test_ls_empty_hint_and_subcommand_help(home, capsys):
     with pytest.raises(SystemExit):
         main(["--help"])
     helptext = capsys.readouterr().out
-    for cmd in ("ls", "show", "report", "export"):
+    for cmd in ("ls", "show", "report", "export", "verify"):
         line = next(ln for ln in helptext.splitlines() if ln.strip().startswith(cmd + " "))
         assert len(line.split()) > 1, f"{cmd} has no help string"

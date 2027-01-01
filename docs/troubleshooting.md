@@ -98,13 +98,13 @@ ValueError: timeout must be a positive number of seconds or None, got '5'
 ### `sampler=` no longer exists
 
 ```text
-TypeError: Study.run() no longer takes sampler=: adaptive search moved out of Study.run. Call honestsweep.adapters.optuna.run_optuna(study, optuna_study, space, n_trials, ...) instead.
+TypeError: Study.run() no longer takes sampler=: adaptive search moved out of Study.run. Call honestsweep.adapters.optuna.run(study, optuna_study, space, n_trials, ...) instead.
 ```
 
-**Fix.** Call `run_optuna(study, optuna_study, space, n_trials)` from `honestsweep.adapters.optuna`.
+**Fix.** Call `run(study, optuna_study, space, n_trials)` from `honestsweep.adapters.optuna`.
 It has no `backend=`: it always runs on the local backend. `n_jobs=` (batch ask-and-tell) and
 `timeout=` are supported. `n_trials=` left `Study.run` with `sampler=`.
-Other mistakes with `run_optuna`:
+Other mistakes with the Optuna adapter's `run`:
 
 ```text
 ValueError: n_trials must be a positive integer when using an Optuna sampler

@@ -81,13 +81,10 @@ class RayBackend:
     """``n_jobs`` caps the trials in flight (``None``/-1: no cap). No per-trial timeout."""
 
     name = "ray"
-    capabilities = Capabilities(supports_timeout=False, needs_pickling=True)
+    capabilities = Capabilities(supports_timeout=False)
 
     def __init__(self, address: str | None = None):
         self.address = address
-
-    def max_in_flight(self, n_jobs: int | None, n_tasks: int) -> int:
-        return n_tasks if n_jobs in (None, -1) else resolve_n_jobs(n_jobs)
 
     def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | None = -1,
             timeout: float | None = None) -> Iterator[TrialOutcome]:

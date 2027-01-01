@@ -130,8 +130,9 @@ class Results:
     def best_returns(self) -> pd.Series:
         return self.snapshot().returns(self.best()["cache_key"])
 
-    def _autocorrelation(self, cache_key: str | None = None) -> tuple[float | None, float | None]:
-        """(lag-1 autocorrelation, 20-lag VIF) of the given trial's returns; None where undefined."""
+    def autocorrelation(self, cache_key: str | None = None) -> tuple[float | None, float | None]:
+        """(lag-1 autocorrelation, 20-lag VIF) of the given trial's returns (default: the best trial's);
+        None where undefined. Raises if there is no successful trial and no ``cache_key`` is given."""
         snap = self.snapshot()
         if cache_key is None:
             cache_key = best_trial(snap.ok, snap.ppy)["cache_key"]

@@ -38,7 +38,7 @@ returns the `TrialKey` of one configuration, whose `.cache_key` names its ledger
 file; it raises `StrategyNotRegisteredError` or `MissingDataError` when either is missing, and
 `UnstableParamError` for a parameter value without a stable form.
 
-### `Study.run(grid, backend="local", n_jobs=None, periods_per_year=None, force=False, progress=True, timeout=None, ray_address=None) -> Results`
+### `Study.run(grid, backend="local", n_jobs=None, periods_per_year=None, force=False, progress=None, timeout=None, ray_address=None) -> Results`
 
 | Argument | Meaning |
 |---|---|
@@ -53,9 +53,9 @@ file; it raises `StrategyNotRegisteredError` or `MissingDataError` when either i
 
 Raises `RuntimeError` if no strategy is registered or the study has no data, and `ValueError` for
 an unknown backend or an unsupported option combination (`timeout=` with `backend="ray"`).
-`sampler=` and `n_trials=` were removed: they raise `TypeError` naming `run_optuna`, below.
+`sampler=` and `n_trials=` were removed: they raise `TypeError` naming `honestsweep.adapters.optuna.run`, below.
 
-### `honestsweep.adapters.optuna.run_optuna(study, optuna_study, space, n_trials, *, periods_per_year=None, force=False, progress=None, n_jobs=None, timeout=None) -> Results`
+### `honestsweep.adapters.optuna.run(study, optuna_study, space, n_trials, *, periods_per_year=None, force=False, progress=None, n_jobs=None, timeout=None) -> Results`
 
 Adaptive search (`pip install "honestsweep[optuna]"`): Optuna proposes configurations and the
 study runs, caches and logs each one, so the trial count and the deflation statistics stay correct.
@@ -71,7 +71,11 @@ This replaces `Study.run(space, sampler=optuna_study, n_trials=N)`.
 | `timeout` | per-trial limit in seconds |
 
 `periods_per_year`, `force` and `progress` mean the same as in `Study.run`. There is no `backend=`:
-the adapter always uses the local backend.
+the adapter always uses the local backend. It runs each batch of proposals through
+`Study.run_proposed(configs, *, n_jobs, periods_per_year, force, progress, timeout, optuna_trials, new_snapshot)`,
+the supported entry point for any optimizer adapter: it runs an explicit list of configs exactly like
+`run` does and stores `optuna_trials[cache_key]` in the row's `optuna_trial` column. `run_optuna` is a
+deprecated alias of `run` (it emits `DeprecationWarning` and will be removed in the next release).
 
 ### `Study.trials() -> pd.DataFrame`
 The full ledger, one row per recorded run, in recorded order: failed trials and trials of earlier
@@ -306,6 +310,12 @@ st.dsr(sr, T, 0.0, 3.0, n_trials=240, var_sharpe=0.0004)  # = psr(..., sr_benchm
 
 ```text
 honestsweep ls
-honestsweep show <study>
+honestsweep show <study> [--json]
+honestsweep export <study> [--format csv|json] [--out FILE]
+honestsweep verify <study> [--json]
 honestsweep report <study> [-o report.html]
 ```
+
+`verify` wraps `Ledger.verify()` (`IntegrityReport`): exit 0 when clean, 1 when a returns file is
+missing, unreadable, the wrong length or fails its checksum; orphan and superseded files are listed
+as information only. See the [guide](guide.md#cli) for the output and the exit codes.

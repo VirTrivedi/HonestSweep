@@ -167,14 +167,14 @@ runs, caches and logs each one, so the trial count and the deflation statistics 
 ```python
 import optuna
 import honestsweep as hs
-from honestsweep.adapters.optuna import run_optuna
+from honestsweep.adapters.optuna import run
 
 def space(trial):
     return {"lookback": trial.suggest_int("lookback", 5, 120),
             "hold": trial.suggest_categorical("hold", [1, 5, 10, 20])}
 
 ostudy = optuna.create_study(direction="maximize")       # the objective is per-period Sharpe
-res = run_optuna(study, ostudy, space, n_trials=100)
+res = run(study, ostudy, space, n_trials=100)
 ```
 
 (`pip install "honestsweep[optuna]"`.) Each proposed configuration goes through the normal path:
@@ -183,7 +183,7 @@ hit and its stored Sharpe is told to Optuna again. Failed trials are told to Opt
 Optuna's trial number is stored in the ledger's `optuna_trial` column.
 
 By default trials run one at a time, so each proposal sees every earlier result. Two options
-work with `run_optuna` (it always uses the local backend):
+work with the adapter's `run` (it always uses the local backend):
 
 - `n_jobs=N` asks Optuna for N trials at once, runs them in parallel on the local process pool,
   then tells all N results before the next batch (batch ask-and-tell). The sampler is less
@@ -195,7 +195,7 @@ work with `run_optuna` (it always uses the local backend):
   trial (it still counts) and told to Optuna as failed. Each trial then runs in a fresh worker
   process, which costs process start-up per batch.
 
-`run_optuna` has no `backend=`, so Ray cannot be combined with it. (`Study.run(..., sampler=...)` was removed; it raises `TypeError`.) If a run is
+The adapter's `run` has no `backend=`, so Ray cannot be combined with it. (`Study.run(..., sampler=...)` was removed; it raises `TypeError`.) If a run is
 interrupted, trials that finished are kept in the ledger and told to Optuna; the rest are told
 to Optuna as failed so none stays in the running state (they have no ledger row).
 
@@ -267,6 +267,7 @@ honestsweep ls                                   # studies under $HONESTSWEEP_HO
 honestsweep show momentum                        # ledger rows, distinct trials, failures, code versions, last 10 rows
 honestsweep show momentum --json                 # the honest() statistics as JSON
 honestsweep export momentum --format csv --out runs/momentum.csv   # every ledger row, failed trials included
+honestsweep verify momentum                        # check every ledger row against its returns file (exit 1 if damaged; --json for machines)
 honestsweep report momentum -o report.html       # write the report from the ledger alone
 ```
 
@@ -280,3 +281,15 @@ empty study exits 1.
 `--out PATH` (missing parent folders are created). Output is always UTF-8. In JSON, `params` is
 a JSON object and missing values are `null`; in CSV, `params` is the ledger's JSON text. `show
 --json` uses the same data hash as `report` and exits 1 if there are no successful trials.
+
+`verify` checks the newest successful row of every trial against its returns file: the file exists and
+parses, has the recorded number of rows, and matches the recorded SHA-256. It exits 0 when every
+file checks out and 1 when any is missing, unreadable, the wrong length or fails its checksum (it
+lists each one). Returns files no row refers to (`orphan`, a crash between the file and its row
+leaves one) and files of older rows a forced rerun replaced (`superseded`) are reported separately
+as information and never change the exit status. `--json` prints
+`{"ok", "checked", "problems": [{"kind", "cache_key", "detail"}], "orphans", "superseded"}`.
+
+Exit codes: 0 success; 2 a usage error (an invalid study name, bad arguments); 1 everything else
+(no such study, an unusable ledger, nothing to report, a corrupt ledger from `verify`). Errors
+print one `honestsweep: ...` line on stderr, never a traceback.

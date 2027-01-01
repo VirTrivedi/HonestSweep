@@ -16,6 +16,6 @@ def run(s, grid, **kw):
 
 
 def run_opt(study, space, *, sampler, n_trials=None, **kw):
-    """Adaptive search through the Optuna adapter: ``run_optuna(study, sampler, space, n_trials, ...)``."""
-    from honestsweep.adapters.optuna import run_optuna
-    return run_optuna(study, sampler, space, n_trials, **kw)
+    """Adaptive search through the Optuna adapter: ``run(study, sampler, space, n_trials, ...)``."""
+    from honestsweep.adapters.optuna import run as run_adapter
+    return run_adapter(study, sampler, space, n_trials, **kw)

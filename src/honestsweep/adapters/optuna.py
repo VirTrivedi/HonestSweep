@@ -2,16 +2,16 @@
 
 Usage::
 
-    from honestsweep.adapters.optuna import run_optuna
-    run_optuna(study, optuna_study, space, n_trials=50)
+    from honestsweep.adapters.optuna import run
+    run(study, optuna_study, space, n_trials=50)
 
-``space(trial) -> dict`` calls ``trial.suggest_*`` and returns the strategy parameters.
-Each proposed config goes through the normal ``Study.run`` path (it used to be reachable as
-``Study.run(space, sampler=..., n_trials=...)``; that keyword is gone) (cache, ledger, failure
-isolation). A config already in the ledger is a cache hit: no new trial is recorded, its stored
-per-period Sharpe is told to Optuna again. A failed trial (strategy error or undefined
-volatility) is told to Optuna as FAIL. Optuna's trial number is stored in the ledger's
-``optuna_trial`` column for trials that actually ran; cache hits create no new row.
+``space(trial) -> dict`` calls ``trial.suggest_*`` and returns the strategy parameters. Each proposed
+config is run by ``Study.run_proposed`` (the same cache, ledger and failure isolation as
+``Study.run``; the old ``Study.run(space, sampler=..., n_trials=...)`` keyword form is gone).
+A config already in the ledger is a cache hit: no new trial is recorded, and its stored per-period
+Sharpe is told to Optuna again. A failed trial (strategy error or undefined volatility) is told to
+Optuna as FAIL. Optuna's trial number is stored in the ledger's ``optuna_trial`` column for trials
+that actually ran; cache hits create no new row.
 
 Caveat: adaptive search makes trials less independent, since later proposals depend on earlier
 results. The raw trial count therefore overstates how many independent bets were made, which is
@@ -20,6 +20,7 @@ why the effective N reported by ``honest()`` matters more here than for a grid.
 from __future__ import annotations
 
 import contextlib
+import warnings
 from collections.abc import Callable
 from typing import Any
 
@@ -27,6 +28,8 @@ from ..backends.base import check_timeout
 from ..backends.njobs import resolve_n_jobs
 from ..errors import BackendUnavailableError, UsageError, UsageTypeError
 from ..ppy import check_periods_per_year
+
+__all__ = ["run", "run_optuna"]
 
 
 def _import_optuna():
@@ -41,9 +44,9 @@ def _resolve_batch(n_jobs) -> int:
     return resolve_n_jobs(n_jobs, none=1)
 
 
-def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
-               periods_per_year: int | None = None, force: bool = False, progress: bool | None = None,
-               n_jobs: int | None = None, timeout: float | None = None):
+def run(study, optuna_study, space: Callable, n_trials: int | None, *,
+        periods_per_year: int | None = None, force: bool = False, progress: bool | None = None,
+        n_jobs: int | None = None, timeout: float | None = None):
     """Run ``n_trials`` ask/tell rounds of ``optuna_study`` through ``study``. Returns Results.
 
     The told objective is the per-period Sharpe, so the Optuna study should maximize.
@@ -84,12 +87,10 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
                 k = study.trial_key(params).cache_key
                 unique.setdefault(k, (trial.number, params))
             configs = [p for _, p in unique.values()]
-            run_id = study.ledger.next_run_id()
-            res = study.run(configs, n_jobs=min(batch, len(configs)),
-                            periods_per_year=periods_per_year, force=force,
-                            progress=progress, timeout=timeout, _run_id=run_id,
-                            _refresh=first_batch,
-                            _optuna_trials={k: num for k, (num, _) in unique.items()})
+            res = study.run_proposed(configs, n_jobs=min(batch, len(configs)),
+                                     periods_per_year=periods_per_year, force=force,
+                                     progress=progress, timeout=timeout, new_snapshot=first_batch,
+                                     optuna_trials={k: num for k, (num, _) in unique.items()})
             first_batch = False
             while asked:  # pop as told, so cleanup below never re-tells a finished trial
                 trial, params = asked[0]
@@ -114,6 +115,13 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
                     else:
                         optuna_study.tell(trial, sharpe)
     return res
+
+
+def run_optuna(*args, **kwargs):
+    """Deprecated alias of ``run``; it will be removed in the next release."""
+    warnings.warn("honestsweep.adapters.optuna.run_optuna is renamed to honestsweep.adapters.optuna.run",
+                  DeprecationWarning, stacklevel=2)
+    return run(*args, **kwargs)
 
 
 def _sharpe_for(study, params: dict) -> float | None:

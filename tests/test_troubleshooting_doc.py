@@ -63,7 +63,7 @@ def test_invalid_timeout(tmp_path, bad):
 def test_sampler_keyword_removed(tmp_path):
     s = _study(tmp_path)
     _raises(TypeError, "Study.run() no longer takes sampler=: adaptive search moved out of Study.run. "
-            "Call honestsweep.adapters.optuna.run_optuna(study, optuna_study, space, n_trials, ...) instead.",
+            "Call honestsweep.adapters.optuna.run(study, optuna_study, space, n_trials, ...) instead.",
             lambda: s.run(lambda t: {"k": 1}, sampler=object(), backend="ray"))
 
 
@@ -122,7 +122,7 @@ def test_missing_optional_packages(tmp_path, monkeypatch):
     _raises(ImportError, "the 'ray' backend requires Ray: pip install honestsweep[ray]",
             lambda: s.run({"k": [1]}, backend="ray", progress=False))
     monkeypatch.setitem(sys.modules, "optuna", None)
-    from honestsweep.adapters.optuna import run_optuna
+    from honestsweep.adapters.optuna import run as run_optuna
     _raises(ImportError, "the Optuna adapter needs optuna: pip install honestsweep[optuna]",
             lambda: run_optuna(s, object(), lambda t: {"k": 1}, 1))
 
