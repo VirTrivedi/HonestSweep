@@ -40,7 +40,7 @@ jobs:
       - name: Build 50-trial study
         run: |
           export HONESTSWEEP_HOME=$RUNNER_TEMP/hs
-          python - <<'PY'
+          cat > $RUNNER_TEMP/build.py <<'PY'
           import numpy as np, pandas as pd
           import honestsweep as hs
           if __name__ == "__main__":
@@ -53,6 +53,7 @@ jobs:
               s.run({"a": list(range(50))}, n_jobs=1, progress=False)
               print(len(s.trials()), "trials")
           PY
+          python $RUNNER_TEMP/build.py
           HONESTSWEEP_HOME=$RUNNER_TEMP/hs python -m honestsweep.cli show study | head -5
       - name: Write driver
         run: |
