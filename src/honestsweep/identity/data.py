@@ -15,10 +15,12 @@ Column names, index names and the column order are part of the hash. Anything el
 from __future__ import annotations
 
 import datetime as _dt
+import decimal
 import hashlib
 import json
 import math
 import struct
+from typing import NoReturn
 
 import numpy as np
 import pandas as pd
@@ -30,7 +32,7 @@ _NAN = np.float64("nan").tobytes()
 _NONE_ID = PREFIX + "none"
 
 
-def _fail(what: str, why: str):
+def _fail(what: str, why: str) -> NoReturn:
     raise IdentityError(
         f"cannot hash {what}: {why}. Convert it to numbers, strings, datetimes or categories "
         "(a repr of an object is not stable, so it is never used).")
@@ -71,6 +73,14 @@ def _element(x) -> bytes:
         return b"f" + _float_bytes(np.array([x], dtype="<f8"))
     if isinstance(x, bytes):
         return b"y" + _u32(len(x)) + x
+    if isinstance(x, pd.Period):
+        s = f"{x.freqstr}|{x}".encode()
+        return b"p" + _u32(len(s)) + s
+    if isinstance(x, decimal.Decimal):
+        s = str(x).encode()
+        return b"D" + _u32(len(s)) + s
+    if isinstance(x, _dt.date) and not isinstance(x, _dt.datetime):
+        return b"d" + x.isoformat().encode()
     if isinstance(x, (pd.Timestamp, _dt.datetime, np.datetime64)):
         t = pd.Timestamp(x)
         return b"t" + struct.pack("<q", int((t.tz_convert("UTC") if t.tzinfo else t).value))
@@ -89,8 +99,10 @@ def _ns(values, what: str) -> tuple[str, np.ndarray]:
     outside the nanosecond range (years before 1677 / after 2262). The unit is chosen from the
     values only, so every pandas version agrees."""
     arr = values
-    if not hasattr(arr, "as_unit"):  # pandas < 2, or a plain numpy array
-        a = np.asarray(arr)
+    if not hasattr(arr, "as_unit"):
+        if hasattr(arr, "asi8"):  # pandas < 2: datetimes are always nanoseconds
+            return "", np.asarray(arr.asi8, dtype="<i8")
+        a = np.asarray(arr)  # a plain numpy datetime64/timedelta64 array
         kind = a.dtype.kind
         try:
             return "", a.astype(f"{kind}8[ns]").view("<i8")
@@ -207,6 +219,8 @@ def _update(h, data, path: str) -> None:
             h.update(b"".join(_element(x) for x in flat))
         else:
             _encode(h, data.reshape(-1), path)
+    elif data is None or isinstance(data, (str, bool, int, float, bytes, np.generic)):
+        h.update(b"scalar" + _element(data.item() if isinstance(data, np.generic) else data))
     elif isinstance(data, dict):
         h.update(b"dict")
         for k in sorted(data, key=str):

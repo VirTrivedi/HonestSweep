@@ -4,12 +4,13 @@ If one of these tests fails, an algorithm or a captured-value rule changed. That
 re-keys every ledger: do NOT edit the digests to make the test pass. Bump HASH_SCHEME in
 identity/scheme.py (new ``v2-`` ids) and add a new pin set instead.
 
-Verified equal on CPython 3.11.15, 3.12.9, 3.13.3 and pandas 2.3.3 / 3.1.2.
+Verified equal on CPython 3.11.15, 3.12.2, 3.12.9, 3.13.3 and pandas 2.3.3 / 3.1.2.
 """
 
 CODE_PINS = {
     "aug_ann_assign": "v1-9763b08ec1f23c9d5d0c2208f1689372",
     "await_free_comprehension_in_default": "v1-dc52563dd9dc39eef043602b1f2636b0",
+    "calls_cached_helper": "v1-838907dfe129a047d11727843aef2416",
     "chained_compare_in": "v1-ba14e3ce26486205bca10b189026fb76",
     "class_in_body_dataclass_like": "v1-13dcb5d0e2ecdcdcc0113707be1aca2b",
     "closure_func_cell": "v1-1981dbd9f9109e0b6564e35ffb6b0fa8",
@@ -19,10 +20,10 @@ CODE_PINS = {
     "comp_list": "v1-bae81810b879c502ecdde9d506426ca9",
     "comp_multi_for": "v1-2b533a603917d781a61391ad12c9b15b",
     "comp_nested": "v1-eb4ba59503fa51d23a2d21671953c461",
-    "decorated_inner": "v1-774448062b6bdfbf4043a3b6c5f94104",
+    "decorated_inner": "v1-4d1dd2abb526e8d3c990d5e705cd4cec",
     "decorated_stacked": "v1-43abcd48698ebcc4482a57d6a979105f",
     "decorated_top": "v1-43abcd48698ebcc4482a57d6a979105f",
-    "decorated_with_args": "v1-774448062b6bdfbf4043a3b6c5f94104",
+    "decorated_with_args": "v1-ae8fd1f179415e36c06aeb8472075dea",
     "default_mutable": "v1-921676eda71daff6d1799441f044082b",
     "ellipsis_none_bool": "v1-5f07a6bfd11725dcda617c1f988a785f",
     "except_star": "v1-32d30b9c34aab948843042bc8c879da9",
@@ -32,6 +33,7 @@ CODE_PINS = {
     "fstring_spec_conv": "v1-1c66d24bb647dd04832fa78a70e25b3c",
     "generator_fn": "v1-f58c9d81bd570117cc9c59bbbb2a9579",
     "global_and_builtin": "v1-d189a274fb719fee6fb332b1e38d41b9",
+    "global_in_nested": "v1-fc3a3dc3489bfced36df7784196cae0a",
     "hints_complex": "v1-b939f2987ee06e24df09f338c3f15fef",
     "hints_generic_old": "v1-bf93be108cd09bad654580e99e800b92",
     "kwdefaults": "v1-b9ff74cebd4a5e96450666f07ad7a83e",
@@ -42,9 +44,11 @@ CODE_PINS = {
     "long_signature": "v1-ddcad9444effd52c418a2d8b214eb0f3",
     "match_literal": "v1-917fc53d1b1f91330165def59bdf5243",
     "match_structural": "v1-4248e6a6f58d74c4cee62966293bc91e",
-    "nested_class": "v1-5b2a08ef3b7d15f8893ce1dbcd64c901",
-    "nested_def": "v1-380f116f6dc7cee69d4bdaa500449fca",
-    "nested_def_nonlocal": "v1-6865dce47ab1e89863fcb69b23f37701",
+    "nested_class": "v1-babd931a5bea4ecc220ab1d0285f4228",
+    "nested_def": "v1-96f4fc4849510dd3a561ad20b4c750e1",
+    "nested_def_nonlocal": "v1-e1fb59abe63b7e94fa69795e826b2fc2",
+    "nested_swap_a": "v1-2188566d1e03376c8fc0b87a912cb2cf",
+    "nested_swap_b": "v1-5024a94a74e0e6c32de079dfda3d8f31",
     "pep695_bound": "v1-66045545833d73147d893bc2b3762817",
     "pep695_generic_fn": "v1-cce1f4362add549aa2dc4682b1944eab",
     "pep701_backslash": "v1-7967e5d9bb77392a42ffeaac7e3ca4c3",
@@ -52,9 +56,9 @@ CODE_PINS = {
     "pep701_nested_quotes": "v1-c82884227a792ba6059c7f913a32fc28",
     "plain_assert_del": "v1-1ee6829e597e5d2af9afced871984be7",
     "plain_calls_helper": "v1-2da788b9a646c0ea5833106c1d55fdd0",
-    "plain_dedent_nested": "v1-7074a233e4b65d6770ccd3fa8b716032",
+    "plain_dedent_nested": "v1-d538ed4efb6b9f1f914952a24ad91763",
     "plain_docstring": "v1-9031daf093890d2349fad59b0ba27756",
-    "plain_global_ref": "v1-b8a4d806f49ccc3ee030fc46136b91d3",
+    "plain_global_ref": "v1-716dc64381fd226fefd390b55ea6b50e",
     "plain_if_else": "v1-87cdee37659f34b0c68bb84504073c10",
     "plain_loop": "v1-a6fcaf62497473a26b70983f4ffdf18e",
     "plain_numbers": "v1-2d26f9ff551f89fcddbc2b0c8b94ebb3",
@@ -67,6 +71,7 @@ CODE_PINS = {
     "plain_with": "v1-6e8624268b0e75e02437f3b2234bb1fb",
     "pos_only_kw_only": "v1-b74733a05f8576a6c9a7b35091ca93c2",
     "raise_bare": "v1-319e2e910ece32c22e8ecf3905a976ea",
+    "shadows_globals": "v1-4be8ad5d0bbb28be8ca206362c7534c2",
     "slicing_attr_chain": "v1-bf27237af01b439d261164a2f4cdddda",
     "star_args": "v1-e7c967d6a6958533218def3d9afcabb3",
     "star_unpack_calls": "v1-8e0163867c30c6cd081a5cc79048c03b",

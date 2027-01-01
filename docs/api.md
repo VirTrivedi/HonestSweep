@@ -75,7 +75,7 @@ Record that `n` more trials were run elsewhere; they count toward N in `honest()
 Attach a note and optional tags to an existing trial, by `cache_key` or params dict. Stored separately; trial rows are never changed. `Study.annotations()` lists them.
 
 ### `Study.reset(confirm=False)`
-Wipes the trial history. Requires `confirm=True`; logs the event.
+Wipes the trial history and the stored strategy sources (`code_versions`). Requires `confirm=True`; logs the event.
 
 ## `honestsweep.results.Results`
 

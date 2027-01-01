@@ -263,8 +263,10 @@ helper edited: False
 edit one level down: False
 ```
 
-What is *not* reachable by name is not seen: a function looked up in a registry, by `getattr`, or
-imported dynamically. List those in `depends_on`; their source is then folded in (the order of the
+What is *not* reachable by name is not seen: a function looked up in a registry, by `getattr`,
+imported dynamically, or reached through an imported module (`signals.compute(d)` records only the
+module name, so edits inside `compute` are invisible; classes are likewise recorded by name). List
+those functions in `depends_on`; their source is then folded in (the order of the
 list matters).
 
 <!-- runnable -->

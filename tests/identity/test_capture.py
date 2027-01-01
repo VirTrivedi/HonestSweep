@@ -1,4 +1,5 @@
 """The code-hash capture policy: what a strategy's identity includes, and what is an error."""
+import dataclasses
 import threading
 
 import numpy as np
@@ -252,3 +253,120 @@ def _multiline_lambda():
 def test_multiline_lambda_fragment_is_hashed_as_collapsed_text():
     assert code_id(_multiline_lambda()) == code_id(_multiline_lambda())
     assert "key=lambda v: -v" in strategy_identity(_multiline_lambda()).source
+
+
+# ---- scopes, nested functions, callables ----
+
+def test_nested_function_names_and_decorators_are_logic():
+    def swap1(d):
+        def a(x):
+            return x + 1
+
+        def b(x):
+            return x + 2
+        return a(d)
+
+    def swap2(d):
+        def a(x):
+            return x + 2
+
+        def b(x):
+            return x + 1
+        return a(d)
+
+    assert code_id(swap1) != code_id(swap2)  # same bodies in the same order, different logic
+
+    def deco1(d):
+        @staticmethod_like
+        def a(x):
+            return x
+        return a(d)
+
+    def deco2(d):
+        def a(x):
+            return x
+        return a(d)
+
+    assert code_id(deco1) != code_id(deco2)  # noqa: B015
+
+
+def staticmethod_like(f):
+    return f
+
+
+def test_locals_and_comprehension_variables_do_not_capture_same_named_globals(monkeypatch):
+    def f(d):
+        return sorted([1, 2], key=lambda v: -v) + [i * 2 for i in range(3)] + [d]
+
+    a = code_id(f)
+    monkeypatch.setitem(f.__globals__, "v", 1)
+    monkeypatch.setitem(f.__globals__, "i", 7)
+    assert code_id(f) == a
+
+
+def test_global_used_only_inside_a_nested_function_or_lambda_is_captured(monkeypatch):
+    def f(d):
+        def inner():
+            return NESTED_CONST  # noqa: F821
+        g = lambda: NESTED_LAMBDA  # noqa: E731, F821
+        return inner() + g() + d
+
+    monkeypatch.setitem(f.__globals__, "NESTED_CONST", 1)
+    monkeypatch.setitem(f.__globals__, "NESTED_LAMBDA", 1)
+    a = code_id(f)
+    monkeypatch.setitem(f.__globals__, "NESTED_LAMBDA", 2)
+    assert code_id(f) != a
+    monkeypatch.setitem(f.__globals__, "NESTED_LAMBDA", 1)
+    monkeypatch.setitem(f.__globals__, "NESTED_CONST", 2)
+    assert code_id(f) != a
+
+
+@dataclasses.dataclass
+class _Model:
+    w: int
+
+    def predict(self, x):
+        return x * self.w
+
+
+def test_bound_methods_hash_their_function_and_their_object():
+    assert code_id(make(_Model(1).predict)) == code_id(make(_Model(1).predict))
+    assert code_id(make(_Model(1).predict)) != code_id(make(_Model(2).predict))  # different instance state
+
+    class Unhashable:
+        def __init__(self, w):
+            self.w = w
+
+        def predict(self, x):
+            return x * self.w
+
+    with pytest.raises(UnstableCaptureError):
+        code_id(make(Unhashable(1).predict))  # an object with hidden state: an error, not a name
+
+    class Opaque:
+        def go(self):
+            return 1
+
+    with pytest.raises(UnstableCaptureError):
+        code_id(make(Opaque().go))
+    assert code_id(make({"a": 1}.get)) != code_id(make({"a": 2}.get))  # a builtin bound method: by its dict
+    with pytest.raises(UnstableCaptureError):
+        code_id(make(np.random.default_rng(0).normal))
+
+
+def test_lru_cached_helper_is_hashed_by_source_not_name():
+    import functools
+
+    def mk(k):
+        @functools.lru_cache(maxsize=None)
+        def helper_fn(x):
+            return x + k
+        return helper_fn
+
+    def user(fn):
+        def f(d):
+            return fn(d)
+        return f
+
+    assert code_id(user(mk(1))) == code_id(user(mk(1)))
+    assert code_id(user(mk(1))) != code_id(user(mk(2)))  # the closure of the wrapped function counts

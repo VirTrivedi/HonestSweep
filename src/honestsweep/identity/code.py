@@ -25,9 +25,11 @@ strategy's output).
 from __future__ import annotations
 
 import ast
+import dis
 import hashlib
 import inspect
 import json
+import sys
 import sysconfig
 import textwrap
 import types
@@ -97,23 +99,26 @@ def _read_source(fn: Callable) -> str:
             "as a normal top-level function") from e
 
 
-def _normalize(fn: Callable) -> tuple[str, str, ast.AST | None]:
-    """(canonical text, readable source, tree) of fn; tree is None for an unparseable fragment."""
+def _normalize(fn: Callable) -> tuple[str, str]:
+    """(canonical text, readable source) of fn.
+
+    Only the function itself loses its decorators and name: nested functions keep both, because a
+    nested ``def a`` called as ``a(x)`` and a nested ``def b`` are different logic.
+    """
     src = _read_source(fn)
     try:
         tree = ast.parse(src)
     except SyntaxError:
         collapsed = " ".join(src.split())
-        return "raw:" + collapsed, collapsed, None
+        return "raw:" + collapsed, collapsed
     _strip_docstrings(tree)
-    for node in ast.walk(tree):  # decorators are not strategy logic
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            node.decorator_list = []
+    outer = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for node in outer:  # decorators are not strategy logic
+        node.decorator_list = []
     readable = ast.unparse(tree)
-    for node in ast.walk(tree):  # renaming a function is not a logic change
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            node.name = "_"
-    return "ast:" + _canon(tree), readable, tree
+    for node in outer:  # renaming the function is not a logic change
+        node.name = "_"
+    return "ast:" + _canon(tree), readable
 
 
 # -- what counts as library code -----------------------------------------------------------
@@ -138,6 +143,20 @@ def _is_library(fn: types.FunctionType) -> bool:
     return any(path.startswith(r) for r in _library_roots())
 
 
+def _is_library_module(module: str | None) -> bool:
+    """True for builtins, the standard library and installed third-party packages."""
+    if not module:
+        return False
+    top = module.split(".")[0]
+    if top == "builtins" or top in sys.stdlib_module_names:
+        return True
+    f = getattr(sys.modules.get(top), "__file__", None)
+    if not f:
+        return False
+    path = str(Path(f).resolve())
+    return "site-packages" in path or "dist-packages" in path or any(path.startswith(r) for r in _library_roots())
+
+
 def _qualname(obj) -> str:
     return f"{getattr(obj, '__module__', '?')}.{getattr(obj, '__qualname__', getattr(obj, '__name__', '?'))}"
 
@@ -153,15 +172,28 @@ class _Walk:
 
     # a value captured by closure / default / global
     def value(self, fn_name: str, name: str, v, where: str, depth: int) -> str | None:
+        if callable(v) and hasattr(v, "__wrapped__"):  # functools.wraps, lru_cache ...
+            v = inspect.unwrap(v)
         if isinstance(v, types.FunctionType):
             return self.function_ref(v, depth + 1, fn_name, name)
         if isinstance(v, types.ModuleType):
             return json.dumps({"$module": v.__name__})
         if isinstance(v, type):
             return json.dumps({"$class": _qualname(v)})
-        if (isinstance(v, (types.BuiltinFunctionType, np.ufunc))
-                or (callable(v) and hasattr(v, "__qualname__") and hasattr(v, "__module__"))):
-            return json.dumps({"$ref": _qualname(v)})  # library callables: by name (np.mean ...)
+        if isinstance(v, (types.MethodType, types.BuiltinMethodType)):
+            owner = getattr(v, "__self__", None)
+            if owner is None or isinstance(owner, types.ModuleType):
+                return json.dumps({"$ref": _qualname(v)})  # len, math.sqrt
+            # a bound method is its function plus the object it is bound to: two models'
+            # .predict are different code
+            func = getattr(v, "__func__", None)
+            fpart = (self.function_ref(func, depth + 1, fn_name, name) if isinstance(func, types.FunctionType)
+                     else json.dumps({"$ref": _qualname(v)}))
+            opart = self.value(fn_name, name, owner, where, depth + 1)
+            return None if opart is None else json.dumps({"$method": [fpart, opart]})
+        if isinstance(v, np.ufunc) or (callable(v) and hasattr(v, "__qualname__")
+                                       and _is_library_module(getattr(v, "__module__", None))):
+            return json.dumps({"$ref": _qualname(v)})  # library callables by name (np.mean ...)
         if isinstance(v, (np.ndarray, pd.DataFrame, pd.Series, pd.Index)):
             if where == "global":
                 return None
@@ -204,7 +236,7 @@ class _Walk:
         return d
 
     def _digest(self, fn: types.FunctionType, depth: int) -> str:
-        norm, readable, tree = _normalize(fn)
+        norm, readable = _normalize(fn)
         self.sources.append((getattr(fn, "__qualname__", "?"), readable))
         code = fn.__code__
         qn = getattr(fn, "__qualname__", "?")
@@ -232,7 +264,7 @@ class _Walk:
             put("defaults", name, v, "keyword default")
 
         local = set(code.co_varnames) | set(code.co_freevars)
-        for name in sorted(_global_names(code, tree) - local):
+        for name in sorted(_global_names(code) - local):
             if name in fn.__globals__ and name not in self.ignore:
                 put("globals", name, fn.__globals__[name], "global")
         body = json.dumps({"src": norm, **caps}, sort_keys=True, separators=(",", ":"))
@@ -258,13 +290,18 @@ def _capture_msg(fn_name: str, name: str, where: str, v, detail: str) -> str:
             f"(a logger, a lock), exclude it with @study.strategy(ignore_captures=[{name!r}]).")
 
 
-def _global_names(code: types.CodeType, tree: ast.AST | None) -> set[str]:
-    if tree is not None:
-        return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
-    names = set(code.co_names)
+def _global_names(code: types.CodeType) -> set[str]:
+    """Names the function loads as globals, including from nested functions, lambdas and classes.
+
+    Read from ``LOAD_GLOBAL`` / ``LOAD_NAME`` instructions (their names only, never opcodes or
+    bytecode), so a local or comprehension variable that shares a name with a module-level
+    variable is not mistaken for it, whichever Python version compiled it.
+    """
+    names = {i.argval for i in dis.get_instructions(code)
+             if i.opname in ("LOAD_GLOBAL", "LOAD_NAME") and isinstance(i.argval, str)}
     for c in code.co_consts:
         if isinstance(c, types.CodeType):
-            names |= _global_names(c, None)
+            names |= _global_names(c)
     return names
 
 
@@ -287,14 +324,14 @@ def strategy_identity(fn: Callable, depends_on: Iterable[Callable] | None = None
             f"cannot read the source of strategy {name!r} (it is not a plain Python function); "
             "define it in a .py file as a normal top-level function")
     parts = [walk.digest(inner, 0)]
-    for h in depends_on or ():
-        hi = inspect.unwrap(h)
+    for extra in depends_on or ():
+        hi = inspect.unwrap(extra)
         if not isinstance(hi, types.FunctionType):
-            raise StrategySourceError(f"cannot read the source of depends_on entry {h!r}")
+            raise StrategySourceError(f"cannot read the source of depends_on entry {extra!r}")
         parts.append(walk.digest(hi, 0))
-    h = hashlib.sha256(("honestsweep-code-c1\0" + "\0".join(parts)).encode()).hexdigest()
+    digest = hashlib.sha256(("honestsweep-code-c1\0" + "\0".join(parts)).encode()).hexdigest()
     src = "\n\n".join(f"# {qn}\n{s}" if i else s for i, (qn, s) in enumerate(walk.sources))
-    return StrategyIdentity(tag(h, CODE_ID_HEX), src)
+    return StrategyIdentity(tag(digest, CODE_ID_HEX), src)
 
 
 def code_id(fn: Callable, depends_on: Iterable[Callable] | None = None,

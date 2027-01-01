@@ -68,6 +68,20 @@ def test_none_empty_and_containers():
     assert data_id((a, b)) != data_id((b, a))
 
 
+def test_scalars_lists_and_object_cells_of_dates_decimals_periods():
+    import datetime
+    import decimal
+
+    assert data_id([1, 2, 3]) == data_id([1, 2, 3]) != data_id([1, 2, 4])
+    assert data_id(1) != data_id(1.0)
+    df = pd.DataFrame({"d": [datetime.date(2020, 1, 1), datetime.date(2020, 1, 2)],
+                       "x": [decimal.Decimal("1.5"), decimal.Decimal("2")]})
+    assert data_id(df) == data_id(df.copy())
+    assert data_id(df) != data_id(df.assign(x=[decimal.Decimal("1.5"), decimal.Decimal("3")]))
+    p = pd.Series([1.0, 2.0], index=pd.period_range("2020-01", periods=2, freq="M"))
+    assert data_id(p) != data_id(p.set_axis(pd.period_range("2020-02", periods=2, freq="M")))
+
+
 def test_categorical_nullable_and_bool_columns():
     c1 = pd.DataFrame({"c": pd.Categorical(["x", "y", "x"])})
     c2 = pd.DataFrame({"c": pd.Categorical(["x", "y", "y"])})
@@ -96,14 +110,15 @@ def test_unsupported_inputs_raise_instead_of_using_repr():
     with pytest.raises(IdentityError, match="not a supported data type"):
         data_id(object())
     with pytest.raises(IdentityError, match="supported data type"):
-        data_id("just a string")
+        data_id({1, 2})
     with pytest.raises(IdentityError):
         data_id(pd.DataFrame({"c": np.array([1 + 2j])}))
 
 
 @needs_units
 def test_timestamps_outside_the_nanosecond_range_use_microseconds():
-    wide = pd.DatetimeIndex(["1500-01-01", "2020-01-01"]).as_unit("s")
-    same = pd.DatetimeIndex(["1500-01-01", "2020-01-01"]).as_unit("us")
+    raw = np.array(["1500-01-01", "2020-01-01"], dtype="datetime64[s]")
+    wide = pd.DatetimeIndex(raw).as_unit("s")
+    same = pd.DatetimeIndex(raw).as_unit("us")
     assert data_id(pd.Series([1.0, 2.0], index=wide)) == data_id(pd.Series([1.0, 2.0], index=same))
-    assert data_id(pd.Series([1.0, 2.0], index=wide)) != data_id(pd.Series([1.0, 2.0], index=wide + pd.Timedelta(days=1)))
+    assert data_id(pd.Series([1.0, 2.0], index=wide)) != data_id(pd.Series([1.0, 2.0], index=pd.DatetimeIndex(raw + np.timedelta64(1, "D")).as_unit("s")))

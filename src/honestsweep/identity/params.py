@@ -19,6 +19,7 @@ import json
 import math
 import pathlib
 from collections.abc import Mapping
+from typing import NoReturn
 
 import numpy as np
 
@@ -27,7 +28,7 @@ from ..errors import UnstableParamError
 _MAX_DEPTH = 32
 
 
-def _fail(path: str, v, why: str = ""):
+def _fail(path: str, v, why: str = "") -> NoReturn:
     t = f"{type(v).__module__}.{type(v).__qualname__}"
     raise UnstableParamError(
         f"param {path} has a value of type {t}{why}, which has no stable canonical form. "
@@ -93,8 +94,8 @@ def _canon(v, path: str, depth: int):
     if isinstance(v, decimal.Decimal):
         return {"$decimal": str(v)}
     if dataclasses.is_dataclass(v) and not isinstance(v, type):
-        t = type(v)
-        return {"$dataclass": f"{t.__module__}.{t.__qualname__}",
+        dc = type(v)
+        return {"$dataclass": f"{dc.__module__}.{dc.__qualname__}",
                 "fields": {f.name: _canon(getattr(v, f.name), f"{path}.{f.name}", depth + 1)
                            for f in dataclasses.fields(v)}}
     _fail(path, v)

@@ -264,17 +264,21 @@ a new scheme number; the pinned-digest tests in `tests/identity` fail otherwise.
 | **d1** data | DataFrame, Series, array (or a dict/list of them) | per column and per index level: a type tag and little-endian bytes (int64, float64, datetimes as int64 nanoseconds since the epoch, UTF-8 strings, categoricals as categories plus codes); column names, index names and order included. |
 | cache key | the three ids | `"v1-" + sha256("honestsweep\0v1\0" + code_hash + "\0" + data_hash + "\0" + params).hexdigest()` |
 
-Measured: the c1 digests of a 65-function corpus (plain code, closures, f-strings including nested
-format specs, walrus, `match`, comprehensions, lambdas, decorators, PEP 695 and PEP 701 syntax) are
-identical on CPython 3.11, 3.12 (including 3.12.2, whose parser emits a stray empty f-string chunk
-that c1 ignores) and 3.13; the old `ast.dump` based hash differed for 97-100% of them between
-minors. The d1 digests of the data corpus are identical on pandas 2.3 and 3.1. Python 3.14 is
-covered by the CI matrix running the same pinned digests. Both corpora live in `tests/identity`.
+Measured: the c1 digests of a 70-function corpus (plain code, closures, f-strings including nested
+format specs, walrus, `match`, comprehensions, lambdas, decorators, nested functions, PEP 695 and
+PEP 701 syntax) are identical on CPython 3.11.15, 3.12.2 (whose parser emits a stray empty f-string
+chunk that c1 ignores), 3.12.9 and 3.13.3; the old `ast.dump` based hash differed for 97-100% of
+them between minors. The d1 digests of the data corpus are identical on pandas 1.5.3, 2.3.3 and
+3.1.2. Python 3.14 is checked by the CI matrix running the same pinned digests (not measured
+locally). Both corpora live in `tests/identity`.
 
 Limits that remain: a strategy whose source cannot be read cannot be hashed
 (`StrategySourceError`); a multi-line lambda is formatting-sensitive; library versions are not
 part of the code hash; data changed in place after the `Study` was built is not seen; a data
 window does not add trials (a diagnostic says so).
+
+`Study.reset(confirm=True)` also clears `code_versions`, so the strategy source does not outlive the
+history.
 
 **Ledgers from before 0.3.0** hold 16-hex-digit hashes in the old format. They are read as they
 are, but their keys never match new ones, so a study that continues an old ledger reruns every

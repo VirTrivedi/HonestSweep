@@ -135,6 +135,7 @@ class Study:
                        context=f"study {name!r}: ")
         self._fn: Callable | None = None
         self._identity: StrategyIdentity | None = None
+        self._hash_opts: tuple[list, list] = ([], [])
         self._data_hash = data_id(data) if data is not None else None
 
     @classmethod
@@ -155,9 +156,18 @@ class Study:
         def register(f: Callable):
             identity = strategy_identity(f, depends_on, ignore_captures or ())
             self._fn = f
+            self._hash_opts = (list(depends_on or ()), list(ignore_captures or ()))
             self._identity = identity
             return f
         return register(fn) if fn is not None else register
+
+    def _refresh_identity(self) -> None:
+        """Recompute the strategy identity. It is computed when the strategy is registered (so an
+        unhashable capture fails early), but a helper defined further down the file, or a module
+        constant changed since, is only visible later: every run and results() re-reads it."""
+        if self._fn is not None:
+            depends_on, ignore = self._hash_opts
+            self._identity = strategy_identity(self._fn, depends_on, ignore)
 
     # -- identity (public, read-only) ------------------------------------------------
     @property
@@ -264,6 +274,7 @@ class Study:
         if self.data is None:
             raise MissingDataError("Study needs data=... to select the trials of the current data; "
                                "reopen with Study.open(name, data=...)")
+        self._refresh_identity()
         t = self.ledger.trials()
         cached = t[(t["code_hash"] == self.code_hash) & (t["data_hash"] == self._data_hash)
                    & (t["status"] == "ok")]
@@ -281,6 +292,7 @@ class Study:
         self.ledger.log_event("study reset: history wiped")
         with self.ledger.con:
             self.ledger.con.execute("DELETE FROM trials")
+            self.ledger.con.execute("DELETE FROM code_versions")  # the strategy source goes with the history
         self.ledger.forget_env()  # the next run records a fresh baseline
         for p in (self.root / "returns").glob("*.parquet"):
             p.unlink()
@@ -316,6 +328,7 @@ class Study:
         check_timeout(timeout)
         if backend == "ray" and timeout is not None:
             raise UsageError("timeout is only supported by the 'local' backend")
+        self._refresh_identity()
         ch, dh = self.code_hash, self._data_hash
         configs = expand_grid(grid)
         tkeys = [trial_key(ch, dh, p) for p in configs]  # once per config

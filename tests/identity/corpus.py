@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from functools import wraps
+from functools import lru_cache, wraps
 
 GLOBAL_THRESHOLD = 0.5
 LOOKBACK = 20
@@ -364,6 +364,50 @@ def await_free_comprehension_in_default(df, w=tuple(range(3))):
     return [x * w[0] for x in range(2)]
 
 
+# ---- added for hash scheme v1: scopes, nested functions, wrapped helpers ----
+v = 100   # module-level names that the functions below must NOT capture when they are local
+i = 200
+NESTED_CONST = 7
+
+
+def nested_swap_a(df, n=1):
+    def a(x):
+        return x + 1
+
+    def b(x):
+        return x + 2
+    return a(n)
+
+
+def nested_swap_b(df, n=1):
+    def a(x):
+        return x + 2
+
+    def b(x):
+        return x + 1
+    return a(n)
+
+
+def shadows_globals(df, n=3):
+    key = lambda v: -v
+    return sorted(range(n), key=key) + [i * 2 for i in range(n)]
+
+
+def global_in_nested(df, n=3):
+    def inner():
+        return NESTED_CONST + n
+    return inner()
+
+
+@lru_cache(maxsize=None)
+def cached_helper(x):
+    return x * 3
+
+
+def calls_cached_helper(df, n=3):
+    return cached_helper(n)
+
+
 CORPUS_FUNCS = [
     plain_sma, plain_docstring, plain_returns_tuple, plain_if_else, plain_loop, plain_try,
     plain_with, plain_assert_del, plain_numbers, plain_strings, plain_ops, plain_subscripts,
@@ -376,6 +420,7 @@ CORPUS_FUNCS = [
     decorated_stacked, raise_bare, slicing_attr_chain, ellipsis_none_bool, starred_assign,
     chained_compare_in, class_in_body_dataclass_like, plain_dedent_nested, long_signature,
     global_and_builtin, await_free_comprehension_in_default,
+    nested_swap_a, nested_swap_b, shadows_globals, global_in_nested, calls_cached_helper,
 ]
 
 
