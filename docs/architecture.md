@@ -160,7 +160,7 @@ Each study lives in `$HONESTSWEEP_HOME/<name>/` (default `.honestsweep/<name>/`)
 ```text
 manifest.json          format name and version, hash scheme ids, creator, creation time
 ledger.sqlite          trials, events and meta tables (WAL mode; PRAGMA user_version = 1)
-returns/<cache_key>.<sha256[:32]>.parquet   one column, "returns", per ok trial row (content-addressed)
+returns/<cache_key>.<sha256[:16]>.parquet   one column, "returns", per ok trial row (content-addressed)
 ```
 
 The format is stamped twice (`user_version` and the manifest); a folder of another format is

@@ -1,6 +1,6 @@
 """The Parquet returns files: atomic write, cheap validation, checksummed read.
 
-One file per ok trial row, ``returns/<cache_key>.<sha256[:32]>.parquet``, one float64 column
+One file per ok trial row, ``returns/<cache_key>.<sha256[:16]>.parquet``, one float64 column
 ``returns``. A file is published atomically (temp file in the same folder, fsync, ``os.replace``) before
 its row is inserted, and is never overwritten with different bytes. The SHA-256 of the bytes is stored on
 the trial row; reads check it.
@@ -12,7 +12,6 @@ import hashlib
 import io
 import os
 import re
-import time
 import uuid
 from pathlib import Path
 
@@ -21,13 +20,13 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..errors import LedgerCorruptError
-from .layout import is_safe_key
+from .layout import is_safe_key, retry_permission
 
 _IS_WINDOWS = os.name == "nt"
 
 
 def path_for(root: Path, cache_key: str, sha256: str | None = None) -> Path:
-    """Where a trial's returns live: ``<root>/returns/<cache_key>.<sha256[:32]>.parquet``.
+    """Where a trial's returns live: ``<root>/returns/<cache_key>.<sha256[:16]>.parquet``.
 
     The file name carries the content hash, so a file is never overwritten with different bytes:
     a forced rerun or a lost race writes a new file and the trial row says which one is its own.
@@ -39,7 +38,7 @@ def path_for(root: Path, cache_key: str, sha256: str | None = None) -> Path:
         raise LedgerCorruptError(f"invalid cache_key {cache_key!r}: expected a short [A-Za-z0-9_-] token")
     if sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", sha256):
         raise LedgerCorruptError(f"invalid returns_sha256 {sha256!r} for {cache_key}")
-    name = f"{cache_key}.parquet" if sha256 is None else f"{cache_key}.{sha256[:32]}.parquet"
+    name = f"{cache_key}.parquet" if sha256 is None else f"{cache_key}.{sha256[:16]}.parquet"
     return Path(root) / "returns" / name
 
 
@@ -78,15 +77,7 @@ def write_atomic(root: Path, cache_key: str, returns: pd.Series) -> str:
             os.fsync(f.fileno())
         digest = sha256_of(tmp)
         final = path_for(root, cache_key, digest)
-        for attempt in range(20):
-            try:
-                os.replace(tmp, final)
-                break
-            except PermissionError:
-                # Windows: the target is briefly open in another process. Bounded retry.
-                if not _IS_WINDOWS or attempt == 19:
-                    raise
-                time.sleep(0.01 * (attempt + 1))
+        retry_permission(os.replace, tmp, final)  # Windows: the target may be briefly open elsewhere
         _fsync_dir(folder)
         return digest
     finally:

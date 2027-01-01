@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from pathlib import Path
 
 DB_NAME = "ledger.sqlite"
@@ -28,3 +29,18 @@ _RESET_FOLDER = re.compile(r".+\.reset-\d{8}T\d{6}Z(-\d+)?")
 def is_reset_folder(name: str) -> bool:
     """True for ``<study>.reset-<timestamp>``, the name ``Study.reset`` gives the history it moves aside."""
     return _RESET_FOLDER.fullmatch(name) is not None
+
+
+_IS_WINDOWS = os.name == "nt"
+
+
+def retry_permission(fn, *args):
+    """Call ``fn(*args)``; on Windows retry a ``PermissionError`` (the file is briefly open in another
+    process) up to 20 times with a growing sleep, then raise it. Elsewhere a ``PermissionError`` is final."""
+    for attempt in range(20):
+        try:
+            return fn(*args)
+        except PermissionError:
+            if not _IS_WINDOWS or attempt == 19:
+                raise
+            time.sleep(0.01 * (attempt + 1))

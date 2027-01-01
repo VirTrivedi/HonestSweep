@@ -20,7 +20,7 @@ $HONESTSWEEP_HOME/
     ledger.sqlite-wal       <- SQLite write-ahead log (exists while a connection is open)
     ledger.sqlite-shm       <- SQLite shared-memory index for the WAL
     returns/
-      <cache_key>.<sha256[:32]>.parquet   <- one file per successful trial row
+      <cache_key>.<sha256[:16]>.parquet   <- one file per successful trial row
 ```
 
 `Study(name, root=...)` can put a study at any path; the layout inside that folder is the same.
@@ -308,12 +308,14 @@ is in `data_hash`, so a CSV round trip that drops it changes the hash.
 
 ## Parquet returns files
 
-Each `ok` trial row has one file, `returns/<cache_key>.<sha256[:32]>.parquet`, where `<cache_key>` is the full
-67-character `cache_key` from the `trials` row (`v1-` and 64 hex digits) and the second part is the first 32
+Each `ok` trial row has one file, `returns/<cache_key>.<sha256[:16]>.parquet`, where `<cache_key>` is the full
+67-character `cache_key` from the `trials` row (`v1-` and 64 hex digits) and the second part is the first 16
 hex digits of the file's SHA-256, which the row stores in full in `returns_sha256`. The name carries the content, so a
 file is never overwritten with different bytes: a forced rerun, or the loser of a race between two processes,
 writes a new file, and only the row that was inserted points at it. (A row without a hash, such as one merged in
-from elsewhere, uses `<cache_key>.parquet`.) It is written with
+from elsewhere, uses `<cache_key>.parquet`.)
+
+**Disk growth.** Every forced rerun (`force=True`) of an `ok` configuration adds one returns file and nothing deletes the old one (about 25 KB each for a daily series of a few thousand points), and a lost race or a crash between the file and its row leaves one more. `Ledger.verify()` reports them: `superseded` for files of older rows that a forced rerun replaced, `orphans` for files no row refers to; neither is an error. Version 0.3.0 has no pruning; delete them by hand if you must, only those `verify()` lists. The file is written with
 `returns.rename("returns").to_frame().to_parquet(path)`, so:
 
 * one data column, named `returns`, of type `double` (float64);
@@ -525,7 +527,7 @@ ok = trials[trials.status == "ok"].drop_duplicates("cache_key")
 best = ok.loc[ok.sharpe.idxmax()]
 print(json.loads(best.params), round(best.sharpe, 4))
 
-path = f"{root}/returns/{best.cache_key}.{best.returns_sha256[:32]}.parquet"
+path = f"{root}/returns/{best.cache_key}.{best.returns_sha256[:16]}.parquet"
 print(pq.read_schema(path))
 r = pd.read_parquet(path)["returns"]
 print(r.dtype, r.index.dtype, len(r))
@@ -533,7 +535,7 @@ print(r.head(3))
 print(round(r.mean() / r.std(ddof=1), 4))   # equals the stored per-period Sharpe
 
 # T x N matrix of every successful trial, aligned on the common dates
-wide = pd.concat({r.cache_key: pd.read_parquet(f"{root}/returns/{r.cache_key}.{r.returns_sha256[:32]}.parquet")["returns"]
+wide = pd.concat({r.cache_key: pd.read_parquet(f"{root}/returns/{r.cache_key}.{r.returns_sha256[:16]}.parquet")["returns"]
                   for r in ok.itertuples()}, axis=1, join="inner").dropna()
 print(wide.shape)
 ```

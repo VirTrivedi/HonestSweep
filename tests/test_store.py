@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import warnings
 from pathlib import Path
@@ -497,7 +498,9 @@ def test_forced_rerun_keeps_the_superseded_file(led):
     first = store.returns_file(led, KEY)
     led.add(_row(), pd.Series([0.5, 0.6, 0.7]), replace=True)
     assert first.exists() and store.returns_file(led, KEY) != first
-    assert led.verify().ok and led.verify().orphans == []  # the old one is history (an older row's), not an orphan
+    rep = led.verify()
+    assert rep.ok and rep.orphans == []  # the old one is history (an older row's), not an orphan
+    assert rep.superseded == [first.name.removesuffix(".parquet")]
 
 
 # -- S2: a kill during the first trial does not lock the study -----------------------------------------
@@ -661,3 +664,85 @@ def test_opening_and_reporting_does_not_modify_the_ledger(tmp_path):
         again.trials()
         again.ledger.verify()
     assert snapshot(tmp_path / "t") == before
+
+
+# -- round 3: reset guard, Windows retries, first-write marker failures ------------------------------------
+def test_reset_through_a_stale_handle_is_refused(tmp_path):
+    e, o = Ledger(tmp_path / "s"), Ledger(tmp_path / "s")
+    aside = e.reset()
+    e.add(_row(), _ret())  # a live study in the new folder
+    with pytest.raises(LedgerError, match="reset or moved while this handle was open"):
+        o.reset()
+    assert e.count_rows() == 1 and (tmp_path / "s" / "ledger.sqlite").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["s", aside.name])
+    e.close()
+    o.close()
+
+
+def _flaky_replace(real, fails):
+    calls = []
+
+    def replace(a, b):
+        calls.append(1)
+        if len(calls) <= fails:
+            raise PermissionError("in use")
+        return real(a, b)
+    return replace, calls
+
+
+def test_manifest_replace_is_retried_on_windows_only(tmp_path, monkeypatch):
+    from honestsweep.store import layout, manifest
+    monkeypatch.setattr(layout.time, "sleep", lambda s: None)
+    real = os.replace
+    monkeypatch.setattr(layout, "_IS_WINDOWS", True)
+    fn, calls = _flaky_replace(real, 3)
+    monkeypatch.setattr(manifest.os, "replace", fn)
+    manifest.write(tmp_path)
+    assert len(calls) == 4 and manifest.read(tmp_path)["first_write_done"] is False
+    monkeypatch.setattr(layout, "_IS_WINDOWS", False)
+    fn, calls = _flaky_replace(real, 1)
+    monkeypatch.setattr(manifest.os, "replace", fn)
+    with pytest.raises(PermissionError):
+        manifest.mark_first_write(tmp_path)
+    assert len(calls) == 1
+
+
+def test_manifest_read_is_retried_on_windows(tmp_path, monkeypatch):
+    from honestsweep.store import layout, manifest
+    manifest.write(tmp_path)
+    monkeypatch.setattr(layout.time, "sleep", lambda s: None)
+    monkeypatch.setattr(layout, "_IS_WINDOWS", True)
+    real = Path.read_text
+    calls = []
+
+    def read_text(self, *a, **k):
+        calls.append(1)
+        if len(calls) <= 2:
+            raise PermissionError("in use")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert manifest.read(tmp_path)["format"] == "honestsweep-ledger" and len(calls) == 3
+
+
+def test_failed_first_write_marker_does_not_fail_a_committed_trial(tmp_path, monkeypatch):
+    from honestsweep.store import manifest
+
+    def boom(root):
+        raise PermissionError("sharing violation")
+    lg = Ledger(tmp_path / "s")
+    monkeypatch.setattr(manifest, "mark_first_write", boom)
+    rid = lg.add(_row(), _ret())
+    assert rid and lg.has_ok(KEY)
+    lg.close()
+    monkeypatch.undo()
+    assert json.loads((tmp_path / "s" / "manifest.json").read_text())["first_write_done"] is False
+    with Ledger(tmp_path / "s") as again:  # the next open heals the marker
+        assert again.count_rows() == 1
+    assert json.loads((tmp_path / "s" / "manifest.json").read_text())["first_write_done"] is True
+
+
+def test_returns_file_name_uses_a_16_digit_hash(led):
+    led.add(_row(), _ret())
+    name = store.returns_file(led, KEY).name
+    assert name.removeprefix(KEY + ".").removesuffix(".parquet") == led.con.execute(
+        "SELECT returns_sha256 FROM trials").fetchone()[0][:16]

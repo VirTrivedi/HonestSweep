@@ -80,7 +80,7 @@ def test_documented_index_pragmas_and_files(study):
     assert pragma("PRAGMA user_version")[0][0] == 1
     assert pragma("PRAGMA busy_timeout")[0][0] == 30000
     text = doc_text()
-    for needle in ("ledger.sqlite", "returns/<cache_key>.<sha256[:32]>.parquet", "HONESTSWEEP_HOME",
+    for needle in ("ledger.sqlite", "returns/<cache_key>.<sha256[:16]>.parquet", "HONESTSWEEP_HOME",
                    "`.honestsweep`", "ix_cache", "periods_per_year", "WAL"):
         assert needle in text
     assert (study.root / "ledger.sqlite").is_file()
@@ -92,7 +92,7 @@ def test_documented_meta_key_and_parquet_layout(study):
     ok = study.trials().query("status == 'ok'")
     assert len(ok) == 2
     files = sorted(p.name for p in (study.root / "returns").iterdir())
-    assert files == sorted(f"{k}.{sha[:32]}.parquet" for k, sha in zip(ok["cache_key"], ok["returns_sha256"], strict=True))
+    assert files == sorted(f"{k}.{sha[:16]}.parquet" for k, sha in zip(ok["cache_key"], ok["returns_sha256"], strict=True))
     assert all(re.fullmatch(r"v1-[0-9a-f]{64}", k) for k in ok["cache_key"])
     df = pd.read_parquet(study.root / "returns" / files[0])
     assert list(df.columns) == ["returns"]

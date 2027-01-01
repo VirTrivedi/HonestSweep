@@ -57,9 +57,11 @@ class Problem:
 @dataclass
 class IntegrityReport:
     """What ``Ledger.verify()`` found. ``problems`` is empty for a healthy ledger; ``orphans`` are
-    returns files without a row (harmless: a crash between the file and the row leaves one)."""
+    returns files without a row (harmless: a crash between the file and the row leaves one);
+    ``superseded`` are files of older rows that a forced rerun replaced (kept as history)."""
     checked: int = 0
     problems: list[Problem] = field(default_factory=list)
+    superseded: list[str] = field(default_factory=list)
     orphans: list[str] = field(default_factory=list)
 
     @property
@@ -68,7 +70,7 @@ class IntegrityReport:
 
     def __str__(self) -> str:
         if self.ok:
-            return f"ok: {self.checked} returns file(s) match the ledger ({len(self.orphans)} orphan file(s))"
+            return f"ok: {self.checked} returns file(s) match the ledger ({len(self.orphans)} orphan, {len(self.superseded)} superseded file(s))"
         return "\n".join(f"{p.kind}: {p.cache_key}: {p.detail}" for p in self.problems)
 
 
@@ -76,7 +78,8 @@ def verify(con: sqlite3.Connection, root: Path) -> IntegrityReport:
     """Check the newest ok row of every cache_key against its returns file: exists, parses, has the
     recorded number of rows, and (if the row recorded one) the recorded SHA-256. Files that no row
     refers to are listed as orphans (harmless: a crash between the file and its row leaves one, and so
-    does a lost race or a forced rerun's superseded file)."""
+    does a lost race). Files of older ok rows that a forced rerun replaced are listed as ``superseded``
+    (history, not an error)."""
     rep = IntegrityReport()
     allrows = con.execute("SELECT trial_id, cache_key, n_obs, returns_sha256 FROM trials WHERE status='ok' "
                           "ORDER BY trial_id").fetchall()
@@ -108,6 +111,12 @@ def verify(con: sqlite3.Connection, root: Path) -> IntegrityReport:
             rep.problems.append(Problem("wrong_length", key, f"{n} rows in the file, {n_obs} in the ledger"))
         elif sha is not None and sha256_of(path) != sha:
             rep.problems.append(Problem("bad_checksum", key, "SHA-256 differs from the one recorded"))
+    current = set()
+    for key, (_n, sha) in newest.items():
+        if is_safe_key(key):
+            with contextlib.suppress(LedgerCorruptError):
+                current.add(path_for(root, key, sha).name)
+    rep.superseded = sorted(n.removesuffix(".parquet") for n in referenced - current)
     rep.orphans = sorted(p.name.removesuffix(".parquet") for p in (root / "returns").glob("*.parquet")
                          if p.name not in referenced)
     return rep

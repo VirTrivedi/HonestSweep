@@ -80,13 +80,14 @@ def test_replace_permission_error_retried_only_on_windows(led, monkeypatch):
             raise PermissionError("in use")
         return real(a, b)
     monkeypatch.setattr(rmod.os, "replace", flaky)
-    monkeypatch.setattr(rmod, "_IS_WINDOWS", True)
-    monkeypatch.setattr(rmod.time, "sleep", lambda s: None)
+    from honestsweep.store import layout
+    monkeypatch.setattr(layout, "_IS_WINDOWS", True)
+    monkeypatch.setattr(layout.time, "sleep", lambda s: None)
     rmod.write_atomic(led.root, KEY, _ret())
     assert len(calls) == 3 and len(_files(led)) == 1 and _files(led)[0].startswith(KEY)
 
     calls.clear()
-    monkeypatch.setattr(rmod, "_IS_WINDOWS", False)
+    monkeypatch.setattr(layout, "_IS_WINDOWS", False)
     with pytest.raises(PermissionError):
         rmod.write_atomic(led.root, "b" * 64, _ret(4))
     assert len(calls) == 1 and len(_files(led)) == 1 and _files(led)[0].startswith(KEY)  # no retry, temp cleaned

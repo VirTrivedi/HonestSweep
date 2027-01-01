@@ -745,7 +745,7 @@ except ValueError as e:
     print("ValueError:", e)
 s.reset(confirm=True)
 print("rows after reset:", len(s.trials()))
-print("stored return files:", len(list((s.root / "returns").glob("*.parquet"))))
+print("files in the new returns folder:", len(list((s.root / "returns").glob("*.parquet"))))
 print("events:", [m.split(" to ")[0] for (m,) in s.ledger.con.execute("SELECT message FROM events")])
 print("N after rerunning one version:", run(s, v1).honest().n_trials_raw)
 ```
@@ -754,7 +754,7 @@ print("N after rerunning one version:", run(s, v1).honest().n_trials_raw)
 ```text
 ValueError: reset() moves the study history aside; pass confirm=True
 rows after reset: 0
-stored return files: 0
+files in the new returns folder: 0
 events: ['study reset: history moved']
 N after rerunning one version: 3
 ```

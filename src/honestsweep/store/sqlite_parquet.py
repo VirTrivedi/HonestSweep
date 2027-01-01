@@ -13,6 +13,7 @@ Layout of a study folder, the schema and the invariants are in ``docs/ledger-for
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -309,7 +310,10 @@ class SqliteParquetStore:
             cur = con.execute(f"INSERT INTO trials ({cols}) VALUES ({qs})",
                               [*(row.get(c) for c in ROW_COLUMNS), self.writer_id, self._seq, sha])
         if not self._first_done:
-            self._mark_first_write()
+            # the row is already committed; a failure here (Windows sharing violation, a vanished
+            # manifest) is healed by the next open, so it must not turn a stored trial into an error
+            with contextlib.suppress(OSError, LedgerCorruptError):
+                self._mark_first_write()
         return cur.lastrowid  # type: ignore[return-value]
 
     def _ok_trial_id(self, cache_key: str, newest: bool = False) -> int | None:
@@ -494,6 +498,7 @@ class SqliteParquetStore:
         the folder the old history now lives in.
         """
         self._writable()
+        self._check_same_file()  # a handle opened before another reset must not move the new study
         root = self.root.resolve()
         if not root.name:
             raise LedgerError(f"cannot reset the study at {self.root}: it has no folder name")

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ..errors import LedgerCorruptError, LedgerVersionError
 from ..identity.scheme import HASH_SCHEME
-from .layout import MANIFEST_NAME
+from .layout import MANIFEST_NAME, retry_permission
 
 FORMAT = "honestsweep-ledger"
 SCHEMA_VERSION = 1  # also the database's PRAGMA user_version
@@ -36,7 +36,7 @@ def _dump(final: Path, body: dict) -> None:
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, final)
+        retry_permission(os.replace, tmp, final)
     finally:
         with contextlib.suppress(OSError):
             tmp.unlink()
@@ -53,7 +53,12 @@ def write(root: Path) -> None:
 
 
 def mark_first_write(root: Path) -> None:
-    """Record, once, that the study has a committed trial row. From then on a ledger with no rows is
+    """``first_write_done`` is the manifest's only mutable field: every other field is written once at
+    creation and never changes, so two processes doing this read-modify-write at the same time both
+    write the same bytes and the last rename wins harmlessly. Keep it that way: a second mutable
+    field would need a lock.
+
+    Record, once, that the study has a committed trial row. From then on a ledger with no rows is
     lost history; before it, returns files without rows are harmless leftovers of a crash during
     the first trial."""
     body = read(root)
@@ -66,7 +71,7 @@ def read(root: Path) -> dict:
     ``LedgerVersionError`` if it was written by a newer honestsweep."""
     path = Path(root) / MANIFEST_NAME
     try:
-        body = json.loads(path.read_text(encoding="utf-8"))
+        body = json.loads(retry_permission(path.read_text, "utf-8"))
     except FileNotFoundError:
         raise LedgerCorruptError(
             f"{path} is missing: this folder has a ledger.sqlite but not the manifest that "
