@@ -10,13 +10,16 @@ repository root.
 
 | Module | Role |
 | --- | --- |
-| `src/honestsweep/__init__.py` | Exports `Study`, `stats` and `__version__`. |
+| `src/honestsweep/__init__.py` | Exports `Study`, `stats`, `errors`, `diagnostics` and `__version__`. |
+| `src/honestsweep/errors.py` | `HonestSweepError` and its subclasses: the one error tree, each class also inheriting the builtin it replaced; carries the CLI `exit_code`. |
+| `src/honestsweep/diagnostics.py` | `Diagnostic` (code, severity, message, details), `Channel` (collect and emit as Python warnings), and one builder per code. The only place diagnostic text is written. |
 | `src/honestsweep/study.py` | `Study`: strategy registration, `run()` orchestration, `reset()`, periods-per-year inference. The only place trials are turned into ledger rows. |
 | `src/honestsweep/grid.py` | `expand_grid`: Cartesian product of a dict (keys sorted) or an explicit list of dicts, deduplicated. |
 | `src/honestsweep/hashing.py` | `code_hash`, `data_hash`, `canonical_params`, `cache_key`: what counts as "the same trial". |
 | `src/honestsweep/ledger.py` | `Ledger`: SQLite database plus one Parquet file of returns per trial; schema and migrations. |
 | `src/honestsweep/results.py` | `Results` (deduplicated, ordered view of the ledger) and the `Honest` dataclass returned by `honest()`. |
 | `src/honestsweep/backends/local.py` | `run_local`: serial, process pool, or killable timeout workers. Also `evaluate`, the per-trial function every backend shares. |
+| `src/honestsweep/backends/njobs.py` | `resolve_n_jobs`: the one meaning of `n_jobs` for the local, Ray and Optuna paths. |
 | `src/honestsweep/backends/ray.py` | `run_ray`: optional Ray backend with the same yield contract. |
 | `src/honestsweep/backends/__init__.py` | Re-exports `run_local` only. |
 | `src/honestsweep/adapters/optuna.py` | `run_optuna`: ask/tell loop that routes each Optuna proposal through `Study.run`. |
@@ -31,7 +34,9 @@ repository root.
 Dependencies point one way: `stats` imports nothing from the rest of the package; `results` and
 `report` use `stats`; `study` uses everything else; `backends`, `adapters` and `cli` sit on top.
 (`results.py` and `report` import `stats`, and `study.py` imports `results`, `backends`,
-`grid`, `hashing` and `ledger`.)
+`grid`, `hashing` and `ledger`. `errors` and `diagnostics` are the bottom layer: they import
+nothing from the package.) `tests/test_import_rules.py` checks the layer order statically; its
+`KNOWN_VIOLATIONS` list names the import edges that still break it.
 
 ## Data flow of `Study.run`
 
@@ -186,8 +191,8 @@ calls `backends.local.evaluate` for the per-trial work, which converts array-lik
 
 - **Local, serial.** With `n_jobs <= 1` or a single task, trials run in the calling process.
 - **Local, process pool.** Otherwise a `ProcessPoolExecutor` of `min(n_jobs, len(tasks))`
-  workers, initialised once with the cloudpickled strategy and data. `n_jobs=-1` means
-  `os.cpu_count()`. Pending futures are cancelled when the generator is closed.
+  workers, initialised once with the cloudpickled strategy and data. `n_jobs=-1` (or `None`) means
+  `os.cpu_count()`; `0` and values below -1 raise `ValueError` (one shared `resolve_n_jobs`). Pending futures are cancelled when the generator is closed.
 - **Local, timeout workers.** With `timeout=` set, `_run_with_timeout` uses its own `spawn`ed
   processes connected by pipes, because a stuck pool worker cannot be killed. A worker sends
   `"ready"` after loading the strategy and data; a trial's deadline starts when it is dispatched
@@ -197,7 +202,7 @@ calls `backends.local.evaluate` for the per-trial work, which converts array-lik
   number, not a bool).
 - **Ray.** `run_ray` imports Ray lazily (error message points at `honestsweep[ray]`), reuses an
   already-initialised Ray or starts and shuts down its own, `ray.put`s the data once, and keeps at
-  most `n_jobs` tasks in flight (`n_jobs <= 0` means no cap). A task that raises at the Ray level
+  most `n_jobs` tasks in flight (`None` and `-1` mean no cap). A task that raises at the Ray level
   is reported as a failed trial. `timeout=` with Ray raises `ValueError`. It has not been run on a
   multi-node cluster (see the [FAQ](faq.md)).
 
