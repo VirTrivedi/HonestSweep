@@ -105,7 +105,7 @@ CHILD = textwrap.dedent("""
     import io, os, signal, sys
     sys.path.insert(0, os.environ["HS_REPO"])
     import honestsweep as hs
-    import honestsweep.backends.local as local
+    import honestsweep.backends.serial as local
     from honestsweep import store as L
     from tests import strategies as S
     from tests.test_fault_injection import GRID, make_data

@@ -33,7 +33,7 @@ def test_hung_trial_fails_others_ok(tmp_path, data, n_jobs):
     t = s.trials()
     bad = t[t.status == "failed"]
     assert len(bad) == 1 and '"a":3' in bad.iloc[0].params.replace(" ", "")
-    assert bad.iloc[0].error == "timeout after 1.5s"
+    assert bad.iloc[0].error == "timeout after 1.5s" and bad.iloc[0].failure_kind == "timeout"
     assert (t.status == "ok").sum() == 4
     assert children_gone()
     # retried on rerun, others cached
@@ -95,6 +95,7 @@ def test_worker_death_after_task_is_failed_trial_with_crash_hint(tmp_path, data,
     assert len(bad) == 1 and '"a":3' in bad.iloc[0].params.replace(" ", "")
     err = bad.iloc[0].error
     assert err.startswith("worker process died unexpectedly")
+    assert bad.iloc[0].failure_kind == "infra"
     assert "exit code 3" in err
     assert "n_jobs=1" in err
     assert "__main__" not in err

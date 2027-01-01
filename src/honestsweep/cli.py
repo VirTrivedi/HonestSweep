@@ -12,9 +12,10 @@ from pathlib import Path
 from . import __version__
 from .diagnostics import data_windows, render_cli
 from .errors import HonestSweepError, LedgerError, exit_code_for
+from .ppy import resolve_ppy
 from .results import Results, autocorr_diagnostic, data_window_stats
 from .store import DB_NAME, home, is_reset_folder
-from .study import Study, resolve_ppy
+from .study import Study
 
 
 def _finite(o):

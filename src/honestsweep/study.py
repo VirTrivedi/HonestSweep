@@ -1,22 +1,16 @@
 from __future__ import annotations
 
-import contextlib
-import os
-import platform
-import socket
-import sys
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Self
 
 import numpy as np
 import pandas as pd
-from tqdm.auto import tqdm
 
 from . import __version__
 from . import diagnostics as dg
-from .backends.local import check_timeout, run_local
+from .backends import get_backend
+from .backends.base import check_timeout
 from .backends.njobs import resolve_n_jobs
 from .diagnostics import Channel
 from .errors import (
@@ -38,100 +32,16 @@ from .identity import (
     strategy_identity,
     trial_key,
 )
-from .results import Results, check_periods_per_year, periods_per_year_from_meta
-from .stats import moments, sharpe
-from .stats.core import is_constant
+from .ppy import check_periods_per_year, resolve_ppy, sweep_ppy
+from .progress import SweepProgress, resolve_progress
+from .recording import Recorder
+from .results import Results
 from .store import DB_NAME, Ledger, home
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-_PPY = [  # (regex on the leading letters of the pandas freq string, periods per year)
-    (r"^(MIN|T)$", 252 * 24 * 60), (r"^(S)$", 252 * 24 * 3600), (r"^(H)$", 252 * 24),
-    (r"^(BQ|BQE|BQS|Q|QE|QS)$", 4), (r"^(BY|BYE|BYS|BA|BAS|Y|YE|YS|A|AS)$", 1),
-    (r"^(BM|BME|BMS|M|ME|MS|SM|SME|SMS)$", 12), (r"^(W)$", 52), (r"^(B|C)$", 252), (r"^(D)$", 365),
-]
-
-
-def _infer_freq_str(idx) -> str | None:
-    """pd.infer_freq as a frequency string, whether pandas returns a str or an offset.
-
-    pandas 3.1 warns (Pandas4Warning) that infer_freq will return an offset. Opting in to the
-    future behaviour silences it, and .freqstr gives back the same string as before.
-    """
-    try:
-        pd.get_option("future.infer_freq_returns_offset")
-        ctx = pd.option_context("future.infer_freq_returns_offset", True)
-    except (KeyError, AttributeError, LookupError):  # older pandas, or option removed
-        ctx = contextlib.nullcontext()
-    with ctx:
-        freq = pd.infer_freq(idx)
-    if freq is None:
-        return None
-    return freq if isinstance(freq, str) else freq.freqstr
-
-
-def _infer_ppy(idx) -> int:
-    if isinstance(idx, pd.DatetimeIndex) and len(idx) > 2:
-        try:
-            freq = _infer_freq_str(idx)
-        except (ValueError, TypeError):
-            freq = None
-        if freq:
-            import re
-            m = re.match(r"^\d*([A-Za-z]+)", freq)
-            base = m.group(1).upper() if m else ""
-            mult = int(re.match(r"^(\d*)", freq).group(1) or 1)
-            for pat, ppy in _PPY:
-                if re.match(pat, base):
-                    return max(1, round(ppy / mult))
-        days = (idx[-1] - idx[0]).days or 1
-        return max(1, round((len(idx) - 1) / days * 365.25))
-    return 252
-
-
-def resolve_ppy(ledger, data):
-    """The annualization factor for a study: the value recorded in the ledger meta, else inferred
-    from the data index (252 when there is no data). The one resolver for the API and the CLI."""
-    ppy = periods_per_year_from_meta(ledger.get_meta("periods_per_year"), None)
-    if ppy is None:
-        ppy = _infer_ppy(data.index if hasattr(data, "index") else None)
-    return ppy
-
-
-def _failure_kind(err: str | None) -> str:
-    """Why a trial failed, from the backend's error text: a timeout, a dead worker, else the strategy."""
-    if err and err.startswith("timeout after"):
-        return "timeout"
-    if err and err.startswith("worker process died"):
-        return "infra"
-    return "strategy"
 
 
 def _check_name(name: str) -> None:
     if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
         raise UsageError(f"invalid study name {name!r}: must be a plain folder name")
-
-def _resolve_progress(progress: bool | None) -> bool:
-    """Explicit argument > HONESTSWEEP_PROGRESS env var (0/1) > auto (stderr is a TTY or a notebook)."""
-    if progress is not None:
-        return bool(progress)
-    env = os.environ.get("HONESTSWEEP_PROGRESS", "").strip().lower()
-    if env in ("1", "true", "yes", "on"):
-        return True
-    if env in ("0", "false", "no", "off"):
-        return False
-    ipy = sys.modules.get("IPython")
-    shell = ipy.get_ipython() if ipy is not None and hasattr(ipy, "get_ipython") else None
-    # match by name anywhere in the MRO so subclasses (e.g. Colab's Shell) count as notebooks
-    if shell is not None and any(c.__name__ == "ZMQInteractiveShell" for c in type(shell).__mro__):
-        return True
-    try:
-        return bool(sys.stderr.isatty())
-    except (AttributeError, ValueError):
-        return False
 
 
 class Study:
@@ -368,32 +278,23 @@ class Study:
     # -- running ---------------------------------------------------------------
     def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
             force: bool = False, progress: bool | None = None, timeout: float | None = None,
-            ray_address: str | None = None, sampler=None, n_trials: int | None = None,
-            _run_id: int | None = None, _refresh: bool = True,
-            _optuna_trials: dict[str, int] | None = None) -> Results:
-        progress = _resolve_progress(progress)
+            ray_address: str | None = None, _run_id: int | None = None, _refresh: bool = True,
+            _optuna_trials: dict[str, int] | None = None, **removed) -> Results:
+        if removed:
+            _reject_removed(removed)
+        progress = resolve_progress(progress)
         resolve_n_jobs(n_jobs)  # reject 0, -2, bool etc. up front, for every backend
         if periods_per_year is not None:
             periods_per_year = check_periods_per_year(periods_per_year)
-        if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
-            if backend != "local":
-                raise UsageError(
-                    f"sampler= only supports backend='local' (got {backend!r}): the Optuna adapter "
-                    "asks and tells trials from this process. For parallelism use n_jobs=N with "
-                    "the local backend; for a time limit use timeout=SECONDS.")
-            from .adapters.optuna import run_optuna
-            return run_optuna(self, sampler, grid, n_trials, periods_per_year=periods_per_year,
-                              force=force, progress=progress, n_jobs=n_jobs, timeout=timeout)
         if n_jobs is None:
             n_jobs = -1
         if self._fn is None:
             raise StrategyNotRegisteredError("register a strategy with @study.strategy first")
         if self.data is None:
             raise MissingDataError("Study needs data=... to run")
-        if backend not in ("local", "ray"):
-            raise UsageError(f"unknown backend {backend!r}: choose 'local' or 'ray'")
+        runner = get_backend(backend, ray_address=ray_address)
         check_timeout(timeout)
-        if backend == "ray" and timeout is not None:
+        if timeout is not None and not runner.capabilities.supports_timeout:
             raise UsageError("timeout is only supported by the 'local' backend")
         if _refresh:
             self._refresh_identity()  # one snapshot per explicit run (the Optuna adapter takes it once per call)
@@ -405,65 +306,42 @@ class Study:
         check_source_files(self._source_cache)  # no ledger row for code whose file changed since import
         self.ledger.add_code_version(ch, self._identity.source)
         # record it now, so a sweep that is interrupted still leaves the factor it was run with
-        ppy = periods_per_year if periods_per_year is not None else _infer_ppy(
-            self.data.index if hasattr(self.data, "index") else None)
+        ppy = sweep_ppy(periods_per_year, self.data)
         self.ledger.set_meta("periods_per_year", ppy)
         hits = set() if force else self.ledger.has_ok_many(k.cache_key for k in tkeys)
         todo = [(i, p) for i, p in enumerate(configs) if tkeys[i].cache_key not in hits]
-        cached = len(configs) - len(todo)
-        failed = done = 0
         run_id = _run_id if _run_id is not None else self.ledger.next_run_id()
         self.ledger.record_env()
         if (msg := self.ledger.env_warning()) and todo:
             self.ledger.log_event(f"run {run_id}: {msg}")
-        bar = tqdm(total=len(configs), disable=not progress, desc=self.name, file=sys.stderr)
-        bar.update(cached)
-        results = None
+        recorder = Recorder(study=self.name, code_id=ch, data_id=dh, run_id=run_id, version=__version__,
+                            keys=tkeys, optuna_trials=_optuna_trials)
+        bar = SweepProgress(self.name, len(configs), len(configs) - len(todo), enabled=progress)
+        outcomes = None
         try:
-            if backend == "ray":
-                from .backends.ray import run_ray
-                results = run_ray(self._fn, self.data, todo, address=ray_address, n_jobs=n_jobs)
-            else:
-                results = run_local(self._fn, self.data, todo, n_jobs, timeout)
-            for idx, ret, err, dur in results:
-                key = tkeys[idx].cache_key
-                finished = _now()
-                row = {"study": self.name, "params": tkeys[idx].params_json, "code_hash": ch,
-                           "data_hash": dh, "cache_key": key, "started_at": finished, "finished_at": finished,
-                           "duration": dur, "run_id": run_id, "grid_pos": idx,
-                           "optuna_trial": (_optuna_trials or {}).get(key), "honestsweep_version": __version__,
-                           "python_version": platform.python_version(), "hostname": socket.gethostname()}
-                if ret is None:
-                    row.update(status="failed", error=err, failure_kind=_failure_kind(err))
-                    failed += 1
-                    self.ledger.add(row)
-                else:
-                    sd = float(ret.std(ddof=1)) if len(ret) > 1 else float("nan")
-                    mu = float(ret.mean())
-                    skew, kurt = moments(ret.values)
-                    # the shared, constant-series-aware Sharpe: a flat series whose std is
-                    # round-off noise (not exactly 0) must not get a ~1e15 Sharpe
-                    sr = sharpe(ret.values)
-                    flat = bool(is_constant(sd, np.sqrt(np.mean(ret.values ** 2)))) if np.isfinite(sd) else False
-                    row.update(status="ok", n_obs=len(ret), mean=mu, std=sd, sharpe=sr,
-                               skew=skew, kurtosis=kurt)
-                    if flat or not np.isfinite(sr):
-                        row.update(status="failed", error="zero or undefined volatility", failure_kind="undefined_vol")
-                        failed += 1
-                        self.ledger.add(row)
-                    else:
-                        # a forced rerun of an ok config appends a new ok row and overwrites
-                        # the Parquet: the latest ok row wins on read. N is unchanged, it
-                        # counts distinct (code_hash, params).
-                        self.ledger.add(row, ret, replace=True) if force else self.ledger.add(row, ret)
-                        done += 1
-                bar.set_postfix(done=done, cached=cached, failed=failed)
-                bar.update(1)
+            outcomes = runner.run(self._fn, self.data, todo, n_jobs=n_jobs, timeout=timeout)
+            for outcome in outcomes:
+                rec = recorder.record(outcome)
+                # a forced rerun of an ok config appends a new ok row and overwrites the Parquet:
+                # the latest ok row wins on read. N is unchanged, it counts distinct (code_hash, params).
+                self.ledger.add(rec.row, rec.returns, replace=force and rec.ok)
+                bar.advance(failed=not rec.ok)
         finally:
-            if results is not None:
-                results.close()  # stop/cancel in-flight trials now, not when the traceback is freed
+            if outcomes is not None:
+                outcomes.close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
         if _refresh:
             self._drift_diag = self._check_no_drift()
             Channel().emit(self._drift_diag, once=self._diag_seen, scope=self.name)
         return Results(self, ppy)
+
+
+def _reject_removed(kwargs: dict) -> None:
+    """``sampler=`` / ``n_trials=`` left ``Study.run``; say where they went. Any other keyword is
+    a plain unexpected-argument TypeError."""
+    name = next(iter(kwargs))
+    if name in ("sampler", "n_trials"):
+        raise TypeError(
+            f"Study.run() no longer takes {name}=: adaptive search moved out of Study.run. Call "
+            "honestsweep.adapters.optuna.run_optuna(study, optuna_study, space, n_trials, ...) instead.")
+    raise TypeError(f"Study.run() got an unexpected keyword argument {name!r}")

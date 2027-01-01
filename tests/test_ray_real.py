@@ -58,8 +58,8 @@ def sleepy_first_fast(data, a, mark_dir):
 
 def test_matches_local_exactly(ray_up, data):
     tasks = _tasks([{"lookback": lb, "hold": h} for lb in (5, 10, 20) for h in (1, 5)])
-    loc = {i: (r, e) for i, r, e, _ in run_local(S.momentum, data, tasks, n_jobs=1)}
-    got = {i: (r, e) for i, r, e, _ in rb.run_ray(S.momentum, data, tasks)}
+    loc = {o.idx: (o.returns, o.error) for o in run_local(S.momentum, data, tasks, n_jobs=1)}
+    got = {o.idx: (o.returns, o.error) for o in rb.run_ray(S.momentum, data, tasks)}
     assert loc.keys() == got.keys()
     for i, (series, err) in loc.items():
         assert err is None and got[i][1] is None
@@ -68,7 +68,7 @@ def test_matches_local_exactly(ray_up, data):
 
 
 def test_failed_trials_captured(ray_up, data):
-    out = {i: (r, e) for i, r, e, _ in rb.run_ray(S.flaky, data, _tasks([{"a": 1}, {"a": 3}, {"a": 2}]))}
+    out = {o.idx: (o.returns, o.error) for o in rb.run_ray(S.flaky, data, _tasks([{"a": 1}, {"a": 3}, {"a": 2}]))}
     assert out[0][1] is None and out[2][1] is None
     assert out[1][0] is None and "RuntimeError: boom" in out[1][1]
 
@@ -96,13 +96,13 @@ def test_closure_strategy_pickled_by_value(ray_up, data):
         return strat
 
     fn = make()
-    got = {i: r for i, r, e, _ in rb.run_ray(fn, data, _tasks([{"a": 1}, {"a": 2}]))}
+    got = {o.idx: o.returns for o in rb.run_ray(fn, data, _tasks([{"a": 1}, {"a": 2}]))}
     assert all(r is not None for r in got.values())
     pd.testing.assert_series_equal(got[1], fn(data, 2).astype(float))
 
 
 def test_module_level_strategy_in_test_module(ray_up, data):
-    got = [r for _, r, e, _ in rb.run_ray(_local_strategy, data, _tasks([{"a": 1}]))]
+    got = [o.returns for o in rb.run_ray(_local_strategy, data, _tasks([{"a": 1}]))]
     assert got[0] is not None
 
 
@@ -129,7 +129,7 @@ def test_n_jobs_cap(ray_up, data, tmp_path):
     tasks = _tasks([{"a": i, "d": 0.4, "mark_dir": str(tmp_path)} for i in range(3)])
     t0 = time.perf_counter()
     res = list(rb.run_ray(sleepy, data, tasks, n_jobs=1))
-    assert sorted(r[0] for r in res) == [0, 1, 2] and all(r[2] is None for r in res)
+    assert sorted(o.idx for o in res) == [0, 1, 2] and all(o.error is None for o in res)
     assert time.perf_counter() - t0 >= 3 * 0.4  # serial: cannot be faster than the sum
 
 

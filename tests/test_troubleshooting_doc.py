@@ -60,11 +60,10 @@ def test_invalid_timeout(tmp_path, bad):
             lambda: s.run({"k": [1]}, timeout=bad, progress=False))
 
 
-def test_sampler_with_backend(tmp_path):
+def test_sampler_keyword_removed(tmp_path):
     s = _study(tmp_path)
-    _raises(ValueError, "sampler= only supports backend='local' (got 'ray'): the Optuna adapter "
-            "asks and tells trials from this process. For parallelism use n_jobs=N with the local "
-            "backend; for a time limit use timeout=SECONDS.",
+    _raises(TypeError, "Study.run() no longer takes sampler=: adaptive search moved out of Study.run. "
+            "Call honestsweep.adapters.optuna.run_optuna(study, optuna_study, space, n_trials, ...) instead.",
             lambda: s.run(lambda t: {"k": 1}, sampler=object(), backend="ray"))
 
 
@@ -123,8 +122,9 @@ def test_missing_optional_packages(tmp_path, monkeypatch):
     _raises(ImportError, "the 'ray' backend requires Ray: pip install honestsweep[ray]",
             lambda: s.run({"k": [1]}, backend="ray", progress=False))
     monkeypatch.setitem(sys.modules, "optuna", None)
+    from honestsweep.adapters.optuna import run_optuna
     _raises(ImportError, "the Optuna adapter needs optuna: pip install honestsweep[optuna]",
-            lambda: s.run(lambda t: {"k": 1}, sampler=object(), n_trials=1))
+            lambda: run_optuna(s, object(), lambda t: {"k": 1}, 1))
 
 
 def _load(name, src, **globs):

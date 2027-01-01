@@ -1,13 +1,12 @@
-"""Optional Ray backend. Same contract as run_local: yields (idx, returns, error, duration)."""
+"""Optional Ray backend (``pip install honestsweep[ray]``). Ray itself is imported only when a sweep runs."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 
-import pandas as pd
-
 from ..errors import BackendUnavailableError
-from .local import evaluate
+from .base import Capabilities, Task, TrialOutcome, outcome_from_result
 from .njobs import resolve_n_jobs
+from .worker import evaluate
 
 _MISSING = "the 'ray' backend requires Ray: pip install honestsweep[ray]"
 
@@ -20,14 +19,14 @@ def _import_ray():
     return ray
 
 
-def _task(fn: Callable, data, idx: int, params: dict):
+def _task(fn: Callable, data, idx: int, params: dict) -> TrialOutcome:
     r, err, dur = evaluate(fn, data, params)
-    return idx, r, err, dur
+    return outcome_from_result(idx, r, err, dur)
 
 
-def run_ray(fn: Callable, data, tasks: list[tuple[int, dict]], address: str | None = None,
-            n_jobs: int = -1) -> Iterator[tuple[int, pd.Series | None, str | None, float]]:
-    """Yield (task_index, returns, error, duration) as trials finish.
+def run_ray(fn: Callable, data, tasks: list[Task], address: str | None = None,
+            n_jobs: int | None = -1) -> Iterator[TrialOutcome]:
+    """Yield a ``TrialOutcome`` as each trial finishes. A worker lost mid-trial is ``infra``.
 
     `address` connects to an existing cluster; if Ray is already initialised in this process
     it is reused and left running. A positive n_jobs caps the number of in-flight trials;
@@ -65,7 +64,7 @@ def run_ray(fn: Callable, data, tasks: list[tuple[int, dict]], address: str | No
                     try:
                         yield ray.get(ref)
                     except Exception as e:  # noqa: BLE001 - worker death etc.: isolate per trial
-                        yield idx, None, f"{type(e).__name__}: {e}", 0.0
+                        yield TrialOutcome(idx, None, f"{type(e).__name__}: {e}", 0.0, "infra")
                 submit_more()
         finally:
             for ref in pending:
@@ -76,3 +75,20 @@ def run_ray(fn: Callable, data, tasks: list[tuple[int, dict]], address: str | No
     finally:
         if started_here:
             ray.shutdown()
+
+
+class RayBackend:
+    """``n_jobs`` caps the trials in flight (``None``/-1: no cap). No per-trial timeout."""
+
+    name = "ray"
+    capabilities = Capabilities(supports_timeout=False, needs_pickling=True)
+
+    def __init__(self, address: str | None = None):
+        self.address = address
+
+    def max_in_flight(self, n_jobs: int | None, n_tasks: int) -> int:
+        return n_tasks if n_jobs in (None, -1) else resolve_n_jobs(n_jobs)
+
+    def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | None = -1,
+            timeout: float | None = None) -> Iterator[TrialOutcome]:
+        return run_ray(fn, data, tasks, address=self.address, n_jobs=n_jobs)

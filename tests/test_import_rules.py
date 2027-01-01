@@ -20,9 +20,10 @@ PKG = "honestsweep"
 LAYERS = {
     "honestsweep.errors": 0, "honestsweep.diagnostics": 0,
     "honestsweep.identity": 1, "honestsweep.grid": 1, "honestsweep.stats": 1,
+    "honestsweep.ppy": 1, "honestsweep.progress": 1,
     "honestsweep.store": 2,
     "honestsweep.backends": 3, "honestsweep.analysis": 3,
-    "honestsweep.results": 4,
+    "honestsweep.results": 4, "honestsweep.recording": 4,
     "honestsweep.study": 5, "honestsweep.adapters": 5,
     "honestsweep.report": 6,
     "honestsweep.cli": 7,
@@ -34,8 +35,6 @@ SIBLINGS_OK = {("honestsweep.grid", "honestsweep.identity.params")}
 
 # (importer, imported) edges that break the layer rule today.
 KNOWN_VIOLATIONS = {
-    # study <-> adapters.optuna: Study.run(sampler=...) imports the adapter, which calls back into Study
-    ("honestsweep.study", "honestsweep.adapters.optuna"),
     # results <-> report: Results.report imports the report, which imports results.autocorr_message
     ("honestsweep.results", "honestsweep.report"),
     # `from . import __version__` works only because __init__ assigns it before importing study (R5)

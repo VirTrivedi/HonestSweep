@@ -95,20 +95,21 @@ ValueError: timeout must be a positive number of seconds or None, got '5'
 
 **Fix.** Pass a positive number of seconds, or `None` for no limit.
 
-### `sampler=` with a backend or timeout
+### `sampler=` no longer exists
 
 ```text
-ValueError: sampler= only supports backend='local' (got 'ray'): the Optuna adapter asks and tells trials from this process. For parallelism use n_jobs=N with the local backend; for a time limit use timeout=SECONDS.
+TypeError: Study.run() no longer takes sampler=: adaptive search moved out of Study.run. Call honestsweep.adapters.optuna.run_optuna(study, optuna_study, space, n_trials, ...) instead.
 ```
 
-**Fix.** Do not pass `backend=` other than `"local"` together with `sampler=`. `n_jobs=` (batch
-ask-and-tell) and `timeout=` are supported with `sampler=`.
-Other sampler mistakes:
+**Fix.** Call `run_optuna(study, optuna_study, space, n_trials)` from `honestsweep.adapters.optuna`.
+It has no `backend=`: it always runs on the local backend. `n_jobs=` (batch ask-and-tell) and
+`timeout=` are supported. `n_trials=` left `Study.run` with `sampler=`.
+Other mistakes with `run_optuna`:
 
 ```text
 ValueError: n_trials must be a positive integer when using an Optuna sampler
 ValueError: optuna study must use direction='maximize' (objective is Sharpe)
-TypeError: with sampler=..., the first argument must be space(trial) -> dict
+TypeError: space must be a function space(trial) -> dict
 ```
 
 Pass `n_trials=...`, create the Optuna study with `direction="maximize"`, and pass a function

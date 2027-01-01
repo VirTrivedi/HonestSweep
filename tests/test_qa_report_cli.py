@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 import honestsweep as hs
-from honestsweep.study import _infer_ppy
+from honestsweep.ppy import infer_ppy as _infer_ppy
 from tests import qa_fixtures as Q
 from tests.helpers.cli import cli, in_home
 from tests.helpers.study import mk, run

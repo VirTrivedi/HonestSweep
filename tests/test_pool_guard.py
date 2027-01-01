@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 import honestsweep as hs
-from honestsweep.backends import local
+from honestsweep.backends import pool as local
 
 PRELUDE = """
 import multiprocessing, os, tempfile
