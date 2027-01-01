@@ -76,19 +76,25 @@ def test_survives_with_flags_is_not_styled_bad():
     # a 'survives' verdict carrying a few-trials / external-trials flag must not be red
     # ("backtest overfitting" contains "overfit"); undefined is warn, overfit is bad
     flags = ["only 5 trials: DSR has little to deflate", "3 external trials counted"]
+    from honestsweep.diagnostics import Diagnostic
+
+    diags = [Diagnostic("few_trials", "caution", f) for f in flags]
     ok = H(
         verdict="survives deflation (not evidence of backtest overfitting)",
-        flags=flags,
+        diagnostics=diags,
         dsr_raw_n=0.99,
         pbo=0.2,
     )
     assert adapter.verdict_view(ok).style == "good"
     assert (
-        adapter.verdict_view(H(verdict="undefined", flags=flags, dsr_raw_n=float("nan"))).style
+        adapter.verdict_view(
+            H(verdict="undefined", diagnostics=diags, dsr_raw_n=float("nan"))
+        ).style
         == "warn"
     )
     assert (
-        adapter.verdict_view(H(verdict="likely overfit", flags=flags, dsr_raw_n=0.5)).style == "bad"
+        adapter.verdict_view(H(verdict="likely overfit", diagnostics=diags, dsr_raw_n=0.5)).style
+        == "bad"
     )
 
 
