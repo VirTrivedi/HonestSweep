@@ -255,7 +255,7 @@ skips when Ray is missing).
 | --- | --- |
 | `test_study.py`, `test_qa_study.py`, `test_fixes.py` | `Study`, caching, failures, ledger behavior (including concurrent writers and kill-and-resume), migrations, regressions |
 | `test_qa_hashing_grid.py` | `code_hash` normalization, `data_hash`, `expand_grid` |
-| `test_stats_core.py`, `test_stats_reference.py`, `test_stats_overfit.py`, `test_qa_stats.py` | statistics: known values, reference values, planted-signal and noise simulations, edge cases |
+| `test_stats_core.py`, `test_stats_reference.py`, `test_stats_overfit.py` | statistics: known values, reference values, planted-signal and noise simulations, edge cases |
 | `test_timeout.py` | timeout workers |
 | `test_ray_backend.py`, `test_ray_real.py` | Ray backend against a fake, and against real Ray |
 | `test_optuna_adapter.py` | the Optuna adapter (needs the `optuna` extra) |

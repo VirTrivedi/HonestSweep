@@ -84,11 +84,12 @@ def exit_on_3(data, a):
     return data["ret"] * (1 + a / 100)
 
 
-def test_worker_death_after_task_is_failed_trial_with_crash_hint(tmp_path, data):
+@pytest.mark.parametrize("n_jobs", [1, 2])
+def test_worker_death_after_task_is_failed_trial_with_crash_hint(tmp_path, data, n_jobs):
     """A worker that dies mid-trial (it had already initialised, so this is not a missing
     __main__ guard) is a failed trial whose error says so and carries the exit code."""
     s = mk(tmp_path, data, exit_on_3)
-    s.run({"a": [1, 2, 3, 4]}, n_jobs=2, progress=False, timeout=60)
+    s.run({"a": [1, 2, 3, 4]}, n_jobs=n_jobs, progress=False, timeout=60)
     t = s.trials()
     bad = t[t.status == "failed"]
     assert len(bad) == 1 and '"a":3' in bad.iloc[0].params.replace(" ", "")
