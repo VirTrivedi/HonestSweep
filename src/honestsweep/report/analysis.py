@@ -56,7 +56,7 @@ def collect(res, seed: int = 0) -> ReportData:
         clusters = Clusters(int(k), np.asarray(labels), np.asarray(order))
     return ReportData(
         name=res.study.name, ppy=res.ppy, trials=trials, ok=ok, mat=mat,
-        best_returns=res.study.ledger.load_returns(best["cache_key"]),
+        best_returns=res.best_returns(),
         best_n_obs=num(best_n.iloc[0]) if len(best_n) else None,
         external_reasons="; ".join(f"{r.n}: {r.reason}" for r in ext.itertuples()),
         cscv=cscv, clusters=clusters)
