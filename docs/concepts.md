@@ -51,8 +51,8 @@ def v1(data, k):
 
 Strategy functions must live in a `.py` file (honestsweep reads their source), which is why the
 snippets here are run from a script rather than typed into a bare REPL. The docs test runs them
-under `if __name__ == "__main__":`; do the same in your own scripts when you use `n_jobs > 1`,
-because worker processes re-import the main module.
+under `if __name__ == "__main__":`; do the same in your own scripts when you use `n_jobs > 1`
+([why](troubleshooting.md#missing-if-__name__-__main__-guard)).
 
 ## What goes into `code_hash`
 

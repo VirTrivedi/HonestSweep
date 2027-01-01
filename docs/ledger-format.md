@@ -3,16 +3,8 @@
 Every study keeps its history in a plain folder: one SQLite file with a row per trial, and one
 Parquet file of per-period returns per successful trial. You can read it with `sqlite3` and
 `pyarrow` or `pandas` without installing honestsweep. This page describes the format as of
-honestsweep 0.1.0 (the code on `main`).
+honestsweep 0.2.x (the code on `main`).
 
-!!! note "Changes in progress"
-    Open pull requests change ledger code and are not described here: #20 adds
-    trial annotations and external trial counts (new tables), #35 makes the ledger reject a
-    `cache_key` that is not a short `[A-Za-z0-9_-]` token before building the Parquet path, and
-    #40 changes how `params` are canonicalized (unstable reprs rejected, string sets sorted),
-    which changes `params` and `cache_key` values for those configurations. This page covers only what is on `main`. When those
-    merge, the tables below and the test that guards this page
-    (`tests/test_ledger_format_doc.py`) are updated with them.
 
 ## Folder layout
 
@@ -314,9 +306,9 @@ Not guaranteed:
   the same moment can both run it and both insert an `ok` row. A missing Parquet file also
   causes a second `ok` row. Counting rules below ignore these duplicates; the Parquet file is
   the same name and is overwritten.
-* **Atomic Parquet writes.** The file is written directly to its final name. A crash in the
-  middle can leave a partial file, and a Parquet file can exist without a row (if the process
-  died between the two writes). Orphans do not affect N.
+* **Orphan Parquet files.** A Parquet file can exist without a row (if the process died between
+  the two writes). Orphans do not affect N. The Parquet write itself is atomic (temp file in the
+  same folder, `fsync`, then `os.replace`), so a crash leaves no partial `<cache_key>.parquet`.
 * **Forced reruns append.** `run(..., force=True)` on a configuration that already has an `ok`
   row inserts a new `ok` row and overwrites the Parquet file; readers take the latest `ok` row
   per `cache_key`. Older rows keep their metrics but their returns are gone.
@@ -469,7 +461,7 @@ The `n_raw` of 9 matches what `Results.honest().n_trials_raw` reports for this s
 
 ### How the examples on this page were produced
 
-Python 3.13, pandas 3.1.2, pyarrow 27.0.0, SQLite 3.45.3, honestsweep 0.1.0 in a fresh virtual
+Python 3.13, pandas 3.1.2, pyarrow 27.0.0, SQLite 3.45.3, honestsweep 0.1.0 (format unchanged since) in a fresh virtual
 environment. The ledger came from this script (a 300-day random walk, three lookbacks by three
 hold periods, where `hold == 99` always raises, run twice):
 

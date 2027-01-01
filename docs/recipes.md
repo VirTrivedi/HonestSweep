@@ -21,8 +21,7 @@ output shown is the real output of that run.
 Python 3.13.3 on macOS (arm64), cloudpickle 3.1.3. Other versions and platforms were not tried. No
 fourth library was tested.
 
-All three scripts use the `if __name__ == "__main__":` guard. That is required on macOS and
-Windows, where worker processes start with `spawn` and re-import your script.
+All three scripts use the [`if __name__ == "__main__":` guard](troubleshooting.md#missing-if-__name__-__main__-guard).
 
 !!! note "Sweep size and the Sharpe columns"
     The grids here have four points only so the page runs in seconds. The `sharpe` column in

@@ -124,6 +124,7 @@ def test_cli_lost_history_is_a_clean_error(tmp_path):
     s = hs.Study("lost", data=_data(), root=home / "lost")
     s.strategy(lambda data, a: data["ret"] * (1 + a) + 1e-4)
     s.run({"a": [1, 2]}, n_jobs=1, progress=False)
+    s.ledger.con.close()  # Windows cannot rewrite or delete files an open connection holds
     (home / "lost" / "ledger.sqlite").write_bytes(b"")  # zero-byte database: history lost
     for f in ("ledger.sqlite-wal", "ledger.sqlite-shm"):
         (home / "lost" / f).unlink(missing_ok=True)

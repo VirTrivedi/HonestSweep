@@ -1,7 +1,5 @@
 import json
 import os
-import subprocess
-import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -13,21 +11,11 @@ import honestsweep as hs
 from honestsweep.study import _infer_ppy
 from tests import qa_fixtures as Q
 from tests.cli_diag import run_cli
+from tests.helpers.study import mk, run
+from tests.helpers.subprocess import run_py
 
 REPO = Path(__file__).resolve().parents[1]
 ENV = {**os.environ, "PYTHONPATH": str(REPO), "LOKY_MAX_CPU_COUNT": "2"}
-
-
-def mk(tmp_path, data, fn, name="t"):
-    s = hs.Study(name, data=data, root=tmp_path / name)
-    s.strategy(fn)
-    return s
-
-
-def run(s, grid, **kw):
-    kw.setdefault("n_jobs", 1)
-    kw.setdefault("progress", False)
-    return s.run(grid, **kw)
 
 
 class Tags(HTMLParser):
@@ -276,8 +264,7 @@ if __name__ == "__main__":
     s.strategy(Q.{fn_name})
     s.run({{"a": {grid}}}, n_jobs=1, progress=False)
 """
-    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
-                          env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(home.parent))
+    return run_py("-c", code, env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=home.parent)
 
 
 def test_cli_empty_home(tmp_path):

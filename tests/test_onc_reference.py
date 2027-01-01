@@ -4,14 +4,21 @@ Paper: Lopez de Prado & Lewis (2019), SSRN 3167017, Section 9 (Monte Carlo on bl
 matrices) and Appendix A.1-A.3. The data generator mirrors getCovSub/randomBlockCorr in spirit
 (shared factor per block + idiosyncratic noise); it is not a line-by-line copy.
 """
+import importlib.util
+from pathlib import Path
+
 import numpy as np
 import pytest
 
-from honestsweep.stats.effective_n import (
-    effective_n_clustering,
-    effective_n_fallback,
-    onc_clusters,
+from honestsweep.stats.effective_n import effective_n_clustering, effective_n_fallback
+
+# The reference port lives in benchmarks/ (not part of the package).
+_spec = importlib.util.spec_from_file_location(
+    "onc_reference", Path(__file__).resolve().parents[1] / "benchmarks" / "onc_reference.py"
 )
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+onc_clusters = _mod.onc_clusters
 
 
 def block_returns(k, size, T=600, noise=0.5, seed=0):

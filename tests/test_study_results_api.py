@@ -1,24 +1,15 @@
-import numpy as np
-import pandas as pd
 import pytest
 
 import honestsweep as hs
 from tests import strategies as S
+from tests.helpers.study import mk
 
 GRID = {"lookback": [5, 10, 20], "hold": [1, 5]}
 
 
 @pytest.fixture
-def data():
-    rng = np.random.default_rng(0)
-    idx = pd.bdate_range("2018-01-01", periods=400)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 400)}, index=idx)
-
-
-def mk(tmp_path, data, fn):
-    s = hs.Study("t", data=data, root=tmp_path / "t")
-    s.strategy(fn)
-    return s
+def data(make_data):
+    return make_data(400)
 
 
 def test_empty_study(tmp_path, data):

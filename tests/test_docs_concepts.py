@@ -17,14 +17,13 @@ Convention (invisible in the rendered page):
 """
 from __future__ import annotations
 
-import os
 import re
-import subprocess
-import sys
 import textwrap
 from pathlib import Path
 
 import pytest
+
+from tests.helpers.subprocess import run_py
 
 PAGE = Path(__file__).resolve().parents[1] / "docs" / "concepts.md"
 SENTINEL = "\x1f--block-end--"
@@ -80,9 +79,7 @@ def test_concepts_page_code_runs_and_outputs_match(tmp_path):
     script.write_text(build_script(blocks))
     work = tmp_path / "work"
     work.mkdir()
-    env = {**os.environ, "HONESTSWEEP_HOME": str(tmp_path / "home"), "PYTHONHASHSEED": "0"}
-    proc = subprocess.run([sys.executable, str(script)], cwd=work, env=env,
-                          capture_output=True, text=True, timeout=600)
+    proc = run_py(script, cwd=work, timeout=600, HONESTSWEEP_HOME=tmp_path / "home", PYTHONHASHSEED="0")
     assert proc.returncode == 0, f"concepts page code failed:\n{proc.stdout}\n{proc.stderr}"
     outputs = proc.stdout.split(SENTINEL + "\n")
     assert len(outputs) == len(blocks) + 1 and outputs[-1] == ""

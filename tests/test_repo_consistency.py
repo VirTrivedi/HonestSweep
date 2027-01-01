@@ -141,6 +141,7 @@ OLD_NAME_ALLOWLIST = {
     "docs/ledger-format.md",  # documents the sweeplab_version -> honestsweep_version migration
     "tests/test_ledger_format_doc.py",  # tests that documentation
     "docs/architecture.md",  # explains the migration code in ledger.py
+    "tests/helpers/store.py",  # migration-test ledger setup; goes away with the migration tests in the storage PR
     "tests/test_repo_consistency.py",  # this file
 }
 

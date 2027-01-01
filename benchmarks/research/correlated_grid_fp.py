@@ -3,9 +3,9 @@
 Not collected by pytest. Self-contained (numpy, scipy, pandas, scikit-learn via honestsweep only).
 Run from the repo root:
 
-    python benchmarks/correlated_grid_fp.py --check                  # mirror vs the real Study API
-    python benchmarks/correlated_grid_fp.py --reps 200 --workers 3   # full study (see runtime below)
-    python benchmarks/correlated_grid_fp.py --reps 20 --workers 3    # smoke test
+    python benchmarks/research/correlated_grid_fp.py --check                  # mirror vs the real Study API
+    python benchmarks/research/correlated_grid_fp.py --reps 200 --workers 3   # full study (see runtime below)
+    python benchmarks/research/correlated_grid_fp.py --reps 20 --workers 3    # smoke test
 
 Background. PR #59 saw that a ``lookback x hold`` momentum grid built from ``tests/strategies.py``
 gave raw-N DSR >= 0.95 on 10/40 and a positive verdict on 7/40 null seeds, against ~0-2% in the
