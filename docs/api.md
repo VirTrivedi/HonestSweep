@@ -95,12 +95,17 @@ Returned by `Study.run`. A view of the study's trials on the current data.
 | `returns_matrix()` | T x N DataFrame of the successful trials' returns on their common index |
 | `best()` | dict: `params`, `sharpe`, `sharpe_annualized`, `cache_key`, `trial_id` |
 | `best_returns()` | the best configuration's returns |
-| `honest(S=16, seed=0)` | an `Honest` summary (cached until the ledger changes) |
+| `evidence(S=16, seed=0)` | the measured numbers as a frozen `Evidence`, computed once from one ledger `snapshot()` (cached until the ledger changes) |
+| `honest(S=16, seed=0, policy=...)` | an `Honest` summary: the `Evidence` plus the policy's `Verdict` (default policy `threshold` v1; cached until the ledger changes) |
+| `snapshot()` | the immutable `Snapshot` (ledger table, current-data trials, external count) everything above reads; the ledger table is loaded once and each returns file at most once |
+| `n_trials()` | N, the one definition: distinct (code hash, params) ever run plus external trials |
 | `report(path="report.html")` | writes the HTML report and returns its absolute path; if all trials failed, a failures-only page; raises `AnalysisError` (a `ValueError`) if there are no trials |
 
 ## `honestsweep.results.Honest`
 
-A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
+A dataclass, the flat compatible view of an `Evidence` and a `Verdict`; `str(h)` is `h.verdict`,
+`h.survives` is the structured yes/no, `h.to_dict()` returns a deep-copied dict (plus `verdict_status` and
+`policy`).
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -120,9 +125,22 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 | `mintrl_periods`, `mintrl_years` | float | minimum track record length |
 | `best_autocorr_lag1`, `best_autocorr_vif` | float or None | lag-1 autocorrelation and 20-lag variance-inflation factor of the best trial's returns (`None` where undefined, e.g. too few observations) |
 | `autocorr_warning` | bool | true when the VIF is above 2; adds an `autocorr.high` diagnostic; does not change the verdict (default `False`) |
-| `verdict` | str | one-line summary |
+| `verdict` | str | one-line summary, rendered from `verdict_result`; do not parse it |
+| `verdict_result` | `Verdict` or None | structured verdict: `status` (`VerdictStatus`: `survives`, `likely_overfit`, `undefined`), `reasons` (diagnostic codes), `policy`, `policy_version`, `survives` |
+| `evidence` | `Evidence` or None | the frozen measurements this view was built from |
 | `diagnostics` | list[`Diagnostic`] | every caution and warning behind the verdict, each with a stable `code` (see [`honestsweep.diagnostics`](#honestsweepdiagnostics)); default `[]` |
 | `flags` | list[str] (property) | the `message` of each entry of `diagnostics`; derived, kept for one release |
+
+A hand-built `Honest` (constructed without `verdict_result`) has `survives == False`, and `to_dict()` omits `verdict_status` and `policy`.
+
+### `honestsweep.analysis`
+
+`Snapshot` (one read of the ledger) -> `Evidence` (frozen dataclass of raw N, effective N, Sharpe
+statistics, raw-N and effective-N DSR, PBO, MinTRL, autocorrelation measure, data-window info and the
+measurement diagnostics; `compute_evidence`) -> `Verdict` (`status`, `reasons`, `policy`, `policy_version`)
+decided by a `Policy`. `ThresholdPolicyV1` is the only policy and `DEFAULT_POLICY`; its two thresholds are
+`DSR_MIN = 0.95` and `PBO_MAX = 0.5`. `render_verdict` is the one place verdict text is written;
+`n_trials` is the one definition of N. `Evidence.best_params` is a read-only mapping (`thaw` gives a mutable copy); `Honest.best_params` is a plain dict. `Results.honest(S, seed, policy)` caches per policy object, so two different policies never share an entry; changing `Results.ppy` rebuilds the snapshot.
 
 ## `honestsweep.identity`
 
@@ -243,9 +261,10 @@ Pure functions, per-period Sharpe throughout. Kurtosis arguments are **not** exc
 |---|---|
 | `sharpe(returns)` | mean / std (ddof = 1); NaN for fewer than 2 observations, 0.0 for zero volatility |
 | `moments(returns)` | `(skewness, kurtosis)` with biased estimators and non-excess kurtosis |
-| `psr(sr, T, skew, kurt, sr_benchmark=0.0)` | probabilistic Sharpe ratio |
+| `psr(sr, T, skew, kurt, sr_benchmark=0.0, se_model=...)` | probabilistic Sharpe ratio; `se_model` is a `SharpeSE` (default `IIDSharpeSE`) |
+| `SharpeSE`, `IIDSharpeSE` | protocol for the standard error of a Sharpe estimate, and its iid implementation (the only one in 0.3.0) |
 | `expected_max_sharpe(n_trials, var_sharpe)` | SR0, the expected maximum Sharpe of `n_trials` unskilled trials |
-| `dsr(sr, T, skew, kurt, n_trials, var_sharpe)` | deflated Sharpe ratio, `psr(..., sr_benchmark=SR0)` |
+| `dsr(sr, T, skew, kurt, n_trials, var_sharpe, se_model=...)` | deflated Sharpe ratio, `psr(..., sr_benchmark=SR0)` |
 | `mintrl(sr, skew, kurt, sr_benchmark=0.0, alpha=0.05)` | minimum track record length in periods |
 | `autocorr_vif(returns, lags=20)` | variance-inflation factor of the mean from serial correlation (Bartlett weights, clipped to at least 1; NaN if fewer than `lags + 2` finite values) |
 | `lag1_autocorr(returns)` | lag-1 sample autocorrelation (NaN for fewer than 3 values or zero variance) |

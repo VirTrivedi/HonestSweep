@@ -354,7 +354,7 @@ class Study:
 
     def honest(self, S: int = 16, seed: int = 0):
         """Shortcut for ``study.results().honest(S, seed)``."""
-        return self.results().honest(S=S, seed=seed)
+        return self.results().honest(S=S, seed=seed, _depth=1)
 
     def reset(self, confirm: bool = False) -> Path:
         """Start the study over. The whole study folder is moved aside to ``<study>.reset-<timestamp>``

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from typing import Protocol
 
 import numpy as np
 from scipy import stats as _st
@@ -73,19 +74,53 @@ def _denom_sq(sr: float, skew: float, kurt: float) -> float:
     return 1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr * sr
 
 
-def psr(sr: float, T: int, skew: float, kurt: float, sr_benchmark: float = 0.0) -> float:
+class SharpeSE(Protocol):
+    """Standard error of a per-period Sharpe estimate: the extension point of PSR and DSR.
+
+    ``se(sr, T, skew, kurt)`` returns the standard error of the estimated Sharpe ratio ``sr`` from
+    ``T`` observations with the given skewness and (non-excess) kurtosis, or NaN when it is not
+    defined (T < 2, non-finite inputs, non-positive variance). ``psr``/``dsr`` divide the distance
+    from the benchmark by it, so a model that accounts for serial correlation plugs in here
+    without touching the verdict machinery.
+    """
+
+    def se(self, sr: float, T: int, skew: float, kurt: float) -> float: ...
+
+
+class IIDSharpeSE:
+    """Bailey and Lopez de Prado (2012): sqrt((1 - g3 SR + (g4-1)/4 SR^2) / (T-1)).
+
+    Assumes serially independent returns, with skewness and kurtosis corrections. This is the only
+    model in 0.3.0 and the one the verdict uses. An autocorrelation-aware model (for example the
+    AR(1) adjustment of Lo 2002, or HAC / block bootstrap) is future work, to be validated against a
+    published example before it may be offered; ``Evidence`` already reports the autocorrelation
+    measure of the best trial as a diagnostic.
+    """
+
+    def se(self, sr: float, T: int, skew: float, kurt: float) -> float:
+        if not (math.isfinite(sr) and math.isfinite(skew) and math.isfinite(kurt)):
+            return float("nan")
+        d = _denom_sq(sr, skew, kurt)
+        if T < 2 or not d > 0:
+            return float("nan")
+        return math.sqrt(d) / math.sqrt(T - 1)
+
+
+IID_SE = IIDSharpeSE()
+
+
+def psr(sr: float, T: int, skew: float, kurt: float, sr_benchmark: float = 0.0,
+        se_model: SharpeSE = IID_SE) -> float:
     """Probabilistic Sharpe ratio (Bailey & Lopez de Prado 2012).
 
-    PSR(SR*) = Phi((SR - SR*) sqrt(T-1) / sqrt(1 - g3 SR + (g4-1)/4 SR^2)),
-    kurt is non-excess. Returns NaN if T < 2, if sr, skew or kurt is not finite, or if the
-    variance term is non-positive.
+    PSR(SR*) = Phi((SR - SR*) / SE), with SE from ``se_model`` (default: iid,
+    sqrt((1 - g3 SR + (g4-1)/4 SR^2) / (T-1)); kurt is non-excess). Returns NaN if the standard
+    error is undefined: T < 2, sr, skew or kurt not finite, or a non-positive variance term.
     """
-    if not (math.isfinite(sr) and math.isfinite(skew) and math.isfinite(kurt)):
+    se = se_model.se(sr, T, skew, kurt)
+    if not math.isfinite(se) or not se > 0:
         return float("nan")
-    d = _denom_sq(sr, skew, kurt)
-    if T < 2 or not d > 0:
-        return float("nan")
-    return float(_st.norm.cdf((sr - sr_benchmark) * math.sqrt(T - 1) / math.sqrt(d)))
+    return float(_st.norm.cdf((sr - sr_benchmark) / se))
 
 
 def expected_max_sharpe(n_trials: float, var_sharpe: float) -> float:
@@ -108,9 +143,10 @@ def expected_max_sharpe(n_trials: float, var_sharpe: float) -> float:
     )
 
 
-def dsr(sr: float, T: int, skew: float, kurt: float, n_trials: float, var_sharpe: float) -> float:
+def dsr(sr: float, T: int, skew: float, kurt: float, n_trials: float, var_sharpe: float,
+        se_model: SharpeSE = IID_SE) -> float:
     """Deflated Sharpe ratio = PSR with benchmark SR0(n_trials, var_sharpe)."""
-    return psr(sr, T, skew, kurt, expected_max_sharpe(n_trials, var_sharpe))
+    return psr(sr, T, skew, kurt, expected_max_sharpe(n_trials, var_sharpe), se_model)
 
 
 def mintrl(sr: float, skew: float, kurt: float, sr_benchmark: float = 0.0, alpha: float = 0.05) -> float:
