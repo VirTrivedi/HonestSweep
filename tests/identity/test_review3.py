@@ -398,3 +398,128 @@ def test_int_key_memo_drift_names_the_variable_and_keeps_results(tmp_path, data)
         res = st.run({"lookback": [2, 3]}, n_jobs=1, progress=False)
     assert len(rec) == 1 and res.honest().n_trials_raw == 2 and len(st.trials()) == 2
     assert "identity.capture_drift" in [d.code for d in res.honest().diagnostics]
+
+
+# ---- fourth review: edit between import and registration, lazy instance state, nits
+
+_EDIT_SRC = "def helper(x):\n    return x + 1\n\n\ndef strat(d, k):\n    return d['ret'] * helper(k)\n"
+
+
+def test_edit_after_import_but_before_registration_is_refused(tmp_path, data):
+    mod = load(tmp_path, "edit_before_reg", _EDIT_SRC)
+    Path(mod.__file__).write_text(_EDIT_SRC.replace("x + 1", "x + 2"))  # same size, same second
+    with pytest.raises(StrategySourceError, match="edited after import; restart your session"):
+        strategy_identity(mod.strat)
+    s = hs.Study("eb", data=data, root=tmp_path / "eb")
+    with pytest.raises(StrategySourceError, match="edited after import"):
+        s.strategy(mod.strat)
+
+
+def test_edit_of_a_helper_that_is_read_later_is_refused(tmp_path):
+    mod = load(tmp_path, "edit_helper_later", "def helper(x):\n    return x + 1\n\n\ndef strat(d, k):\n    return helper(k)\n")
+    cache: dict = {}
+    Path(mod.__file__).write_text(Path(mod.__file__).read_text().replace("x + 1", "x + 9"))
+    with pytest.raises(StrategySourceError, match="edited after import"):
+        strategy_identity(mod.strat, source_cache=cache)  # strat itself is unchanged; its helper is not
+
+
+def test_touching_a_file_without_changing_it_is_not_an_edit(tmp_path):
+    import os
+    mod = load(tmp_path, "touched_only", _EDIT_SRC)
+    first = strategy_identity(mod.strat).code_id
+    os.utime(mod.__file__, (time.time() + 50, time.time() + 50))
+    Path(mod.__file__).write_text(_EDIT_SRC)  # same bytes, new mtime
+    assert strategy_identity(mod.strat).code_id == first
+
+
+def test_no_pyc_and_no_module_are_not_false_alarms(tmp_path):
+    src = "import sys\nsys.dont_write_bytecode = True\n" + _EDIT_SRC
+    mod = load(tmp_path, "nopyc_mod", src)
+    assert strategy_identity(mod.strat).code_id
+    ns: dict = {}
+    code = compile("def f(d):\n    return d\n", str(tmp_path / "virtual.py"), "exec")
+    exec(code, ns)  # a file name that is not a module: not checked (and, no file, not readable either)
+    (tmp_path / "virtual.py").write_text("def f(d):\n    return d\n")
+    assert strategy_identity(ns["f"]).code_id
+
+
+def test_reload_then_new_identity_is_fine(tmp_path, monkeypatch):
+    (tmp_path / "reload_mod.py").write_text(_EDIT_SRC)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    mod = importlib.import_module("reload_mod")
+    Path(mod.__file__).write_text(_EDIT_SRC.replace("x + 1", "x + 3"))
+    importlib.invalidate_caches()
+    importlib.reload(mod)
+    assert strategy_identity(mod.strat).code_id
+
+
+class _Lazy:
+    def __init__(self):
+        self.k = 2
+
+    @functools.cached_property
+    def kk(self):
+        return self.k * 2
+
+    def f(self, x):
+        return x * self.kk
+
+
+def test_cached_property_is_not_identity_or_drift(tmp_path, data):
+    import warnings
+    o = _Lazy()
+    def make(o):
+        def f(d):
+            return o.f(1)
+        return f
+
+    before = code_id(make(o))
+    _ = o.kk  # filled on first use
+    assert "kk" in vars(o)
+    assert code_id(make(o)) == before
+    s = hs.Study("lazy", data=data, root=tmp_path / "lazy")
+    o2 = _Lazy()
+
+    @s.strategy
+    def strat(d, k):
+        return d["ret"] * o2.f(k)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        s.run({"k": [1, 2]}, n_jobs=1, progress=False)
+        s.run({"k": [1, 2]}, n_jobs=1, progress=False)
+    assert len(s.trials()) == 2
+
+
+def test_instance_made_from_a_generic_alias():
+    import typing
+    T = typing.TypeVar("T")
+
+    class Gen(typing.Generic[T]):
+        def __init__(self):
+            self.a = 1
+
+    g = Gen[int]()
+    assert "__orig_class__" in vars(g)
+
+    def s(d, g=g):
+        return g
+    assert code_id(s)
+
+
+def test_object_chain_depth_counts_one_per_object():
+    class Node:
+        def __init__(self, nxt=None):
+            self.nxt = nxt
+
+    n = None
+    for _ in range(12):
+        n = Node(n)
+
+    def s(d, n=n):
+        return n
+    assert code_id(s)  # 12 nested objects are fine
+    for _ in range(30):
+        n = Node(n)
+    with pytest.raises(Exception, match="objects captured by"):
+        code_id(lambda d, n=n: n)
