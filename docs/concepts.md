@@ -239,7 +239,7 @@ dispatcher (`@njit`, `@jit`, `@vectorize`: anything with a `py_func`) is transpa
 source is hashed. A class-based decorator built with `functools.update_wrapper` is its class and
 its attributes, plus the function it wraps. An instance of a project class that is not a
 dataclass, enum or namedtuple is its class code plus its `vars()`, each value hashed as any
-other capture; an attribute with no stable form (a lock, a logger, a pool, a random generator) is
+other capture (except `functools.cached_property` values, which are filled in on first use and are neither part of the id nor drift); an attribute with no stable form (a lock, a logger, a pool, a random generator) is
 an `UnstableCaptureError` that names it and prints the `ignore_captures=[...]` to use. Dicts, lists
 and tuples that hold arrays, Series or DataFrames (a `{symbol: df}` of assets) hash those by
 content at the speed of the bare array.
@@ -397,7 +397,16 @@ honestsweep raises `StrategySourceError` ("source file ... was edited after impo
 session") rather than store the edited text against code that is still the old one. This is a
 file-content check, not a comparison of compiled code, so it never raises for a file that did not
 change (pytest's assert rewriting, private names, multi-line strings and lambda defaults are all
-fine); it cannot see a file edited before the first registration.
+fine). An edit made after import but before the first read is caught too: when the module was
+loaded by the plain source loader, the file is compiled again and the running function's code must
+be in the result (a file that was only touched, with the same code, passes); for modules loaded by
+another loader (pytest's assertion rewriting), the module's `.pyc` modification time and size are
+compared instead. Code with no module file (`exec`, notebook cells, zip imports) or no usable
+`.pyc` is not checked this way, and an edit that is undetectable there is the one limit left.
+
+Any byte change to a file that was already read raises, even a comment that cannot change
+behaviour. Users of IPython's `autoreload` (or `importlib.reload`) should start a new `Study`
+after a reload: a `Study` that already read the file keeps raising until then.
 
 ### State the strategy changes while it runs
 

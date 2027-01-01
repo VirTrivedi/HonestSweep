@@ -39,9 +39,14 @@ import ast
 import dis
 import functools
 import hashlib
+import importlib.machinery
+import importlib.util
 import inspect
 import json
 import linecache
+import marshal
+import os
+import sys
 import types
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -57,6 +62,7 @@ from .params import canonical_value
 from .scheme import CODE_ID_HEX, tag
 
 _MAX_HELPER_DEPTH = 16
+_MAX_INSTANCE_DEPTH = 32
 
 
 @dataclass(frozen=True)
@@ -314,6 +320,8 @@ class _Walk:
         key = obj if klass else obj.__code__
         if key not in self.source_cache:
             path = inspect.getsourcefile(obj) if klass else obj.__code__.co_filename
+            if path:
+                _check_against_import(obj, path, klass, self.source_cache)  # an edit between import and now
             self.source_cache[key] = _normalize_class(obj) if klass else _normalize(obj)
             _note_file(self.source_cache, path)
         return self.source_cache[key]
@@ -397,18 +405,18 @@ class _Walk:
         key = id(v)
         if key in self._busy:
             return json.dumps({"$obj": "cycle"})
-        if depth > _MAX_HELPER_DEPTH:
-            raise IdentityError(f"objects captured by {fn_name!r} nest deeper than {_MAX_HELPER_DEPTH} levels "
-                                f"(at {name})")
+        if depth > _MAX_INSTANCE_DEPTH:
+            raise IdentityError(f"objects captured by {fn_name!r} nest deeper than {_MAX_INSTANCE_DEPTH} "
+                                f"levels (at {name}); simplify, or exclude it with ignore_captures")
         self._busy.add(key)
         try:
             attrs = {}
             for k, x in sorted(_instance_vars(v).items()):
                 if k in _SKIP_INSTANCE_ATTRS:
                     continue
-                sv = self.value(fn_name, f"{name}.{k}", x, where, depth + 1)
+                sv = self.value(fn_name, f"{name}.{k}", x, where, depth)  # one level per object
                 attrs[k] = sv if sv is not None else '"<uncaptured>"'
-            cls = self.class_ref(type(v), depth + 1, fn_name, name)
+            cls = self.class_ref(type(v), 1, fn_name, name)  # a class nests on its own, not with the object chain
             return json.dumps({"$obj": [cls, attrs]}, sort_keys=True, separators=(",", ":"))
         finally:
             self._busy.discard(key)
@@ -631,11 +639,20 @@ def _capture_msg(fn_name: str, name: str, where: str, v, detail: str, spec: str)
             "(a random generator's state does change the output: pass a seed instead).")
 
 
-_SKIP_INSTANCE_ATTRS = frozenset({"__module__", "__name__", "__qualname__", "__doc__", "__wrapped__", "__dict__"})
+_SKIP_INSTANCE_ATTRS = frozenset({"__module__", "__name__", "__qualname__", "__doc__", "__wrapped__", "__dict__",
+                                    "__orig_class__"})
+
+
+def _lazy_names(cls: type) -> set[str]:
+    """Names of ``functools.cached_property`` attributes: their values are filled in on first use
+    and live in the instance ``__dict__``, so they are neither part of the identity nor drift."""
+    return {k for c in cls.__mro__ for k, a in vars(c).items() if isinstance(a, functools.cached_property)}
 
 
 def _instance_vars(v) -> dict:
     out = dict(getattr(v, "__dict__", None) or {})
+    for k in _lazy_names(type(v)):
+        out.pop(k, None)
     for klass in type(v).__mro__:
         slots = getattr(klass, "__slots__", ())
         for sl in ((slots,) if isinstance(slots, str) else slots):
@@ -682,6 +699,67 @@ def _note_file(cache: dict, path: str | None) -> None:
     if key in cache and cache[key] != now:
         raise _edited_error(path)
     cache.setdefault(key, now)
+
+
+def _check_against_import(obj, path: str, klass: bool, cache: dict) -> None:
+    """Raise if the file was edited after the module that holds ``obj`` was imported.
+
+    Module loaded by the plain source loader: compile the file as it is now and look for the
+    running function's code in it (same name, first line, bytecode and constants). A touched file
+    with the same code is not an edit. Any other loader (pytest's assertion rewriting, import
+    hooks that instrument code) compiles differently, so there the module's ``.pyc`` is used: it
+    records the source's modification time and size, and when those differ from the file now and
+    the pyc holds the running code, the edit is real. With no module, no usable pyc, or a pyc that
+    is not what was loaded (``-B``, exec, notebooks, zip, frozen, sourceless) nothing is checked."""
+    try:
+        fn = obj if not klass else next(
+            (f for m in vars(obj).values() for f in _member_functions(m) if isinstance(f, types.FunctionType)), None)
+        if not isinstance(fn, types.FunctionType):
+            return
+        mod = sys.modules.get(getattr(fn, "__module__", None) or "")
+        mfile = getattr(mod, "__file__", None)
+        if not mfile or os.path.realpath(mfile) != os.path.realpath(path):
+            return
+        loader = getattr(getattr(mod, "__spec__", None), "loader", None) or getattr(mod, "__loader__", None)
+        if type(loader) is importlib.machinery.SourceFileLoader:
+            fresh = cache.get(("fresh", path))  # one compile per file (a later edit is caught by the digest)
+            if fresh is None:
+                try:
+                    fresh = cache[("fresh", path)] = compile(Path(path).read_bytes(), path, "exec", dont_inherit=True)
+                except SyntaxError:
+                    raise _edited_error(path) from None
+            if not _contains_code(fresh, fn.__code__):
+                raise _edited_error(path)
+            return
+        cached = getattr(getattr(mod, "__spec__", None), "cached", None) or getattr(mod, "__cached__", None)
+        if not cached:
+            return
+        with open(cached, "rb") as fh:
+            head = fh.read(16)
+            body = fh.read()
+        if len(head) < 16 or head[:4] != importlib.util.MAGIC_NUMBER or int.from_bytes(head[4:8], "little") != 0:
+            return  # hash-based pycs validate themselves at import
+        st = os.stat(path)
+        if (int.from_bytes(head[8:12], "little") == (int(st.st_mtime) & 0xFFFFFFFF)
+                and int.from_bytes(head[12:16], "little") == (st.st_size & 0xFFFFFFFF)):
+            return
+        if _contains_code(marshal.loads(body), fn.__code__):
+            raise _edited_error(path)
+    except StrategySourceError:
+        raise
+    except Exception:  # noqa: BLE001 - a check that cannot run is not an alarm
+        return
+
+
+def _contains_code(code: types.CodeType, target: types.CodeType) -> bool:
+    stack = [code]
+    while stack:
+        c = stack.pop()
+        if (c.co_name == target.co_name and c.co_firstlineno == target.co_firstlineno
+                and c.co_code == target.co_code and c.co_consts == target.co_consts):
+            return True
+        stack.extend(k for k in c.co_consts if isinstance(k, types.CodeType))
+    return False
 
 
 def _edited_error(path: str) -> StrategySourceError:
