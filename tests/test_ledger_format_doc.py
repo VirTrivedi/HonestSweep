@@ -67,13 +67,13 @@ def test_documented_column_order_matches(study):
     cols = store.columns(study)
     text = doc_text()
     ddl = text[text.index("CREATE TABLE trials"):text.index("CREATE INDEX ix_cache")]
-    assert re.findall(r"\b([a-z_]+) (?:INTEGER|TEXT|REAL)", ddl) == cols
+    assert re.findall(r"\b([a-z0-9_]+) (?:INTEGER|TEXT|REAL)", ddl) == cols
 
 
 def test_documented_index_pragmas_and_files(study):
     def pragma(stmt):
         return store.live(study, stmt)
-    assert [r[1] for r in pragma("PRAGMA index_list(trials)")] == ["ix_cache"]
+    assert sorted(r[1] for r in pragma("PRAGMA index_list(trials)")) == ["ix_cache", "sqlite_autoindex_trials_1"]
     assert [r[1] for r in pragma("PRAGMA index_list(annotations)")] == ["ix_annotations_key"]
     assert [r[2] for r in pragma("PRAGMA index_info(ix_cache)")] == ["cache_key"]
     assert pragma("PRAGMA journal_mode")[0][0] == "wal"

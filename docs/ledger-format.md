@@ -237,6 +237,7 @@ ledger whose strategy you want private.
 | --- | --- | --- |
 | `ix_cache` | `trials(cache_key)` | Cache lookups before every sweep (`has_ok`). |
 | `ix_annotations_key` | `annotations(cache_key)` | Looking up the notes of a trial. |
+| `sqlite_autoindex_trials_1` | `trials(writer_id, seq)` | SQLite's index for the `UNIQUE (writer_id, seq)` constraint. |
 
 The ledger also has SQLite's own `sqlite_sequence` table, created by `AUTOINCREMENT`. There is
 no index on `(code_hash, params)`, which is what the trial count is based on, so counting trials
