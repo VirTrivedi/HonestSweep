@@ -1,7 +1,7 @@
 # Troubleshooting
 
-Every message on this page was produced by running the code in this repository (honestsweep
-0.1.0, Python 3.13 on macOS) and pasted unedited. Tracebacks are shortened to the lines that
+Every message on this page was produced by running the code in this repository (first captured
+with honestsweep 0.1.0, Python 3.13 on macOS) and pasted unedited. Tracebacks are shortened to the lines that
 matter. `tests/test_troubleshooting_doc.py` triggers several of these and checks that the quoted
 text is still raised by the code and still appears on this page.
 
