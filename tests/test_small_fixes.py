@@ -13,6 +13,8 @@ from honestsweep.adapters.optuna import _resolve_batch
 from honestsweep.backends.njobs import resolve_n_jobs
 from honestsweep.grid import expand_grid
 from honestsweep.hashing import cache_key
+from honestsweep.ledger import Ledger
+from honestsweep.study import resolve_ppy
 
 ENV = {**os.environ, "LOKY_MAX_CPU_COUNT": "2"}
 
@@ -74,5 +76,37 @@ def test_grid_dedupe_keeps_distinct_and_run_once(tmp_path):
     s.strategy(lambda data, a: data["ret"] * (1 + a[0]) + 1e-4)
     s.run([{"a": [np.int64(1)]}, {"a": [1]}, {"a": [2]}], n_jobs=1, progress=False)
     assert len(s.trials()) == 2
+
+
+# -- (3) ppy meta order and one resolver --------------------------------------------------
+def test_ppy_meta_written_even_if_sweep_is_interrupted(tmp_path):
+    s = hs.Study("i", data=_data(), root=tmp_path / "i")
+
+    def strat(data, a):
+        raise KeyboardInterrupt
+
+    s.strategy(strat)
+    with pytest.raises(KeyboardInterrupt):
+        s.run({"a": [1, 2]}, n_jobs=1, progress=False, periods_per_year=365)
+    assert Ledger(tmp_path / "i").get_meta("periods_per_year") in ("365", 365)
+
+
+def test_ppy_meta_not_written_when_validation_fails(tmp_path):
+    s = _study(tmp_path)
+    with pytest.raises(ValueError):
+        s.run({"a": [1]}, n_jobs=1, progress=False, timeout=-1)
+    assert s.ledger.get_meta("periods_per_year") is None
+
+
+def test_cli_and_results_share_ppy_resolver(tmp_path):
+    idx = pd.date_range("2020-01-01", periods=200, freq="D")  # daily calendar: 365
+    s = _study(tmp_path, data=pd.DataFrame({"ret": np.random.default_rng(1).normal(0, 0.01, 200)}, index=idx))
+    s.run({"a": [1, 2, 3]}, n_jobs=1, progress=False)
+    assert s.results().ppy == 365
+    assert resolve_ppy(s.ledger, None) == 365  # the CLI has no data: it reads the meta
+    s.ledger.con.execute("DELETE FROM meta WHERE key='periods_per_year'")
+    s.ledger.con.commit()
+    assert resolve_ppy(s.ledger, s.data) == 365  # falls back to inference, as results() does
+    assert resolve_ppy(s.ledger, None) == 252
 
 

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__
 from .ledger import home
-from .study import Study
+from .study import Study, resolve_ppy
 
 
 def _check_name(name: str) -> None:
@@ -69,8 +69,7 @@ def _write_bytes_stdout(data: bytes) -> None:
 
 
 def _ledger_ppy(s):
-    from .results import periods_per_year_from_meta
-    return periods_per_year_from_meta(s.ledger.get_meta("periods_per_year"))
+    return resolve_ppy(s.ledger, s.data)
 
 
 def main(argv=None) -> int:

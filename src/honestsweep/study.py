@@ -73,6 +73,15 @@ def _infer_ppy(idx) -> int:
     return 252
 
 
+def resolve_ppy(ledger, data):
+    """The annualization factor for a study: the value recorded in the ledger meta, else inferred
+    from the data index (252 when there is no data). The one resolver for the API and the CLI."""
+    ppy = periods_per_year_from_meta(ledger.get_meta("periods_per_year"), None)
+    if ppy is None:
+        ppy = _infer_ppy(data.index if hasattr(data, "index") else None)
+    return ppy
+
+
 def _check_name(name: str) -> None:
     if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
         raise ValueError(f"invalid study name {name!r}: must be a plain folder name")
@@ -215,10 +224,7 @@ class Study:
                    & (t["status"] == "ok")]
         if cached.empty:
             raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
-        ppy = periods_per_year_from_meta(self.ledger.get_meta("periods_per_year"), None)
-        if ppy is None:
-            ppy = _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
-        return Results(self, ppy)
+        return Results(self, resolve_ppy(self.ledger, self.data))
 
     def honest(self, S: int = 16, seed: int = 0):
         """Shortcut for ``study.results().honest(S, seed)``."""
@@ -267,6 +273,10 @@ class Study:
             raise ValueError("timeout is only supported by the 'local' backend")
         ch, dh = self._code_hash, self._data_hash
         configs = expand_grid(grid)
+        # record it now, so a sweep that is interrupted still leaves the factor it was run with
+        ppy = periods_per_year if periods_per_year is not None else _infer_ppy(
+            self.data.index if hasattr(self.data, "index") else None)
+        self.ledger.set_meta("periods_per_year", ppy)
         todo, cached = [], 0
         for i, p in enumerate(configs):
             key = cache_key(ch, dh, p)
@@ -326,6 +336,4 @@ class Study:
             if results is not None:
                 results.close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
-        ppy = periods_per_year if periods_per_year is not None else _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
-        self.ledger.set_meta("periods_per_year", ppy)
         return Results(self, ppy)
