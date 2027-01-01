@@ -44,6 +44,8 @@ nav:
   - Troubleshooting: troubleshooting.md
   - Contributing:
       - Architecture: architecture.md
+  - Design:
+      - 0.3.0 target architecture: design/honestsweep-architecture.md
   - Archive:
       - Security audit (0.1.0 snapshot): security-audit.md
 
