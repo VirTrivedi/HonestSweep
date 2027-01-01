@@ -54,7 +54,7 @@ def test_report_hostile_strings_cannot_break_out(tmp_path):
     t.feed(page)
     assert {tag for tag, _ in t.tags} <= {
         "html", "head", "meta", "title", "style", "body", "h1", "h2", "p", "div", "table", "thead",
-        "tbody", "tr", "th", "td", "b", "script"}
+        "tbody", "tr", "th", "td", "b", "script", "span", "button"}
     assert not any(k.startswith("on") for _, a in t.tags for k in a)
     scripts = re.findall(r"<script.*?</script>", page, re.DOTALL)
     assert not any("\u2028" in s or "\u2029" in s for s in scripts)
@@ -64,8 +64,11 @@ def test_report_plotly_labels_do_not_carry_markup(tmp_path):
     link = '<a href="https://example.invalid/">click</a>'
     page = _hostile_report(tmp_path, param_names=("a" + link, "b" + link))
     # plotly.js interprets a small HTML subset in titles/labels; markup must arrive escaped
-    assert "\\u003ca href" not in page
-    assert "\\u0026lt;a href" in page or "&lt;a href" in page  # present, but escaped
+    # the paginated table keeps its rows as inert JSON blocks (<, >, & are \\u-escaped there);
+    # what plotly sees must not contain markup
+    plots = re.sub(r'<script type="application/json" data-page.*?</script>', "", page, flags=re.DOTALL)
+    assert "\\u003ca href" not in plots
+    assert "\\u0026lt;a href" in plots or "&lt;a href" in plots  # present, but escaped
 
 
 def _heatmap_json(page):
