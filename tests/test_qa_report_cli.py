@@ -12,6 +12,7 @@ import pytest
 import honestsweep as hs
 from honestsweep.study import _infer_ppy
 from tests import qa_fixtures as Q
+from tests.cli_diag import run_cli
 
 REPO = Path(__file__).resolve().parents[1]
 ENV = {**os.environ, "PYTHONPATH": str(REPO), "LOKY_MAX_CPU_COUNT": "2"}
@@ -263,9 +264,7 @@ def test_report_after_data_change_only_current_data(tmp_path):
 
 # ------------------------------------------------------------ CLI
 def cli(args, home, cwd=None):
-    return subprocess.run([sys.executable, "-m", "honestsweep.cli", *args], capture_output=True, text=True,
-                          env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(cwd or home.parent),
-                          timeout=120)
+    return run_cli(args, {**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(cwd or home.parent), timeout=120)
 
 
 def populate(home, fn_name="good", name="demo", n=300, freq="B", grid="[1,2,3,4]", seed=0):
