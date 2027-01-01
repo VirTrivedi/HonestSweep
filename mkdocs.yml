@@ -39,12 +39,13 @@ nav:
   - Interpreting the verdict: interpreting.md
   - API reference: api.md
   - FAQ and limitations: faq.md
-  - Security audit: security-audit.md
   - Recipes: recipes.md
   - Ledger format: ledger-format.md
   - Troubleshooting: troubleshooting.md
   - Contributing:
       - Architecture: architecture.md
+  - Archive:
+      - Security audit (0.1.0 snapshot): security-audit.md
 
 markdown_extensions:
   - admonition

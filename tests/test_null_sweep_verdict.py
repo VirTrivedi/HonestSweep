@@ -1,6 +1,6 @@
 """Verdict behaviour of Study.honest() on pure-noise sweeps.
 
-Background: the null calibration study (PR #58, benchmarks/results/null_calibration_reps300.md)
+Background: the null calibration study (PR #58, benchmarks/research/results/null_calibration_reps300.md)
 shows that on random-walk data the positive verdict and the raw-N DSR > 0.95 are essentially
 never produced. PBO is deliberately NOT asserted here: on null data it is about a coin flip
 (0.18-0.69 across seeds; the PR #58 table has PBO > 0.5 in roughly 43-57% of null sweeps).
@@ -9,7 +9,7 @@ Grid choice matters: the lookback x hold grid of tests/strategies.momentum smoot
 .rolling(hold).mean(). That divides the per-period std by ~sqrt(hold) and so inflates the Sharpe,
 while PSR/DSR assume iid returns (the Sharpe's sampling sd is ~sqrt(hold/T), not 1/sqrt(T)). On
 null data that grid gave raw-N DSR >= 0.95 on 23.5% and a positive verdict on 20.0% of sweeps
-(PR #60, benchmarks/results/correlated_grid_fp_reps200.md). This is a limitation of the iid-returns
+(PR #60, benchmarks/research/results/correlated_grid_fp_reps200.md). This is a limitation of the iid-returns
 assumption, not an implementation bug. It is not the shape of the flagship demo, where `hold` is a
 rebalance interval (0/200 false positives, PR #60). Position-smoothed holds and a lookback x lag
 grid also give 0%. This test therefore uses the lookback x lag grid, which matches the PR #58
