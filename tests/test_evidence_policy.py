@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+import sklearn
 
 from honestsweep import stats as st
 from honestsweep.analysis import (
@@ -25,6 +26,7 @@ from honestsweep.ledger import Ledger
 from tests import golden_honest as g
 
 GOLDEN = json.loads((Path(__file__).parent / "fixtures" / "honest_golden.json").read_text())
+SCENARIO_GOLDEN = {k: v for k, v in GOLDEN.items() if not k.startswith("_")}
 
 
 def _same(a, b, path=""):
@@ -42,13 +44,39 @@ def _same(a, b, path=""):
         assert a == b, path
 
 
+def _mm(v: str) -> tuple[str, str]:
+    return tuple(v.split(".")[:2])  # type: ignore[return-value]
+
+
+SAME_SKLEARN = _mm(sklearn.__version__) == _mm(GOLDEN["_meta"]["sklearn"])
+EFFECTIVE_N_FIELDS = ("n_trials_effective", "n_trials_effective_simple", "dsr_effective_n")
+
+
+def _without_effective_n(d: dict) -> dict:
+    """Drop what depends on the scikit-learn clustering (effective N and everything derived from it)."""
+    d = {k: v for k, v in d.items() if k not in EFFECTIVE_N_FIELDS}
+    d["diagnostics"] = [x for x in d["diagnostics"] if x["code"] != "dsr.effective_diagnostic"]
+    d["flags"] = [f for f in d["flags"] if not f.startswith("effective-N deflated Sharpe")]
+    return d
+
+
 @pytest.mark.parametrize("name", sorted(g.SCENARIOS))
 def test_golden_numbers_unchanged(name, tmp_path):
     s, S, seed = g.build(name, tmp_path)
     new = s.results().honest(S=S, seed=seed).to_dict()
-    _same(new, GOLDEN[name])  # every field of the pre-refactor to_dict, verdict text and flags included
+    want = SCENARIO_GOLDEN[name]
+    if SAME_SKLEARN:
+        _same(new, want)  # every field of the pre-refactor to_dict, verdict text and flags included
+    else:
+        # effective N comes from KMeans/silhouette and varies with the scikit-learn version; every
+        # verdict-relevant field (raw N, Sharpe stats, raw-N DSR, PBO, MinTRL, verdict, flags,
+        # diagnostic codes) stays strict, and the effective-N ones only need to be consistent
+        _same(_without_effective_n(new), _without_effective_n(want))
+        for k in ("n_trials_effective", "dsr_effective_n"):
+            assert (new[k] is None) == (want[k] is None), k
+            assert new[k] is None or math.isfinite(new[k]), k
     # the compatible view adds keys but removes none
-    assert set(GOLDEN[name]) <= set(new)
+    assert set(want) <= set(new)
 
 
 def test_evidence_is_frozen_and_verdict_structured(tmp_path):

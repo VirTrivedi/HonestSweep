@@ -66,7 +66,12 @@ def build(name: str, root: Path):
 
 
 def collect() -> dict:
-    out = {}
+    import numpy
+    import sklearn
+    out: dict = {"_meta": {"sklearn": sklearn.__version__, "numpy": numpy.__version__,
+                           "pandas": pd.__version__,
+                           "note": "effective-N fields depend on the scikit-learn clustering; "
+                                   "compared strictly only on the same major.minor"}}
     with tempfile.TemporaryDirectory() as td:
         for name in SCENARIOS:
             s, S, hseed = build(name, Path(td))

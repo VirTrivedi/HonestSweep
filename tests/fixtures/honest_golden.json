@@ -1,4 +1,10 @@
 {
+ "_meta": {
+  "note": "effective-N fields depend on the scikit-learn clustering; compared strictly only on the same major.minor",
+  "numpy": "2.6.0",
+  "pandas": "3.1.2",
+  "sklearn": "1.10.0"
+ },
  "noise_s0": {
   "autocorr_warning": false,
   "best_autocorr_lag1": -0.004830774962132161,
