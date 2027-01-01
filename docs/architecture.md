@@ -3,7 +3,10 @@
 A tour of honestsweep for contributors. It describes the code as it is on `main`; if you change
 behavior described here, change this page too. For user-facing material see the
 [user guide](guide.md), the [statistics page](statistics.md) and the
-[FAQ and limitations](faq.md). Setup, lint and test commands are in `CONTRIBUTING.md` at the
+[FAQ and limitations](faq.md).
+The forward-looking plan (target layering, decisions, remaining roadmap) is in the
+[0.3.0 target architecture](design/honestsweep-architecture.md); this page stays the description of
+the code as it is today. Setup, lint and test commands are in `CONTRIBUTING.md` at the
 repository root.
 
 ## Module map
