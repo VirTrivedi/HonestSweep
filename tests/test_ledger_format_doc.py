@@ -77,7 +77,7 @@ def test_documented_index_pragmas_and_files(study):
     assert [r[1] for r in pragma("PRAGMA index_list(annotations)")] == ["ix_annotations_key"]
     assert [r[2] for r in pragma("PRAGMA index_info(ix_cache)")] == ["cache_key"]
     assert pragma("PRAGMA journal_mode")[0][0] == "wal"
-    assert pragma("PRAGMA user_version")[0][0] == 0
+    assert pragma("PRAGMA user_version")[0][0] == 1
     assert pragma("PRAGMA busy_timeout")[0][0] == 30000
     text = doc_text()
     for needle in ("ledger.sqlite", "returns/<cache_key>.parquet", "HONESTSWEEP_HOME",
@@ -129,9 +129,20 @@ def test_documented_n_query_with_external_trials(study):
     assert "SELECT COALESCE(SUM(n), 0) FROM external_trials" in doc_text()
 
 
-def test_reset_is_the_documented_exception(study):
-    study.reset(confirm=True)
+def test_reset_moves_the_folder_aside_as_documented(study):
+    aside = study.reset(confirm=True)
+    assert store.trial_count(aside) == 3
     assert study.trials().empty
-    assert store.live(study, "SELECT message FROM events") == [
-        ("study reset: history wiped",)]
+    assert [m.split(" to ")[0] for (m,) in store.live(study, "SELECT message FROM events")] == [
+        "study reset: history moved"]
     assert list((study.root / "returns").iterdir()) == []
+
+
+def test_documented_manifest_and_triggers(study):
+    import json
+    text = doc_text()
+    m = json.loads((study.root / "manifest.json").read_text())
+    assert set(m) == {"format", "schema_version", "hash_schemes", "created_by", "created_at"}
+    for needle in ("honestsweep-ledger", "trials_no_update", "trials_no_delete", "LedgerVersionError",
+                   "Network filesystems", "writer_id", "returns_sha256", "failure_kind"):
+        assert needle in text

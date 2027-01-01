@@ -134,3 +134,15 @@ def forget_env(study) -> None:
 
 def set_readonly(study, value: bool) -> None:
     _led(study).readonly = value
+
+
+def set_con(study, con) -> None:
+    """Swap the store's raw connection for a wrapper (fault injection); swap the real one back after."""
+    _led(study)._con = con
+
+
+def unguarded(where, stmt, params=()) -> None:
+    """Run a statement with the append-only triggers on ``trials`` dropped first (a hand-edited or
+    merged ledger). The ledger is not usable as a normal one afterwards."""
+    sql(where, "DROP TRIGGER IF EXISTS trials_no_update", "DROP TRIGGER IF EXISTS trials_no_delete")
+    sql(where, stmt, params=params)

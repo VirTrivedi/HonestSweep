@@ -712,9 +712,11 @@ ledger rows: 10  N = 4
 
 ### `reset(confirm=True)`
 
-`study.reset(confirm=True)` is the only way to lower N. It deletes every ledger row and every
-stored return series (so the cache is gone too), and writes a line to the ledger's `events`
-table saying that history was wiped. Without `confirm=True` it refuses.
+`study.reset(confirm=True)` is the only way to lower N. It moves the whole study folder aside
+to `<study>.reset-<timestamp>` (nothing is deleted, so the old history can still be opened), starts a
+new empty one in its place (so the cache is gone too) and writes a line to the new ledger's `events`
+table saying where the history went. Declared external trials and annotations are carried over.
+Without `confirm=True` it refuses.
 
 <!-- runnable -->
 ```python
@@ -725,16 +727,16 @@ except ValueError as e:
 s.reset(confirm=True)
 print("rows after reset:", len(s.trials()))
 print("stored return files:", len(list((s.root / "returns").glob("*.parquet"))))
-print("events:", [m for (m,) in s.ledger.con.execute("SELECT message FROM events")])
+print("events:", [m.split(" to ")[0] for (m,) in s.ledger.con.execute("SELECT message FROM events")])
 print("N after rerunning one version:", run(s, v1).honest().n_trials_raw)
 ```
 
 <!-- output -->
 ```text
-ValueError: reset() wipes the study history; pass confirm=True
+ValueError: reset() moves the study history aside; pass confirm=True
 rows after reset: 0
 stored return files: 0
-events: ['study reset: history wiped']
+events: ['study reset: history moved']
 N after rerunning one version: 3
 ```
 

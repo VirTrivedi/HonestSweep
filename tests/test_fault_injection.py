@@ -27,9 +27,10 @@ import pytest
 
 import honestsweep as hs
 from honestsweep import cli as hs_cli
-from honestsweep.errors import LedgerError
+from honestsweep.errors import LedgerBusyError, LedgerCorruptError, LedgerError, LedgerVersionError
 from honestsweep.results import Results
 from honestsweep.store import Ledger
+from honestsweep.store import connection as conn_mod
 from tests import strategies as S
 from tests.helpers import store
 from tests.helpers.data import make_data as _make_data
@@ -143,7 +144,7 @@ CHILD = textwrap.dedent("""
                 from honestsweep.store.schema import INSERT_COLUMNS, ROW_COLUMNS
                 self.con.execute(f"INSERT INTO trials ({','.join(INSERT_COLUMNS)}) VALUES "
                                  f"({','.join('?' * len(INSERT_COLUMNS))})",
-                                 [*(row.get(c) for c in ROW_COLUMNS), self.writer_id, 1, None])
+                                 [*(row.get(c) for c in ROW_COLUMNS), self.writer_id, self._seq + 1000, None])
                 die()
             rid = real_add(self, row, None)      # after_commit: row committed, WAL not checkpointed
             die()
@@ -245,11 +246,6 @@ def test_unusable_returns_file_is_recomputed_on_rerun(root, how):
     assert len(s.trials()) == N_CFG + 1       # append-only: the recovery adds one row
 
 
-@pytest.mark.xfail(strict=True, reason="SILENT WRONG RESULT: Results reads returns files without "
-                   "checking their length against n_obs, so a valid Parquet file with the wrong number "
-                   "of rows shrinks the inner join and PBO / N_eff are computed on the wrong sample "
-                   "(only a Study.run, which recomputes such files, repairs it).  Want: an error, or "
-                   "the same statistics as before.")
 def test_valid_but_wrong_length_returns_file_silently_changes_statistics_without_rerun(root):
     key = first_ok_key(root)
     before = Results(open_study(root), 252).honest()
@@ -347,7 +343,7 @@ def test_truncated_database_is_a_clean_error_and_untouched(root):
     b = db_of(root).read_bytes()
     db_of(root).write_bytes(b[: len(b) // 2])
     cut = db_of(root).read_bytes()
-    with pytest.raises(sqlite3.DatabaseError):
+    with pytest.raises(LedgerCorruptError, match="malformed|not a database"):
         s = hs.Study.open("t", data=make_data(), root=root)
         s.trials()
     assert db_of(root).read_bytes() == cut               # nothing was "repaired" or overwritten
@@ -358,7 +354,7 @@ def test_garbage_database_is_a_clean_error_and_untouched(root):
     _drop_wal(root)
     junk = b"this is not a database" * 400
     db_of(root).write_bytes(junk)
-    with pytest.raises(sqlite3.DatabaseError, match="not a database"):
+    with pytest.raises(LedgerCorruptError, match="not a database"):
         hs.Study.open("t", data=make_data(), root=root)
     assert db_of(root).read_bytes() == junk
 
@@ -400,16 +396,24 @@ def test_new_study_and_empty_returns_dir_are_fine(tmp_path):
 # ---------------------------------------------------------------------------------------------
 @pytest.fixture
 def fast_busy(monkeypatch):
-    """Shrink SQLite's busy timeout and the retry sleeps; record what the code asked for."""
+    """Shrink SQLite's busy timeout and run the open-retry deadline on a fake clock: a connect
+    "waits" as long as it asked to, a sleep as long as it is told; record what the code asked for."""
     real_connect = sqlite3.connect
+    now = [0.0]
     asked: dict = {"timeouts": [], "sleeps": [], "real": real_connect}
 
     def connect(*a, **k):
         asked["timeouts"].append(k.get("timeout"))
+        now[0] += k.get("timeout") or 0
         return real_connect(*a, **{**k, "timeout": 0.005})
 
+    def sleep(s):
+        asked["sleeps"].append(s)
+        now[0] += s
+
     monkeypatch.setattr(sqlite3, "connect", connect)
-    monkeypatch.setattr(time, "sleep", lambda s: asked["sleeps"].append(s))
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(conn_mod, "_clock", lambda: now[0])
     return asked
 
 
@@ -420,7 +424,7 @@ def test_locked_database_write_fails_cleanly_and_recovers(root, fast_busy):
         s = open_study(root)                          # reads still work under WAL
         assert len(s.trials()) == N_CFG
         t0 = time.perf_counter()
-        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        with pytest.raises(LedgerBusyError, match="database is locked"):
             s.run({"lookback": [7], "hold": [1]}, n_jobs=1, progress=False)
         assert time.perf_counter() - t0 < 5
     finally:
@@ -438,31 +442,26 @@ def test_locked_database_at_open_fails_cleanly(tmp_path, fast_busy):
     holder = fast_busy["real"](r / "ledger.sqlite", timeout=0)
     holder.execute("BEGIN EXCLUSIVE")
     try:
-        with pytest.raises(sqlite3.OperationalError, match="locked"):
+        with pytest.raises(LedgerBusyError, match=r"ledger.*fresh.*ledger.sqlite.*locked"):
             Ledger(r)
     finally:
         holder.rollback()
         holder.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Ledger.__init__ retries a locked database 50 times, and each "
-                   "attempt already waits the 30 s busy timeout, so a stuck lock holder hangs the "
-                   "process for ~25 minutes before the error appears.  Want: an overall deadline "
-                   "(e.g. <= 60 s) and a message naming the ledger path.")
 def test_locked_database_worst_case_wait_is_bounded(tmp_path, fast_busy):
     r = tmp_path / "fresh"
     r.mkdir()
     holder = fast_busy["real"](r / "ledger.sqlite", timeout=0)
     holder.execute("BEGIN EXCLUSIVE")
     try:
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(LedgerBusyError):
             Ledger(r)
     finally:
         holder.rollback()
         holder.close()
-    per_attempt = fast_busy["timeouts"][0]                        # what the code really asks for
-    worst = per_attempt * (len(fast_busy["sleeps"]) + 1) + sum(fast_busy["sleeps"])
-    assert worst <= 120, f"worst-case wait {worst:.0f}s"
+    worst = sum(fast_busy["timeouts"]) + sum(fast_busy["sleeps"])  # what the code really asked for
+    assert worst <= 75, f"worst-case wait {worst:.0f}s"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -582,10 +581,10 @@ class FullDiskConnection:
 def test_enospc_writing_ledger_row_leaves_only_an_orphan_returns_file(root):
     s = open_study(root)
     real = s.ledger.con
-    s.ledger.con = FullDiskConnection(real)
+    store.set_con(s, FullDiskConnection(real))
     with pytest.raises(sqlite3.OperationalError, match="disk is full"):
         s.run(NEW, n_jobs=1, progress=False)
-    s.ledger.con = real
+    store.set_con(s, real)
     assert len(s.trials()) == N_CFG
     assert len(parquets(root)) == N_CFG + 1       # orphan: a file without a row is harmless
     assert not problems(s)
@@ -625,9 +624,6 @@ def test_cli_uses_stored_periods_per_year(monthly_home, cli_ppy):
     assert cli_ppy["ppy"] == 12
 
 
-@pytest.mark.xfail(strict=True, reason="With the meta table (or row) missing the CLI silently falls back "
-                   "to 252 periods/year, so the annualized Sharpe in the report is wrong for monthly or "
-                   "intraday studies.  Want: a warning, or a non-zero exit.")
 def test_cli_missing_meta_does_not_silently_default_ppy(monthly_home, cli_ppy, capsys):
     store.sql(monthly_home, "DROP TABLE meta")
     rc = hs_cli.main(["report", "t"])
@@ -640,13 +636,10 @@ def test_cli_corrupt_meta_value_is_a_clean_error(monthly_home, cli_ppy, capsys):
     assert "periods_per_year" in capsys.readouterr().err
 
 
-def test_dropped_meta_table_is_recreated_and_trials_survive(root):
+def test_dropped_meta_table_is_a_clear_error(root):
     store.sql(root, "DROP TABLE meta")
-    s = open_study(root)
-    assert store.meta(s, "periods_per_year") is None
-    assert len(s.trials()) == N_CFG
-    s.run(GRID, n_jobs=1, progress=False)
-    assert store.meta(s, "periods_per_year") == "252"   # data index is a business-day index
+    with pytest.raises(LedgerCorruptError, match="missing table.*meta"):
+        open_study(root)
 
 
 def test_unknown_extra_column_is_tolerated(root):
@@ -656,20 +649,11 @@ def test_unknown_extra_column_is_tolerated(root):
     assert len(s.trials()) == N_CFG and "from_the_future" in s.trials().columns
 
 
-@pytest.mark.xfail(strict=True, reason="honestsweep_version is stored per row but never read back: a "
-                   "ledger written by a newer, possibly hash-incompatible release is used as if it were "
-                   "ours, with no warning.  Want: a warning (or error) when a row's version is newer "
-                   "than the installed one.  Lower severity: a policy decision.")
-def test_ledger_from_future_version_is_flagged(root):
-    store.sql(root, "UPDATE trials SET honestsweep_version='99.0.0'")
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        try:
-            s = open_study(root)
-            s.run(GRID, n_jobs=1, progress=False)
-        except Exception:  # noqa: BLE001 - an error is also an acceptable way to flag it
-            return
-    assert relevant(w)
+def test_ledger_from_future_format_is_refused(root):
+    store.sql(root, "PRAGMA user_version=99")
+    with pytest.raises(LedgerVersionError, match="newer honestsweep"):
+        open_study(root)
+    assert store.one(root, "PRAGMA user_version") == 99  # nothing was rewritten
 
 
 # ---------------------------------------------------------------------------------------------

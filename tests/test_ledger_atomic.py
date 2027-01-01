@@ -157,10 +157,9 @@ def test_next_run_id_threads_get_distinct_ids(tmp_path):
 
 def test_duplicate_ok_rows_are_readable_and_counted_once(tmp_path):
     lg = Ledger(tmp_path)
-    cols = "study,cache_key,status"
-    store.live_exec(lg, f"INSERT INTO trials ({cols}) VALUES ('s','k','ok')")
-    store.live_exec(lg, f"INSERT INTO trials ({cols}) VALUES ('s','k','ok')")
     lg.close()
+    for seq in (1, 2):
+        store.insert_row(tmp_path, {"study": "s", "cache_key": "k", "status": "ok", "seq": seq})
     lg = Ledger(tmp_path)
     assert len(lg.trials()) == 2
     lg.close()

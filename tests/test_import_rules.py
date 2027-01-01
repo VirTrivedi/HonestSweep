@@ -20,7 +20,7 @@ PKG = "honestsweep"
 LAYERS = {
     "honestsweep.errors": 0, "honestsweep.diagnostics": 0,
     "honestsweep.identity": 1, "honestsweep.grid": 1, "honestsweep.stats": 1,
-    "honestsweep.ledger": 2,
+    "honestsweep.store": 2,
     "honestsweep.backends": 3,
     "honestsweep.results": 4,
     "honestsweep.study": 5, "honestsweep.adapters": 5,
@@ -42,13 +42,12 @@ KNOWN_VIOLATIONS = {
     ("honestsweep.study", "honestsweep"),
     ("honestsweep.report", "honestsweep"),
     ("honestsweep.cli", "honestsweep"),
-    ("honestsweep.ledger", "honestsweep"),
+    ("honestsweep.store.manifest", "honestsweep"),
+    ("honestsweep.store.env", "honestsweep"),
 }
 
 # (importer, imported module, name) for `from mod import _private` across modules (R6)
-KNOWN_PRIVATE_IMPORTS = {
-    ("honestsweep.results", "honestsweep.ledger", "_SAFE_KEY"),
-}
+KNOWN_PRIVATE_IMPORTS: set[tuple[str, str, str]] = set()
 
 # (file relative to src/honestsweep, attribute) for `obj._attr` on something that is not self/cls,
 # in the modules that must use only the public API of Study and Results (cli, adapters)
@@ -59,8 +58,8 @@ POKE_CHECKED = ("cli.py", "adapters/optuna.py")
 
 # module prefix allowed to import each heavy or optional third-party module (R2)
 THIRD_PARTY_OWNERS = {
-    "sqlite3": ("honestsweep.ledger",),
-    "pyarrow.parquet": ("honestsweep.ledger",),
+    "sqlite3": ("honestsweep.store",),
+    "pyarrow.parquet": ("honestsweep.store",),
     "plotly": ("honestsweep.report",),
     "ray": ("honestsweep.backends.ray",),
     "optuna": ("honestsweep.adapters.optuna",),
@@ -201,3 +200,16 @@ def test_third_party_imports_stay_in_their_owner(ext):
     owners = THIRD_PARTY_OWNERS[ext]
     strays = {m for m in _third_party_users(ext) if not any(m == o or m.startswith(o + ".") for o in owners)}
     assert not strays, f"{ext} may only be imported by {owners}, found in {sorted(strays)}"
+
+
+def test_no_raw_sql_or_connection_outside_the_store():
+    """Study, Results, the adapters, the CLI and the report reach storage only through the Store API."""
+    import re
+    bad = []
+    for path in SRC.rglob("*.py"):
+        if "store" in path.relative_to(SRC).parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if re.search(r"\.con\b|\bSELECT\b .* FROM|\bINSERT INTO\b|\bDELETE FROM\b|\bUPDATE \w+ SET\b", text):
+            bad.append(str(path.relative_to(SRC)))
+    assert not bad, f"raw SQL or a raw connection outside honestsweep.store: {bad}"

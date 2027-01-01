@@ -58,7 +58,7 @@ Only param names/values reach figure text; strategy and study names appear only 
 
 ## 2. SQL
 
-Every statement in `ledger.py`, `study.py`, `adapters/optuna.py` uses `?` placeholders for values.
+Every statement in `store/`, `study.py`, `adapters/optuna.py` uses `?` placeholders for values.
 The only f-strings are `INSERT INTO trials ({cols}) VALUES ({qs})` with `COLUMNS` (a module constant) and
 `ALTER TABLE trials ADD COLUMN {col}` over a fixed tuple. No user string reaches SQL text. **Safe.**
 A received `ledger.sqlite` is itself untrusted input to SQLite (see F4).
