@@ -22,7 +22,7 @@ def _proc(args, home):
 
 def test_process_ls_show_report(home):
     populate(home)
-    assert _proc(["ls"], home).stdout.strip() == "demo\t4 trials"
+    assert _proc(["ls"], home).stdout.strip() == "demo\t4 distinct trials, 4 ledger rows"
     sh = _proc(["show", "demo"], home)
     assert sh.returncode == 0 and "4 distinct trials" in sh.stdout
     out = home.parent / "p.html"
