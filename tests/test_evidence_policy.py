@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 import sklearn
-from honestsweep.ledger import Ledger
+from honestsweep.store import Ledger
 
 from honestsweep import stats as st
 from honestsweep.analysis import (
