@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -63,7 +63,7 @@ class Honest:
     n_trials_multi_window: int = 0  # (code_hash, params) pairs run on more than one data hash
 
     def to_dict(self) -> dict:
-        return dict(self.__dict__)
+        return asdict(self)
 
     def __str__(self) -> str:
         return self.verdict

@@ -142,3 +142,16 @@ def test_dead_names_removed(tmp_path):
     assert not hasattr(s.results(), "_cache")
 
 
+# -- (6) Honest.to_dict ---------------------------------------------------------------------
+def test_honest_to_dict_is_a_deep_copy(tmp_path):
+    s = _study(tmp_path)
+    r = s.run({"a": [1, 2, 3, 4]}, n_jobs=1, progress=False)
+    h = r.honest()
+    before_flags, before_params = list(h.flags), dict(h.best_params)
+    d = h.to_dict()
+    d["flags"].append("mutated")
+    d["best_params"]["zzz"] = 1
+    assert h.flags == before_flags and h.best_params == before_params
+    assert r.honest() is h and "mutated" not in r.honest().flags
+
+
