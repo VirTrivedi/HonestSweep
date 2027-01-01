@@ -217,7 +217,7 @@ Details checked:
 
 - **Keep what you capture small.** Whatever the function closes over is sent to every worker
   with cloudpickle. Pass large inputs through `data` instead (it is shipped once per worker).
-- **Same code, same hash.** honestsweep hashes the function source, not the libraries it calls.
+- **Same code, same hash.** honestsweep hashes the function source and the helpers it calls, but not the versions of the libraries.
   Upgrading vectorbt or backtesting.py can change results without changing the code hash, so
   cached trials would still be served. `force=True` refreshes the stored results, but the
   library change is still not recorded in the hashes, so prefer a new study (new name or

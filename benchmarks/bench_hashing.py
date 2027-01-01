@@ -1,4 +1,4 @@
-"""Benchmark honestsweep.hashing (data_hash, code_hash, cache_key) and count calls per run.
+"""Benchmark honestsweep.identity (data_id, code_id, cache_key/trial_key) and count calls per run.
 
 Not collected by pytest. Run:  python benchmarks/bench_hashing.py [--quick] [--no-10m]
 """
@@ -15,7 +15,7 @@ import pandas as pd
 
 import honestsweep.study as study_mod
 from honestsweep import Study
-from honestsweep.hashing import cache_key, code_hash, data_hash
+from honestsweep.identity import cache_key, code_id, data_id
 
 
 def best_of(fn, repeat: int = 5) -> float:
@@ -102,18 +102,18 @@ def make_closure(k=5, name="x"):
 
 
 def bench_data_hash(quick, ten_m):
-    print("\n## data_hash")
+    print("\n## data_id")
     print(f"{'input':44s} {'time':>13s} {'peak extra MB':>14s} {'data MB':>9s}")
     for name, d in make_datasets(quick, ten_m).items():
         rep = 2 if "10,000,000" in name else 5
-        t = best_of(lambda d=d: data_hash(d), rep)
-        mem = peak_extra_mb(lambda d=d: data_hash(d))
+        t = best_of(lambda d=d: data_id(d), rep)
+        mem = peak_extra_mb(lambda d=d: data_id(d))
         size = (np.sum(d.memory_usage(deep=True)) if isinstance(d, (pd.Series, pd.DataFrame)) else d.nbytes) / 1e6
         print(f"{name:44s} {fmt(t)} {mem:14.1f} {size:9.1f}")
 
 
 def bench_code_hash(quick):
-    print("\n## code_hash")
+    print("\n## code_id")
     big = _load_big_strategy(200 if quick else 2000)
     cases = {
         "tiny function": (tiny, None),
@@ -122,12 +122,12 @@ def bench_code_hash(quick):
         "tiny + 3 depends_on helpers": (tiny, [tiny, make_closure(), make_closure(7)]),
     }
     for name, (fn, dep) in cases.items():
-        print(f"{name:44s} {fmt(best_of(lambda fn=fn, dep=dep: code_hash(fn, dep), 20))}")
+        print(f"{name:44s} {fmt(best_of(lambda fn=fn, dep=dep: code_id(fn, dep), 20))}")
 
 
 def bench_cache_key():
     print("\n## cache_key (per trial)")
-    ch, dh = "a" * 16, "b" * 16
+    ch, dh = "v1-" + "a" * 32, "v1-" + "b" * 32
     for name, params in {"3 params": {"a": 1, "b": 2.5, "c": "x"},
                          "20 params": {f"p{i}": i * 0.5 for i in range(20)},
                          "numpy scalars": {"a": np.int64(3), "b": np.float64(0.5)}}.items():
@@ -137,7 +137,7 @@ def bench_cache_key():
 
 def count_calls(n_trials=10):
     print("\n## calls per Study (instrumented)")
-    counts = {"data_hash": 0, "code_hash": 0, "cache_key": 0}
+    counts = {"data_id": 0, "strategy_identity": 0, "trial_key": 0}
 
     def wrap(name, f):
         def w(*a, **k):
@@ -145,9 +145,9 @@ def count_calls(n_trials=10):
             return f(*a, **k)
         return w
 
-    with mock.patch.object(study_mod, "data_hash", wrap("data_hash", study_mod.data_hash)), \
-            mock.patch.object(study_mod, "code_hash", wrap("code_hash", study_mod.code_hash)), \
-            mock.patch.object(study_mod, "cache_key", wrap("cache_key", study_mod.cache_key)), \
+    with mock.patch.object(study_mod, "data_id", wrap("data_id", study_mod.data_id)), \
+            mock.patch.object(study_mod, "strategy_identity", wrap("strategy_identity", study_mod.strategy_identity)), \
+            mock.patch.object(study_mod, "trial_key", wrap("trial_key", study_mod.trial_key)), \
             tempfile.TemporaryDirectory() as root:
         idx = pd.bdate_range("2020-01-01", periods=500)
         data = pd.DataFrame({"ret": np.random.default_rng(1).normal(0, 0.01, 500)}, index=idx)
@@ -182,12 +182,12 @@ def trial_time_share(n_trials=200):
         s.run(grid, n_jobs=1, progress=False)
         wall = time.perf_counter() - t
         assert (s.trials().status == "ok").all(), "benchmark trials must succeed"
-    ch, dh = "a" * 16, "b" * 16
+    ch, dh = "v1-" + "a" * 32, "v1-" + "b" * 32
     p = {"w": 0.5}
     ck = best_of(lambda: [cache_key(ch, dh, p) for _ in range(1000)], 5) / 1000
     per_trial = wall / n_trials
-    print(f"wall per trial: {per_trial * 1e3:.2f} ms; 2 x cache_key = {2 * ck * 1e6:.1f} us "
-          f"({100 * 2 * ck / per_trial:.2f}% of trial)")
+    print(f"wall per trial: {per_trial * 1e3:.2f} ms; cache_key = {ck * 1e6:.1f} us "
+          f"({100 * ck / per_trial:.2f}% of trial)")
 
 
 def main():

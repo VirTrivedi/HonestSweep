@@ -136,8 +136,7 @@ def _main(argv=None) -> int:
         ok = t[t.status == "ok"]
         if ok.empty:
             print("no successful trials", file=sys.stderr); return 1
-        s._data_hash = ok.iloc[-1]["data_hash"]
-        h = Results(s, _ledger_ppy(s)).honest()
+        h = Results(s, _ledger_ppy(s), data_hash=ok.iloc[-1]["data_hash"]).honest()
         _write_bytes_stdout((_dumps(h.to_dict(), indent=2) + "\n").encode("utf-8"))
         return 0
     if a.cmd == "show":
@@ -153,8 +152,7 @@ def _main(argv=None) -> int:
         print(t.tail(10)[["trial_id", "params", "status", "sharpe"]].to_string(index=False))
         ok = t[t.status == "ok"]
         if not ok.empty:
-            s._data_hash = ok.iloc[-1]["data_hash"]
-            ac1, vif = Results(s, _ledger_ppy(s))._autocorrelation()
+            ac1, vif = Results(s, _ledger_ppy(s), data_hash=ok.iloc[-1]["data_hash"])._autocorrelation()
             if (d := autocorr_diagnostic(ac1, vif)) is not None:
                 print(render_cli(d))
         return 0
@@ -162,11 +160,11 @@ def _main(argv=None) -> int:
     if t.empty:
         print(f"{a.study}: no trials recorded; nothing to report", file=sys.stderr); return 1
     ok = t[t.status == "ok"]
-    s._data_hash = (ok if not ok.empty else t).iloc[-1]["data_hash"]
+    latest = (ok if not ok.empty else t).iloc[-1]["data_hash"]
     if ok.empty:
         print("warning: no successful trials; writing a report of the failures only "
               "(no statistics)", file=sys.stderr)
-    print(Results(s, _ledger_ppy(s)).report(a.output))
+    print(Results(s, _ledger_ppy(s), data_hash=latest).report(a.output))
     return 0
 
 

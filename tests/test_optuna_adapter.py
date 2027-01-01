@@ -137,9 +137,8 @@ def test_parallel_batches_count_and_state(tmp_path, data):
         assert opt.trials[int(row.optuna_trial)].value == pytest.approx(row.sharpe)
     # every Optuna trial's value matches the ledger result of its config
     by_key = {r.cache_key: r.sharpe for r in t.itertuples()}
-    from honestsweep.hashing import cache_key
     for tr in opt.trials:
-        k = cache_key(s._code_hash, s._data_hash, {"lookback": tr.params["lookback"], "hold": tr.params["hold"]})
+        k = s.trial_key({"lookback": tr.params["lookback"], "hold": tr.params["hold"]}).cache_key
         assert tr.value == pytest.approx(by_key[k])
 
 

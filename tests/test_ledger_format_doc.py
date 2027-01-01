@@ -93,13 +93,22 @@ def test_documented_meta_key_and_parquet_layout(study):
     assert len(ok) == 2
     files = sorted(p.name for p in (study.root / "returns").iterdir())
     assert files == sorted(f"{k}.parquet" for k in ok["cache_key"])
-    assert all(len(k) == 64 for k in ok["cache_key"])
+    assert all(re.fullmatch(r"v1-[0-9a-f]{64}", k) for k in ok["cache_key"])
     df = pd.read_parquet(study.root / "returns" / files[0])
     assert list(df.columns) == ["returns"]
     assert df["returns"].dtype == "float64"
     assert isinstance(df.index, pd.DatetimeIndex)
     failed = study.trials().query("status == 'failed'")
     assert len(failed) == 1 and failed["error"].iloc[0].startswith("ValueError: boom")
+
+
+def test_code_versions_table_holds_the_normalized_source_once(study):
+    study.run({"n": [1, 2, 3, 4]}, n_jobs=1, progress=False)
+    rows = store.live(study, "SELECT code_hash, source FROM code_versions")
+    assert len(rows) == 1 and rows[0][0] == study.code_hash
+    assert rows[0][1].startswith("def strat(data, n):") and "boom" in rows[0][1]
+    assert "Table `code_versions`" in doc_text()
+    assert study.ledger.code_versions()["source"].iloc[0] == rows[0][1] == study.strategy_source
 
 
 def test_documented_n_query_matches_n_trials_raw(study):

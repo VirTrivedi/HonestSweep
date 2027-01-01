@@ -23,11 +23,20 @@ from .errors import (
     StrategyNotRegisteredError,
     StudyNotFoundError,
     UnknownTrialError,
+    UnstableCaptureError,
     UsageError,
     UsageTypeError,
 )
 from .grid import expand_grid
-from .hashing import cache_key, canonical_params, code_hash, data_hash
+from .identity import (
+    StrategyIdentity,
+    TrialKey,
+    canonical_params,
+    check_source_files,
+    data_id,
+    strategy_identity,
+    trial_key,
+)
 from .ledger import Ledger, home
 from .results import Results, check_periods_per_year, periods_per_year_from_meta
 from .stats import moments, sharpe
@@ -127,8 +136,13 @@ class Study:
         Channel().emit(self.ledger.env_diagnostic(), once=dg._SEEN, scope=str(self.root.resolve()),
                        context=f"study {name!r}: ")
         self._fn: Callable | None = None
-        self._code_hash: str | None = None
-        self._data_hash = data_hash(data) if data is not None else None
+        self._identity: StrategyIdentity | None = None
+        self._hash_opts: tuple[list, list] = ([], [])
+        self._source_cache: dict = {}  # normalized sources, read once: see identity.code
+        self._identity_diag: dg.Diagnostic | None = None
+        self._drift_diag: dg.Diagnostic | None = None
+        self._identity_final = False  # True once a run/results/property took the per-run snapshot
+        self._data_hash = data_id(data) if data is not None else None
 
     @classmethod
     def open(cls, name: str, data=None, root: str | Path | None = None) -> Study:
@@ -140,12 +154,97 @@ class Study:
         return cls(name, data=data, root=root)
 
     # -- strategy registration -------------------------------------------------
-    def strategy(self, fn: Callable | None = None, *, depends_on: list[Callable] | None = None):
+    def strategy(self, fn: Callable | None = None, *, depends_on: list[Callable] | None = None,
+                 ignore_captures: list[str] | None = None):
+        """Register the strategy (a decorator). Its identity (``code_hash``) is computed here and
+        raises ``StrategySourceError`` / ``UnstableCaptureError`` if it cannot be hashed stably.
+        ``ignore_captures`` names closure variables or defaults that do not affect the output."""
         def register(f: Callable):
+            cache: dict = {}
+            identity = strategy_identity(f, depends_on, ignore_captures or (), source_cache=cache)
             self._fn = f
-            self._code_hash = code_hash(f, depends_on)
+            self._source_cache = cache
+            self._hash_opts = (list(depends_on or ()), list(ignore_captures or ()))
+            self._identity = identity
+            self._identity_final = False
+            self._identity_diag = dg.uncaptured_globals(identity.uncaptured)
             return f
         return register(fn) if fn is not None else register
+
+    def _refresh_identity(self) -> None:
+        """Take the identity snapshot: recompute it from the values the strategy captures now.
+
+        It is first computed when the strategy is registered (so an unhashable capture fails
+        early). A helper defined further down the file is only visible later, so the first
+        ``run()``/``results()``/property access takes a new snapshot, and every explicit ``run()``
+        takes one at its start. Between those points the snapshot is frozen: ``code_hash``,
+        ``trial_key`` and ``results()`` all use the one the last run recorded, even if the
+        strategy mutates something it captured while it ran (that is reported at the end of the
+        run). The source text of each function is kept from the first time it was read, so editing
+        the file while this process runs cannot record the old code's returns under new text."""
+        if self._fn is not None:
+            depends_on, ignore = self._hash_opts
+            self._identity = strategy_identity(self._fn, depends_on, ignore, source_cache=self._source_cache)
+            self._identity_diag = dg.uncaptured_globals(self._identity.uncaptured)
+            self._identity_final = True
+
+    def _ensure_identity(self) -> None:
+        if self._fn is not None and not self._identity_final:
+            self._refresh_identity()
+
+    def _check_no_drift(self) -> dg.Diagnostic | None:
+        """After a run: did the strategy change what it captures (a memoize cache, a counter)?
+
+        That is a diagnostic and a Python warning, not an exception: the sweep is complete and
+        recorded, and an exception would hide the results the user just paid for. The trials are
+        under the snapshot taken before the run; a later run() would see the new state and rerun
+        everything, which the message says, with the exact ``ignore_captures`` to use."""
+        before = self._identity
+        depends_on, ignore = self._hash_opts
+        try:
+            after = strategy_identity(self._fn, depends_on, ignore, source_cache=self._source_cache)
+        except UnstableCaptureError as e:  # what it captures became unhashable (a memo with int keys)
+            spec = getattr(e, "spec", None)
+            return dg.capture_drift([spec] if spec else [], [spec] if spec else [])
+        if after.code_id == before.code_id:
+            return None
+        keys = sorted(k for k in set(before.capture_digests) | set(after.capture_digests)
+                      if before.capture_digests.get(k) != after.capture_digests.get(k))
+        specs = [after.capture_specs.get(k) or before.capture_specs.get(k) for k in keys]
+        specs = [x for x in specs if x]
+        return dg.capture_drift(specs, specs)
+
+    # -- identity (public, read-only) ------------------------------------------------
+    @property
+    def code_hash(self) -> str | None:
+        """Identity of the registered strategy (``v1-...``), or None before ``@study.strategy``."""
+        self._ensure_identity()
+        return None if self._identity is None else self._identity.code_id
+
+    @property
+    def data_hash(self) -> str | None:
+        """Identity of the study's data (``v1-...``), or None when opened without data."""
+        return self._data_hash
+
+    @property
+    def strategy_source(self) -> str | None:
+        """Normalized source of the registered strategy (and the helpers it calls), or None."""
+        self._ensure_identity()
+        return None if self._identity is None else self._identity.source
+
+    def trial_key(self, params: dict) -> TrialKey:
+        """Identity of one trial of the registered strategy on this study's data.
+
+        ``.cache_key`` is the key of its ledger row and returns file. Raises
+        ``StrategyNotRegisteredError`` / ``MissingDataError`` when either is missing and
+        ``UnstableParamError`` for a param value without a stable form.
+        """
+        if self._identity is None:
+            raise StrategyNotRegisteredError("register a strategy with @study.strategy first")
+        if self._data_hash is None:
+            raise MissingDataError("Study needs data=... to compute a trial's identity")
+        self._ensure_identity()
+        return trial_key(self._identity.code_id, self._data_hash, params)
 
     # -- ledger ----------------------------------------------------------------
     def trials(self) -> pd.DataFrame:
@@ -203,8 +302,8 @@ class Study:
             return ref
         if isinstance(ref, dict):
             keys = self.ledger.keys_for_params(canonical_params(ref))
-            if self._code_hash is not None and self._data_hash is not None:
-                own = cache_key(self._code_hash, self._data_hash, ref)
+            if self._identity is not None and self._data_hash is not None:
+                own = self.trial_key(ref).cache_key
                 if own in keys:
                     return own
             if not keys:
@@ -223,8 +322,9 @@ class Study:
         if self.data is None:
             raise MissingDataError("Study needs data=... to select the trials of the current data; "
                                "reopen with Study.open(name, data=...)")
+        self._ensure_identity()
         t = self.ledger.trials()
-        cached = t[(t["code_hash"] == self._code_hash) & (t["data_hash"] == self._data_hash)
+        cached = t[(t["code_hash"] == self._identity.code_id) & (t["data_hash"] == self._data_hash)
                    & (t["status"] == "ok")]
         if cached.empty:
             raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
@@ -240,6 +340,7 @@ class Study:
         self.ledger.log_event("study reset: history wiped")
         with self.ledger.con:
             self.ledger.con.execute("DELETE FROM trials")
+            self.ledger.con.execute("DELETE FROM code_versions")  # the strategy source goes with the history
         self.ledger.forget_env()  # the next run records a fresh baseline
         for p in (self.root / "returns").glob("*.parquet"):
             p.unlink()
@@ -250,7 +351,7 @@ class Study:
     def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
             force: bool = False, progress: bool | None = None, timeout: float | None = None,
             ray_address: str | None = None, sampler=None, n_trials: int | None = None,
-            _run_id: int | None = None) -> Results:
+            _run_id: int | None = None, _refresh: bool = True) -> Results:
         progress = _resolve_progress(progress)
         resolve_n_jobs(n_jobs)  # reject 0, -2, bool etc. up front, for every backend
         if periods_per_year is not None:
@@ -275,15 +376,22 @@ class Study:
         check_timeout(timeout)
         if backend == "ray" and timeout is not None:
             raise UsageError("timeout is only supported by the 'local' backend")
-        ch, dh = self._code_hash, self._data_hash
+        if _refresh:
+            self._refresh_identity()  # one snapshot per explicit run (the Optuna adapter takes it once per call)
+        else:
+            self._ensure_identity()
+        ch, dh = self._identity.code_id, self._data_hash
         configs = expand_grid(grid)
+        tkeys = [trial_key(ch, dh, p) for p in configs]  # once per config
+        check_source_files(self._source_cache)  # no ledger row for code whose file changed since import
+        self.ledger.add_code_version(ch, self._identity.source)
         # record it now, so a sweep that is interrupted still leaves the factor it was run with
         ppy = periods_per_year if periods_per_year is not None else _infer_ppy(
             self.data.index if hasattr(self.data, "index") else None)
         self.ledger.set_meta("periods_per_year", ppy)
         todo, cached = [], 0
         for i, p in enumerate(configs):
-            key = cache_key(ch, dh, p)
+            key = tkeys[i].cache_key
             if not force and self.ledger.has_ok(key):
                 cached += 1
             else:
@@ -303,10 +411,9 @@ class Study:
             else:
                 results = run_local(self._fn, self.data, todo, n_jobs, timeout)
             for idx, ret, err, dur in results:
-                params = configs[idx]
-                key = cache_key(ch, dh, params)
+                key = tkeys[idx].cache_key
                 finished = _now()
-                row = {"study": self.name, "params": canonical_params(params), "code_hash": ch,
+                row = {"study": self.name, "params": tkeys[idx].params_json, "code_hash": ch,
                            "data_hash": dh, "cache_key": key, "started_at": finished, "finished_at": finished,
                            "duration": dur, "run_id": run_id, "grid_pos": idx, "honestsweep_version": __version__,
                            "python_version": platform.python_version(), "hostname": socket.gethostname()}
@@ -340,4 +447,7 @@ class Study:
             if results is not None:
                 results.close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
+        if _refresh:
+            self._drift_diag = self._check_no_drift()
+            Channel().emit(self._drift_diag, once=self._diag_seen, scope=self.name)
         return Results(self, ppy)
