@@ -34,7 +34,7 @@ To see test coverage locally, run `python -m pytest -q --cov --cov-report=term-m
 
 The full suite takes a couple of minutes: it includes concurrency tests (several writer
 processes on one ledger) and a kill-mid-sweep resume test, which is skipped on Windows.
-CI runs both commands on Linux, macOS and Windows for Python 3.11, 3.12 and 3.13.
+On pull requests CI runs both commands on Linux for Python 3.11 to 3.14 and on macOS and Windows for 3.11 and 3.14. A weekly run covers every OS and Python.
 
 Tests that need a real Ray install are marked `ray` and are skipped when Ray is missing.
 To run them locally:

@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-31
+
+0.2.0 contains the bug in the first item below; upgrading is recommended.
+
+### Fixed
+- A constant or near-constant return series (for example a flat P&L) was recorded as an `ok` trial with a very large Sharpe (about 1e15) because of float round-off in its standard deviation. That trial became the best trial and corrupted the sweep's deflated-Sharpe variance. Such trials are now recorded as failed ("zero or undefined volatility"), as documented, and still count toward N. (#80)
+- `honestsweep show` no longer crashes when the ledger stores a fractional `periods_per_year`. (#80)
+- About 50 tests ran against the source checkout instead of the installed package (`PYTHONPATH=src`), so the release workflow's "tests against the built wheel" check was weaker than documented in 0.2.0. It now tests the wheel. (#80)
+
 ## [0.2.0] - 2026-12-31
 
 ### Added
