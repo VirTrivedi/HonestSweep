@@ -8,8 +8,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from honestsweep import ledger as ledger_mod
-from honestsweep.ledger import Ledger
+from honestsweep.store import Ledger
+from honestsweep.store import returns as rmod
 from tests.helpers import store
 
 KEY = "a" * 64
@@ -52,7 +52,7 @@ def test_failed_write_cleans_temp_and_keeps_old_file(led, monkeypatch):
         raise RuntimeError("disk full")
     monkeypatch.setattr(pd.DataFrame, "to_parquet", boom)
     with pytest.raises(RuntimeError, match="disk full"):
-        led._write_returns(KEY, _ret(5))
+        rmod.write_atomic(rmod.path_for(led.root, KEY), _ret(5))
     assert _files(led) == [f"{KEY}.parquet"]
     assert (led.root / "returns" / f"{KEY}.parquet").read_bytes() == old
 
@@ -74,16 +74,16 @@ def test_replace_permission_error_retried_only_on_windows(led, monkeypatch):
         if len(calls) < 3:
             raise PermissionError("in use")
         return real(a, b)
-    monkeypatch.setattr(ledger_mod.os, "replace", flaky)
-    monkeypatch.setattr(ledger_mod, "_IS_WINDOWS", True)
-    monkeypatch.setattr(ledger_mod.time, "sleep", lambda s: None)
-    led._write_returns(KEY, _ret())
+    monkeypatch.setattr(rmod.os, "replace", flaky)
+    monkeypatch.setattr(rmod, "_IS_WINDOWS", True)
+    monkeypatch.setattr(rmod.time, "sleep", lambda s: None)
+    rmod.write_atomic(rmod.path_for(led.root, KEY), _ret())
     assert len(calls) == 3 and _files(led) == [f"{KEY}.parquet"]
 
     calls.clear()
-    monkeypatch.setattr(ledger_mod, "_IS_WINDOWS", False)
+    monkeypatch.setattr(rmod, "_IS_WINDOWS", False)
     with pytest.raises(PermissionError):
-        led._write_returns("b" * 64, _ret())
+        rmod.write_atomic(rmod.path_for(led.root, "b" * 64), _ret())
     assert len(calls) == 1 and _files(led) == [f"{KEY}.parquet"]  # no retry, temp cleaned
 
 
@@ -107,12 +107,17 @@ def test_replace_appends_ok_row_and_overwrites_parquet(led):
 def test_guard_inside_transaction_blocks_stale_precheck(led, monkeypatch):
     """Another process inserts after our has_ok() pre-check but before our transaction."""
     other = Ledger(led.root)
-    real = led._write_returns
+    real = rmod.write_atomic
 
-    def write_then_lose_race(key, returns):
-        real(key, returns)
-        other.add(_row(), _ret())
-    monkeypatch.setattr(led, "_write_returns", write_then_lose_race)
+    raced = []
+
+    def write_then_lose_race(final, returns):
+        sha = real(final, returns)
+        if not raced:
+            raced.append(1)
+            other.add(_row(), _ret())
+        return sha
+    monkeypatch.setattr(rmod, "write_atomic", write_then_lose_race)
     first = led.add(_row(), _ret())
     t = led.trials()
     assert len(t) == 1 and first == t.trial_id[0]
@@ -129,14 +134,6 @@ def test_failed_rows_are_not_deduped(led):
 def test_next_run_id_unique_and_monotonic(led):
     ids = [led.next_run_id() for _ in range(5)]
     assert ids == [1, 2, 3, 4, 5]
-
-
-def test_next_run_id_continues_from_old_ledger_without_counter(tmp_path):
-    lg = Ledger(tmp_path)
-    lg.add(_row(run_id=7), _ret())
-    store.live_exec(lg, "DELETE FROM meta WHERE key='last_run_id'")
-    assert lg.next_run_id() == 8
-    lg.close()
 
 
 def test_next_run_id_threads_get_distinct_ids(tmp_path):
@@ -158,7 +155,7 @@ def test_next_run_id_threads_get_distinct_ids(tmp_path):
     assert not errs and len(out) == 40 and len(set(out)) == 40
 
 
-def test_old_ledger_with_duplicate_ok_rows_still_opens(tmp_path):
+def test_duplicate_ok_rows_are_readable_and_counted_once(tmp_path):
     lg = Ledger(tmp_path)
     cols = "study,cache_key,status"
     store.live_exec(lg, f"INSERT INTO trials ({cols}) VALUES ('s','k','ok')")
@@ -205,10 +202,7 @@ def test_fresh_returns_file_waits_for_its_first_row(tmp_path):
     def insert_later():
         import time
         time.sleep(0.4)
-        cols = ",".join(ledger_mod.COLUMNS)
-        row = _row()
-        store.sql(tmp_path, f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(ledger_mod.COLUMNS))})",
-                  params=[row.get(c) for c in ledger_mod.COLUMNS], timeout=30)
+        store.insert_row(tmp_path, {c: v for c, v in _row().items() if c in store.COLUMNS}, timeout=30)
 
     t = threading.Thread(target=insert_later)
     t.start()

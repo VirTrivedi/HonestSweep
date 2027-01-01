@@ -13,7 +13,7 @@ from honestsweep.adapters.optuna import _resolve_batch
 from honestsweep.backends.njobs import resolve_n_jobs
 from honestsweep.grid import expand_grid
 from honestsweep.identity import cache_key
-from honestsweep.ledger import Ledger
+from honestsweep.store import Ledger
 from honestsweep.study import resolve_ppy
 from tests.helpers.subprocess import child_env
 

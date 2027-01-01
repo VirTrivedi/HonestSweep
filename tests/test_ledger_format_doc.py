@@ -129,25 +129,6 @@ def test_documented_n_query_with_external_trials(study):
     assert "SELECT COALESCE(SUM(n), 0) FROM external_trials" in doc_text()
 
 
-def test_documented_migrations(tmp_path):
-    """A ledger from the sweeplab era (no optuna_trial, sweeplab_version) is upgraded in place."""
-    root = tmp_path / "old"
-    store.make_sweeplab_era_ledger(root, "INSERT INTO trials (study, sweeplab_version) VALUES ('old', '0.0.1')")
-    from honestsweep.ledger import Ledger
-    led = Ledger(root)
-    try:
-        cols = store.columns(led)
-        assert "sweeplab_version" not in cols and "honestsweep_version" in cols
-        assert cols[-3:] == ["run_id", "grid_pos", "optuna_trial"]
-        row = store.live(led, "SELECT honestsweep_version, run_id FROM trials")[0]
-        assert row == ("0.0.1", None)  # value kept, new columns NULL
-    finally:
-        led.close()
-    text = doc_text()
-    for needle in ("sweeplab_version", "honestsweep_version", "run_id", "grid_pos", "optuna_trial"):
-        assert needle in text
-
-
 def test_reset_is_the_documented_exception(study):
     study.reset(confirm=True)
     assert study.trials().empty

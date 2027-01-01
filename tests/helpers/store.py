@@ -5,7 +5,10 @@ closed again, so the helpers do not leak.
 """
 import contextlib
 import sqlite3
+import uuid
 from pathlib import Path
+
+from honestsweep.store.schema import ROW_COLUMNS
 
 
 def db_path(where) -> Path:
@@ -80,18 +83,16 @@ def live_con(study):
     return study.ledger.con
 
 
-_SWEEPLAB_ERA_TRIALS = (
-    "CREATE TABLE trials (trial_id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, "
-    "params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT, status TEXT, "
-    "error TEXT, n_obs INTEGER, sharpe REAL, mean REAL, std REAL, skew REAL, "
-    "kurtosis REAL, started_at TEXT, finished_at TEXT, duration REAL, "
-    "sweeplab_version TEXT, python_version TEXT, hostname TEXT)")
+COLUMNS = list(ROW_COLUMNS)  # the trial columns a caller supplies (the store adds writer_id, seq, returns_sha256)
 
 
-def make_sweeplab_era_ledger(root, *inserts: str) -> None:
-    """A ledger folder as written under the project's working name: no run_id/grid_pos/optuna_trial columns."""
-    Path(root, "returns").mkdir(parents=True, exist_ok=True)
-    sql(root, _SWEEPLAB_ERA_TRIALS, *inserts)
+def insert_row(where, row: dict, timeout=5.0) -> None:
+    """Raw INSERT of one trial row (as a foreign or merged ledger might hold it): ``row`` keys are
+    trial columns; ``writer_id`` and ``seq`` are filled in if absent."""
+    row = {"writer_id": "test-" + uuid.uuid4().hex, "seq": 1, **row}
+    cols = ",".join(row)
+    sql(where, f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(row))})",
+        params=list(row.values()), timeout=timeout)
 
 
 # -- thin pass-throughs so tests never name ``study.ledger`` themselves ---------------------------

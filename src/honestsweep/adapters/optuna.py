@@ -80,19 +80,12 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
                 unique.setdefault(k, (trial.number, params))
             configs = [p for _, p in unique.values()]
             run_id = study.ledger.next_run_id()
-            try:
-                res = study.run(configs, n_jobs=min(batch, len(configs)),
-                                periods_per_year=periods_per_year, force=force,
-                                progress=progress, timeout=timeout, _run_id=run_id,
-                                _refresh=first_batch)
-                first_batch = False
-            finally:
-                # also on KeyboardInterrupt: rows already written get their optuna_trial
-                with study.ledger.con:
-                    for pos, (num, _) in enumerate(unique.values()):
-                        study.ledger.con.execute(
-                            "UPDATE trials SET optuna_trial=? WHERE run_id=? AND grid_pos=?",
-                            (num, run_id, pos))
+            res = study.run(configs, n_jobs=min(batch, len(configs)),
+                            periods_per_year=periods_per_year, force=force,
+                            progress=progress, timeout=timeout, _run_id=run_id,
+                            _refresh=first_batch,
+                            _optuna_trials={k: num for k, (num, _) in unique.items()})
+            first_batch = False
             while asked:  # pop as told, so cleanup below never re-tells a finished trial
                 trial, params = asked[0]
                 sharpe = _sharpe_for(study, params)
@@ -120,7 +113,4 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
 
 def _sharpe_for(study, params: dict) -> float | None:
     key = study.trial_key(params).cache_key
-    r = study.ledger.con.execute(
-        "SELECT sharpe FROM trials WHERE cache_key=? AND status='ok' ORDER BY trial_id DESC LIMIT 1",
-        (key,)).fetchone()
-    return None if r is None else float(r[0])
+    return study.ledger.latest_ok_sharpe(key)

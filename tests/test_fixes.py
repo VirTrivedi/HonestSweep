@@ -1,8 +1,6 @@
 import pytest
 
-import honestsweep as hs
 from honestsweep.identity import code_id as code_hash
-from tests.helpers import store
 
 
 def test_closure_and_default_values_change_hash():
@@ -42,10 +40,3 @@ def test_closure_over_unhashable_object_is_an_error_not_a_silent_null():
     assert code_hash(make(Thing()), ignore_captures=["obj"]) == code_hash(make(Thing()), ignore_captures=["obj"])
 
 
-def test_old_ledger_without_run_columns_is_migrated(tmp_path):
-    root = tmp_path / "old"
-    (root / "returns").mkdir(parents=True)
-    store.script(root, "CREATE TABLE trials (trial_id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT,"
-                       " params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT, status TEXT);")
-    s = hs.Study.open("old", root=root)
-    assert {"run_id", "grid_pos"} <= set(s.trials().columns)

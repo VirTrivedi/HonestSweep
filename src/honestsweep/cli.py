@@ -12,8 +12,8 @@ from pathlib import Path
 from . import __version__
 from .diagnostics import data_windows, render_cli
 from .errors import HonestSweepError, LedgerError, exit_code_for
-from .ledger import home
 from .results import Results, autocorr_diagnostic, data_window_stats
+from .store import DB_NAME, home
 from .study import Study, resolve_ppy
 
 
@@ -34,8 +34,7 @@ def _dumps(obj, **kw) -> str:
 
 def _ledger_rows(study) -> tuple[list[str], list[tuple]]:
     """Every ledger row (failed trials included), straight from the ledger, in trial_id order."""
-    cur = study.ledger.con.execute("SELECT * FROM trials ORDER BY trial_id")
-    return [d[0] for d in cur.description], cur.fetchall()
+    return study.ledger.export_rows()
 
 
 def _render_export(cols: list[str], rows: list[tuple], fmt: str) -> str:
@@ -97,16 +96,15 @@ def _main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "ls":
         root = home()
-        found = sorted(root.glob("*/ledger.sqlite")) if root.exists() else []
+        found = sorted(root.glob(f"*/{DB_NAME}")) if root.exists() else []
         rc = 0
         for p in found:
             try:
-                con = Study.open(p.parent.name).ledger.con
+                with Study.open(p.parent.name) as st:
+                    rows, distinct = st.ledger.count_rows(), st.ledger.count_trials()
             except LedgerError as e:
                 print(f"honestsweep: {e}", file=sys.stderr); rc = 1
                 continue
-            rows = con.execute("SELECT COUNT(*) FROM trials").fetchone()[0]
-            distinct = con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT code_hash, params FROM trials)").fetchone()[0]
             print(f"{p.parent.name}\t{distinct} distinct trials, {rows} ledger rows")
         if not found:
             print(f"honestsweep: no studies under {root}", file=sys.stderr)
@@ -115,6 +113,13 @@ def _main(argv=None) -> int:
         s = Study.open(a.study)  # validates the name too (UsageError)
     except HonestSweepError as e:
         print(f"honestsweep: {e}", file=sys.stderr); return exit_code_for(e)
+    try:
+        return _command(a, s)
+    finally:
+        s.close()
+
+
+def _command(a, s) -> int:
     if a.cmd == "export":
         cols, rows = _ledger_rows(s)
         data = _render_export(cols, rows, a.format).encode("utf-8")

@@ -1,0 +1,98 @@
+"""The Parquet returns files: atomic write, cheap validation, checksummed read.
+
+One file per ok trial, ``returns/<cache_key>.parquet``, one float64 column ``returns``. A file is
+published atomically (temp file in the same folder, fsync, ``os.replace``), so a reader or a crash
+never sees half of one. The SHA-256 of the bytes is stored on the trial row; reads check it.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import os
+import time
+import uuid
+from pathlib import Path
+
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from ..errors import LedgerCorruptError
+from .layout import is_safe_key
+
+_IS_WINDOWS = os.name == "nt"
+
+
+def path_for(root: Path, cache_key: str) -> Path:
+    """``<root>/returns/<cache_key>.parquet``. A cache_key comes from a SQLite row, which may belong to
+    a shared or merged ledger; it may never escape the returns folder."""
+    if not is_safe_key(cache_key):
+        raise LedgerCorruptError(f"invalid cache_key {cache_key!r}: expected a short [A-Za-z0-9_-] token")
+    return Path(root) / "returns" / f"{cache_key}.parquet"
+
+
+def sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_atomic(final: Path, returns: pd.Series) -> str:
+    """Write the file atomically and return its SHA-256.
+
+    The temp name ends in ``.tmp``, so the ``*.parquet`` globs ignore it; it is removed on any error.
+    """
+    tmp = final.with_name(f".{final.stem}.{os.getpid()}-{uuid.uuid4().hex}.tmp")
+    try:
+        returns.rename("returns").to_frame().to_parquet(tmp)
+        with open(tmp, "rb+") as f:  # flush the data to disk before the rename publishes it
+            os.fsync(f.fileno())
+        digest = sha256_of(tmp)
+        for attempt in range(20):
+            try:
+                os.replace(tmp, final)
+                break
+            except PermissionError:
+                # Windows: the target is briefly open in another process. Bounded retry.
+                if not _IS_WINDOWS or attempt == 19:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
+        return digest
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+def footer_ok(path: Path, n_obs: set) -> bool:
+    """The file exists, parses, has a ``returns`` column and as many rows as the ledger says.
+    Only the Parquet footer is read, so this is cheap."""
+    try:
+        md = pq.read_metadata(path)
+        return "returns" in md.schema.names and md.num_rows in n_obs
+    except (OSError, ValueError, pa.ArrowException):
+        return False
+
+
+def read_checked(path: Path, n_obs: int | None, sha256: str | None) -> pd.Series:
+    """The returns, after checking the bytes against the recorded checksum and row count.
+
+    A ``None`` for either means the row recorded none (nothing to check)."""
+    raw = path.read_bytes()
+    if sha256 is not None and hashlib.sha256(raw).hexdigest() != sha256:
+        raise _bad(path, "does not match the checksum recorded in the ledger (it was modified or "
+                   "truncated after it was written)")
+    try:
+        s = pd.read_parquet(io.BytesIO(raw))["returns"]
+    except (KeyError, ValueError, pa.ArrowException) as e:
+        raise _bad(path, f"cannot be read as returns ({type(e).__name__}: {e})") from None
+    if n_obs is not None and len(s) != n_obs:
+        raise _bad(path, f"has {len(s)} rows but the ledger recorded {n_obs}")
+    return s
+
+
+def _bad(path: Path, what: str) -> LedgerCorruptError:
+    return LedgerCorruptError(f"returns file {path} {what}. Re-run the trial with force=True, or "
+                              "restore the file from a backup")

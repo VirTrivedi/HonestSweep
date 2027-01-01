@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 import honestsweep as hs
-from honestsweep.ledger import Ledger
+from honestsweep.store import Ledger
 from tests.cli_diag import run_cli
 
 REPO = Path(__file__).resolve().parents[1]

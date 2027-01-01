@@ -27,9 +27,9 @@ import pytest
 
 import honestsweep as hs
 from honestsweep import cli as hs_cli
-from honestsweep import ledger as ledger_mod
-from honestsweep.ledger import Ledger, LedgerError
+from honestsweep.errors import LedgerError
 from honestsweep.results import Results
+from honestsweep.store import Ledger
 from tests import strategies as S
 from tests.helpers import store
 from tests.helpers.data import make_data as _make_data
@@ -105,7 +105,7 @@ CHILD = textwrap.dedent("""
     sys.path.insert(0, os.environ["HS_REPO"])
     import honestsweep as hs
     import honestsweep.backends.local as local
-    from honestsweep import ledger as L
+    from honestsweep import store as L
     from tests import strategies as S
     from tests.test_fault_injection import GRID, make_data
 
@@ -130,7 +130,8 @@ CHILD = textwrap.dedent("""
             calls["i"] += 1
             if calls["i"] != n:
                 return real_add(self, row, returns, **kw)
-            path = self._returns_path(row["cache_key"])
+            from honestsweep.store import returns as RF
+            path = RF.path_for(self.root, row["cache_key"])
             frame = returns.rename("returns").to_frame()
             if mode == "mid_parquet":            # half of the file reaches disk
                 buf = io.BytesIO(); frame.to_parquet(buf); b = buf.getvalue()
@@ -139,9 +140,10 @@ CHILD = textwrap.dedent("""
             if mode == "after_parquet":          # parquet complete, no row yet
                 die()
             if mode == "mid_txn":                # row inserted, transaction never committed
-                cols = ",".join(L.COLUMNS)
-                self.con.execute(f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(L.COLUMNS))})",
-                                 [row.get(c) for c in L.COLUMNS])
+                from honestsweep.store.schema import INSERT_COLUMNS, ROW_COLUMNS
+                self.con.execute(f"INSERT INTO trials ({','.join(INSERT_COLUMNS)}) VALUES "
+                                 f"({','.join('?' * len(INSERT_COLUMNS))})",
+                                 [*(row.get(c) for c in ROW_COLUMNS), self.writer_id, 1, None])
                 die()
             rid = real_add(self, row, None)      # after_commit: row committed, WAL not checkpointed
             die()
@@ -282,10 +284,10 @@ def test_deleted_returns_file_fails_loudly_without_rerun(root):
 
 def _insert_foreign_row(root: Path, key) -> None:
     """Copy the first ok row under another cache_key and params, like a row merged from another ledger."""
-    cols = ",".join(ledger_mod.COLUMNS)
-    row = dict(zip(ledger_mod.COLUMNS, store.sql(root, f"SELECT {cols} FROM trials WHERE status='ok'")[0]))
+    cols = ",".join(store.COLUMNS)
+    row = dict(zip(store.COLUMNS, store.sql(root, f"SELECT {cols} FROM trials WHERE status='ok'")[0]))
     row.update(cache_key=key, params='{"lookback": 99, "hold": 99}')
-    store.sql(root, f"INSERT INTO trials ({cols}) VALUES ({','.join('?' * len(row))})", params=list(row.values()))
+    store.insert_row(root, row)
 
 
 @pytest.mark.parametrize("key", ["../../etc/passwd", "a/b", "x" * 200, ""])
@@ -407,7 +409,7 @@ def fast_busy(monkeypatch):
         return real_connect(*a, **{**k, "timeout": 0.005})
 
     monkeypatch.setattr(sqlite3, "connect", connect)
-    monkeypatch.setattr(ledger_mod.time, "sleep", lambda s: asked["sleeps"].append(s))
+    monkeypatch.setattr(time, "sleep", lambda s: asked["sleeps"].append(s))
     return asked
 
 

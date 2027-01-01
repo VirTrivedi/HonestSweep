@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 import honestsweep as hs
-from honestsweep.ledger import Ledger
+from honestsweep.store import Ledger
 from tests.helpers import store
 
 XSS = "</script><img src=x onerror=alert(1)>"

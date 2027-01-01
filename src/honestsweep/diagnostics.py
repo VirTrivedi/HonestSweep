@@ -25,6 +25,7 @@ n.few_trials             caution fewer than 20 ok trials
 n.external               info    external trials count toward raw N only
 identity.uncaptured_global caution the strategy reads globals that are not part of its code_hash
 identity.capture_drift   warning the strategy changed something it captures while it ran
+store.network_fs         warning the study folder is on a network filesystem: one host only, no WAL
 ======================== ======= =========================================================
 """
 from __future__ import annotations
@@ -47,6 +48,7 @@ __all__ = [
     "external_trials",
     "few_trials",
     "invalid_keys",
+    "network_fs",
     "pbo_high",
     "render_cli",
     "render_warning",
@@ -69,6 +71,7 @@ CODES: dict[str, tuple[str, str | None]] = {
     "n.external": ("info", None),
     "identity.uncaptured_global": ("caution", None),
     "identity.capture_drift": ("warning", None),
+    "store.network_fs": ("warning", "see docs/ledger-format.md, 'Network filesystems'"),
 }
 
 _SEEN: set = set()  # process-wide dedupe for warnings about things that do not change within a run
@@ -167,6 +170,15 @@ def invalid_keys(n_rows: int, keys: Iterable[str]) -> Diagnostic:
                  f"ignoring {n_rows} ledger row(s) with an invalid cache_key ({', '.join(keys[:3])}): "
                  "they have no returns file and are left out of results, but still count toward raw N",
                  rows=n_rows, keys=keys)
+
+
+def network_fs(fs_type: str, path: str) -> Diagnostic:
+    return _make("store.network_fs",
+                 f"the study folder {path} is on a network filesystem ({fs_type}). SQLite's WAL mode is "
+                 "not safe there, so the ledger uses a rollback journal instead. That is fine for one "
+                 "machine using the study at a time; do not run sweeps from several machines on the "
+                 "same study folder, because locking over the network is not guaranteed",
+                 fs_type=fs_type, path=path)
 
 
 def data_windows(n_windows: int, n_pairs: int) -> Diagnostic | None:

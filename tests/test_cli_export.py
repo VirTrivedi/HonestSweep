@@ -11,7 +11,7 @@ import sys
 import pytest
 
 from honestsweep.cli import main
-from honestsweep.ledger import Ledger
+from honestsweep.store import Ledger
 from tests.helpers.cli import cli
 from tests.test_qa_report_cli import populate
 

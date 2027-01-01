@@ -10,8 +10,8 @@ from . import diagnostics as dg
 from . import stats as st
 from .diagnostics import Channel, Diagnostic
 from .errors import LedgerCorruptError, NoSuccessfulTrialsError, UsageError
-from .ledger import _SAFE_KEY
 from .stats.core import AUTOCORR_VIF_FLAG
+from .store import is_safe_key
 
 
 def check_periods_per_year(value, source: str = "periods_per_year"):
@@ -125,7 +125,7 @@ class Results:
     def trials(self) -> pd.DataFrame:
         df = self.all_trials
         df = df[df["data_hash"] == self.data_hash]
-        bad = pd.Series([not (isinstance(k, str) and _SAFE_KEY.fullmatch(k)) for k in df["cache_key"]],
+        bad = pd.Series([not is_safe_key(k) for k in df["cache_key"]],
                         index=df.index, dtype=bool)
         if bad.any():  # a shared or merged ledger can hold a key that is not a safe file name
             fresh = {repr(k) for k in df.loc[bad, "cache_key"]} - self._skipped
