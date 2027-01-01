@@ -11,6 +11,8 @@ import cloudpickle
 import numpy as np
 import pandas as pd
 
+from .njobs import resolve_n_jobs
+
 _STATE: dict = {}
 
 
@@ -180,10 +182,8 @@ def _run_with_timeout(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs:
 def run_local(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs: int = -1,
               timeout: float | None = None) -> Iterator[tuple[int, pd.Series | None, str | None, float]]:
     """Yield (task_index, returns, error, duration) as trials finish."""
-    import os
     check_timeout(timeout)
-    if n_jobs == -1:
-        n_jobs = os.cpu_count() or 1
+    n_jobs = resolve_n_jobs(n_jobs)
     if timeout is not None:
         if tasks:
             yield from _run_with_timeout(fn, data, tasks, max(1, n_jobs), float(timeout))
