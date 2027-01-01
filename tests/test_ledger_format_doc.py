@@ -142,7 +142,7 @@ def test_documented_manifest_and_triggers(study):
     import json
     text = doc_text()
     m = json.loads((study.root / "manifest.json").read_text())
-    assert set(m) == {"format", "schema_version", "hash_schemes", "created_by", "created_at"}
+    assert set(m) == {"format", "schema_version", "hash_schemes", "created_by", "created_at", "first_write_done"}
     for needle in ("honestsweep-ledger", "trials_no_update", "trials_no_delete", "LedgerVersionError",
                    "Network filesystems", "writer_id", "returns_sha256", "failure_kind"):
         assert needle in text

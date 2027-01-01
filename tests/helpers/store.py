@@ -153,5 +153,4 @@ def returns_file(where, cache_key) -> Path:
     from honestsweep.store.returns import path_for
     rows = sql(where, "SELECT returns_sha256 FROM trials WHERE cache_key=? AND status='ok' "
                       "ORDER BY trial_id DESC LIMIT 1", params=(cache_key,))
-    return path_for(Path(getattr(getattr(where, "ledger", where), "root", None) or
-                         db_path(where).parent), cache_key, rows[0][0] if rows else None)
+    return path_for(db_path(where).parent, cache_key, rows[0][0] if rows else None)
