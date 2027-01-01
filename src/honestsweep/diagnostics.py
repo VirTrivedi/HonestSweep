@@ -1,0 +1,211 @@
+"""One record and one channel for everything honestsweep tells the user about the results.
+
+A ``Diagnostic`` has a stable ``code``, a severity, one message and a ``details`` mapping. Each
+condition has exactly one code and one message (the builders below). Everything else is a
+renderer of that record: ``Honest.diagnostics`` and the derived ``Honest.flags``, the report,
+``honestsweep show`` and Python warnings.
+
+Severity decides the surfaces: ``warning`` is also a Python ``UserWarning`` (deduplicated by the
+caller's ``once`` set), ``caution`` and ``info`` only appear in the flags, report and CLI.
+
+The codes (see docs/api.md):
+
+======================== ======= =========================================================
+code                     severity meaning
+======================== ======= =========================================================
+env.mismatch             warning ledger written under a different Python minor / pandas major
+keys.invalid_skipped     warning ledger rows with an unsafe cache_key were left out
+windows.multi            warning same trials seen on several data hashes; N does not grow
+autocorr.high            caution best trial's returns are autocorrelated; DSR overconfident
+stats.undefined          caution DSR or PBO is NaN
+dsr.below_threshold      caution raw-N deflated Sharpe probability below 0.95
+dsr.effective_diagnostic info    effective-N DSR passes while raw-N does not (diagnostic only)
+pbo.high                 caution probability of backtest overfitting above 0.5
+n.few_trials             caution fewer than 20 ok trials
+n.external               info    external trials count toward raw N only
+======================== ======= =========================================================
+"""
+from __future__ import annotations
+
+import warnings
+from collections.abc import Iterable, Iterator, MutableSet
+from dataclasses import dataclass, field
+from typing import Any
+
+__all__ = [
+    "CODES",
+    "Channel",
+    "Diagnostic",
+    "autocorr_high",
+    "data_windows",
+    "dsr_below_threshold",
+    "dsr_effective_diagnostic",
+    "env_mismatch",
+    "external_trials",
+    "few_trials",
+    "invalid_keys",
+    "pbo_high",
+    "render_cli",
+    "render_warning",
+    "reset_seen",
+    "stats_undefined",
+]
+
+# code -> (severity, hint appended to the Python-warning text only)
+CODES: dict[str, tuple[str, str | None]] = {
+    "env.mismatch": ("warning", "see docs/troubleshooting.md, 'Python or pandas version changed'"),
+    "keys.invalid_skipped": ("warning", None),
+    "windows.multi": ("warning", None),
+    "autocorr.high": ("caution", None),
+    "stats.undefined": ("caution", None),
+    "dsr.below_threshold": ("caution", None),
+    "dsr.effective_diagnostic": ("info", None),
+    "pbo.high": ("caution", None),
+    "n.few_trials": ("caution", None),
+    "n.external": ("info", None),
+}
+
+_SEEN: set = set()  # process-wide dedupe for warnings about things that do not change within a run
+
+
+def reset_seen() -> None:
+    """Forget which warnings this process already showed (for tests and long-lived sessions)."""
+    _SEEN.clear()
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    code: str
+    severity: str
+    message: str
+    details: Any = field(default_factory=dict)
+
+    def __str__(self) -> str:
+        return self.message
+
+    def to_dict(self) -> dict:
+        return {"code": self.code, "severity": self.severity, "message": self.message,
+                "details": dict(self.details)}
+
+
+def _make(code: str, message: str, **details) -> Diagnostic:
+    return Diagnostic(code, CODES[code][0], message, details)
+
+
+def render_warning(d: Diagnostic, context: str = "") -> str:
+    """The Python-warning text: the message with an optional prefix and the code's docs hint."""
+    hint = CODES.get(d.code, ("", None))[1]
+    return f"{context}{d.message}" + (f" ({hint})" if hint else "")
+
+
+def render_cli(d: Diagnostic) -> str:
+    """The line ``honestsweep show`` prints: warnings get a ``warning:`` prefix."""
+    return f"warning: {d.message}" if d.severity == "warning" else d.message
+
+
+class Channel:
+    """Collects diagnostics and raises the ``warning``-severity ones as Python warnings."""
+
+    def __init__(self, diagnostics: Iterable[Diagnostic] = ()):
+        self.items: list[Diagnostic] = list(diagnostics)
+
+    def __iter__(self) -> Iterator[Diagnostic]:
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def codes(self) -> list[str]:
+        return [d.code for d in self.items]
+
+    def collect(self, d: Diagnostic | None) -> None:
+        """Record a diagnostic without warning (it was, or will be, warned about elsewhere)."""
+        if d is not None:
+            self.items.append(d)
+
+    def emit(self, d: Diagnostic | None, *, once: MutableSet | None = None, scope: str = "",
+             context: str = "", stacklevel: int = 2) -> None:
+        """Record a diagnostic and, if its severity is ``warning``, warn (``UserWarning``).
+
+        ``once`` is a set remembering (scope, code, message) so the same text is shown once per
+        set; pass ``diagnostics._SEEN`` for once per process, a per-study set for once per study,
+        None to warn every time. ``stacklevel`` is as for ``warnings.warn`` called by the caller.
+        """
+        if d is None:
+            return
+        self.items.append(d)
+        if d.severity != "warning":
+            return
+        if once is not None:
+            key = (scope, d.code, d.message)
+            if key in once:
+                return
+            once.add(key)
+        warnings.warn(render_warning(d, context), UserWarning, stacklevel=stacklevel + 1)
+
+
+# -- the catalog: one builder, one message per code ------------------------------------------
+def env_mismatch(diffs: list[str]) -> Diagnostic | None:
+    if not diffs:
+        return None
+    return _make("env.mismatch",
+                 "this ledger was written under a different environment (" + ", ".join(diffs) + "): "
+                 "code_hash, data_hash and cache_key may differ, so earlier cached trials can run "
+                 "again and N can inflate", differences=list(diffs))
+
+
+def invalid_keys(n_rows: int, keys: Iterable[str]) -> Diagnostic:
+    keys = sorted(keys)
+    return _make("keys.invalid_skipped",
+                 f"ignoring {n_rows} ledger row(s) with an invalid cache_key ({', '.join(keys[:3])}): "
+                 "they have no returns file and are left out of results, but still count toward raw N",
+                 rows=n_rows, keys=keys)
+
+
+def data_windows(n_windows: int, n_pairs: int) -> Diagnostic | None:
+    if not n_pairs:
+        return None
+    return _make("windows.multi",
+                 f"{n_pairs} trial(s) were run on up to {n_windows} different data hashes (windows or universes). "
+                 "The multiple-testing count N does not grow with data windows, so it may understate the search; "
+                 "make the window a parameter to count it.",
+                 n_windows=n_windows, n_pairs=n_pairs)
+
+
+def autocorr_high(ac1, vif, threshold: float) -> Diagnostic:
+    lag = "n/a" if ac1 is None else f"{ac1:.2f}"
+    return _make("autocorr.high",
+                 f"caution: the best trial's returns are autocorrelated (lag-1 {lag}, variance inflation "
+                 f"factor {vif:.1f} > {threshold:g}); PSR and DSR as implemented here assume "
+                 "independent returns, so the deflated Sharpe probability is probably overconfident "
+                 "(verdict unchanged)", lag1=ac1, vif=vif, threshold=threshold)
+
+
+def stats_undefined() -> Diagnostic:
+    return _make("stats.undefined", "deflated Sharpe probability or PBO is undefined (NaN): "
+                 "returns contain non-finite values or degenerate statistics")
+
+
+def dsr_below_threshold(dsr: float, n: int, threshold: float = 0.95) -> Diagnostic:
+    return _make("dsr.below_threshold", f"deflated Sharpe probability {dsr:.2f} < {threshold:g} at N={n}",
+                 dsr=dsr, n=n, threshold=threshold)
+
+
+def dsr_effective_diagnostic(dsr_eff: float) -> Diagnostic:
+    return _make("dsr.effective_diagnostic",
+                 f"effective-N deflated Sharpe probability {dsr_eff:.2f} is a diagnostic only "
+                 "(it can pass pure noise); the verdict uses the raw-N figure", dsr_effective_n=dsr_eff)
+
+
+def pbo_high(pbo: float, threshold: float = 0.5) -> Diagnostic:
+    return _make("pbo.high", f"probability of backtest overfitting {pbo:.2f} > {threshold:g}",
+                 pbo=pbo, threshold=threshold)
+
+
+def few_trials(n_ok: int) -> Diagnostic:
+    return _make("n.few_trials", "few trials: statistics are rough", n_ok=n_ok)
+
+
+def external_trials(n: int) -> Diagnostic:
+    return _make("n.external", f"{n} external trials count toward raw N only; effective N is "
+                 "estimated from locally recorded trials", n=n)

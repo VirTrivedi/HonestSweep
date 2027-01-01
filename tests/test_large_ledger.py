@@ -48,6 +48,6 @@ def test_large_ledger_counts_and_cache(tmp_path, monkeypatch, capsys):
     assert (t["status"] == "ok").all()
 
     assert cli_main(["ls"]) == 0
-    assert f"big\t{N + 10} trials" in capsys.readouterr().out
+    assert f"big\t{N + 10} distinct trials, {N + 10} ledger rows" in capsys.readouterr().out
     assert cli_main(["show", "big"]) == 0
     assert f"{N + 10} distinct trials" in capsys.readouterr().out

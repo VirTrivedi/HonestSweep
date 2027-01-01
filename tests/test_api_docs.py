@@ -79,3 +79,18 @@ def test_doc_snippets_reference_existing_names(path):
         if not hasattr(Results, name):
             missing.append(f"Results.{name}")
     assert not missing, f"{path.name} references unknown names: {sorted(set(missing))}"
+
+
+@pytest.mark.parametrize("name", honestsweep.errors.__all__)
+def test_error_documented(name):
+    assert _mentioned(name), f"honestsweep.errors.{name} is not mentioned in docs/api.md"
+
+
+@pytest.mark.parametrize("name", honestsweep.diagnostics.__all__)
+def test_diagnostics_export_documented(name):
+    assert _mentioned(name), f"honestsweep.diagnostics.{name} is not mentioned in docs/api.md"
+
+
+@pytest.mark.parametrize("code", sorted(honestsweep.diagnostics.CODES))
+def test_diagnostic_code_documented(code):
+    assert f"`{code}`" in API_DOC, f"diagnostic code {code} is not listed in docs/api.md"
