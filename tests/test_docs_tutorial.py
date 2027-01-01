@@ -133,7 +133,7 @@ def test_rerun_hits_cache_and_cli_works(tmp_path):
     assert "sweep took" in second.stderr  # timing itself is machine-dependent
 
     ls = run_cli("ls", cwd=work, env=env)
-    assert ls.returncode == 0 and ls.stdout.strip() == "tutorial\t100 trials"
+    assert ls.returncode == 0 and ls.stdout.strip() == "tutorial\t100 distinct trials, 100 ledger rows"
     show = run_cli("show", "tutorial", cwd=work, env=env)
     assert show.stdout.splitlines()[0] == \
         "tutorial: 100 ledger rows, 100 distinct trials, 0 failed, 1 code version(s)"

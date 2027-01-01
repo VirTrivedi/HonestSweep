@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import itertools
-import json
 from collections.abc import Iterable, Mapping
 
-from .hashing import check_stable_params
+from .hashing import canonical_params, check_stable_params
 
 
 def _py(v):
@@ -31,7 +30,7 @@ def expand_grid(grid: Mapping[str, Iterable] | list[dict]) -> list[dict]:
         check_stable_params(p)
     seen, uniq = set(), []
     for p in out:
-        s = json.dumps(p, sort_keys=True, default=repr)
+        s = canonical_params(p)  # the same key cache_key() hashes, so equal configs run once
         if s not in seen:
             seen.add(s)
             uniq.append(p)

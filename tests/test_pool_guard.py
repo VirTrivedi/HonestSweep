@@ -79,7 +79,7 @@ def test_missing_main_guard_gives_actionable_error(tmp_path):
     """)
     assert p.returncode != 0
     assert "UNREACHABLE" not in p.stdout
-    assert "RuntimeError: A worker process died" in p.stderr
+    assert "WorkerPoolError: A worker process died" in p.stderr
     assert '__name__ == "__main__"' in p.stderr
     assert "BrokenProcessPool" in p.stderr  # original error is chained and shown
 
@@ -108,7 +108,7 @@ def test_genuine_worker_crash_gives_sensible_error(tmp_path):
             s.run({"a": [1, 2, 3, 4]}, n_jobs=2, progress=False)
     """)
     assert p.returncode != 0
-    assert "RuntimeError: A worker process died" in p.stderr
+    assert "WorkerPoolError: A worker process died" in p.stderr
     assert "crashed the interpreter" in p.stderr
     assert "n_jobs=1" in p.stderr
 

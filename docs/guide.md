@@ -134,8 +134,8 @@ Workers only compute; the parent writes the ledger.
 
 **ray.** An optional backend (`pip install "honestsweep[ray]"`). The data is `ray.put` once and
 each trial is a Ray task. `ray_address` connects to an existing cluster; with `None`, honestsweep
-starts a local Ray, and shuts it down afterwards if it started it. `n_jobs > 0` caps the number
-of in-flight trials.
+starts a local Ray, and shuts it down afterwards if it started it. A positive `n_jobs` caps the number
+of in-flight trials; `None` and `-1` mean no cap.
 
 A runnable version is [`examples/ray_demo.py`](https://github.com/VirTrivedi/honestsweep/blob/main/examples/ray_demo.py).
 
