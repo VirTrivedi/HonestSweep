@@ -173,12 +173,15 @@ make(5) vs make(7): False
 w=1 vs w=2 default: False
 ```
 
-Captured NumPy arrays and pandas objects are hashed by **content**. Anything that has no stable
-form, such as a model object, a lock or a file handle, is an **error**, not a silent skip: two
+Captured NumPy arrays and pandas objects are hashed by **content**. An instance of your own class is
+hashed by its class code and its attributes. Anything that has no stable
+form, such as a lock, a file handle or a random generator, is an **error**, not a silent skip: two
 different captured objects must not count as one trial.
 
 <!-- runnable -->
 ```python
+import threading
+
 from honestsweep.errors import UnstableCaptureError
 
 
@@ -189,7 +192,8 @@ def make_from(w):
 
 
 class Model:
-    pass
+    def __init__(self):
+        self.lock = threading.Lock()  # a lock has no stable hash
 
 
 print("list [1,2] vs [1,9]:", code_id(make_from([1, 2])) == code_id(make_from([1, 9])))

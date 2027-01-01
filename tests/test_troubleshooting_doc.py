@@ -157,8 +157,11 @@ def test_identity_errors_are_real_and_documented():
                      "ignore_captures", "Timestamps outside 1677-2262", "Library versions are not part of the identity"):
         assert fragment in DOC, fragment
 
+    import threading
+
     class Model:
-        pass
+        def __init__(self):
+            self.lock = threading.Lock()
 
     with pytest.raises(UnstableParamError, match="no stable canonical form"):
         canonical_params({"model": Model()})

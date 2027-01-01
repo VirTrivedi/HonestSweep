@@ -129,10 +129,13 @@ def test_analysis_and_backend_errors(home):
 
 
 def test_identity_errors(home):
+    import threading
+
     from honestsweep.identity import canonical_params
 
     class Odd:
-        pass
+        def __init__(self):
+            self.lock = threading.Lock()
 
     with pytest.raises(errors.UnstableParamError):
         canonical_params({"x": Odd()})

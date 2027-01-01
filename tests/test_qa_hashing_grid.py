@@ -53,8 +53,8 @@ def test_code_hash_exec_defined_function_error_is_clear():
 def test_code_hash_builtin_and_partial_raise():
     with pytest.raises(ValueError, match="cannot read the source"):
         H(len)
-    with pytest.raises(ValueError, match="cannot read the source"):
-        H(functools.partial(Q.good, a=1))
+    assert H(functools.partial(Q.good, a=1)) == H(functools.partial(Q.good, a=1))  # a partial: function + arguments
+    assert H(functools.partial(Q.good, a=1)) != H(functools.partial(Q.good, a=2))
 
 
 def test_lambda_in_multiline_call():
