@@ -15,6 +15,8 @@ import subprocess
 import sys
 import time
 
+from tests.helpers.subprocess import child_env
+
 _BOOT = (
     "import faulthandler, runpy, signal, sys\n"
     "if hasattr(signal, 'SIGUSR1'):\n"
@@ -27,7 +29,7 @@ _BOOT = (
 def run_cli(args, env, cwd=None, timeout=120, _boot: str = _BOOT) -> subprocess.CompletedProcess:
     """Like ``subprocess.run`` (text, captured). A hang fails the test with the child's thread
     dump in the message instead of a bare TimeoutExpired."""
-    p = subprocess.Popen([sys.executable, "-X", "faulthandler", "-c", _boot, *args], env=env, cwd=cwd,
+    p = subprocess.Popen([sys.executable, "-X", "faulthandler", "-c", _boot, *args], env=child_env(env), cwd=cwd,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         out, err = p.communicate(timeout=timeout)
