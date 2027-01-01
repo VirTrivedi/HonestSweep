@@ -110,3 +110,27 @@ def test_cli_and_results_share_ppy_resolver(tmp_path):
     assert resolve_ppy(s.ledger, None) == 252
 
 
+# -- (4) CLI --------------------------------------------------------------------------------
+def test_cli_bad_study_name_exit_code_and_message(tmp_path):
+    home = tmp_path / "h"
+    for cmd in ("show", "report", "export"):
+        p = _cli([cmd, ".."], home)
+        assert p.returncode == 2
+        assert "honestsweep: invalid study name '..': must be a plain folder name" in p.stderr
+
+
+def test_cli_lost_history_is_a_clean_error(tmp_path):
+    home = tmp_path / "h"
+    s = hs.Study("lost", data=_data(), root=home / "lost")
+    s.strategy(lambda data, a: data["ret"] * (1 + a) + 1e-4)
+    s.run({"a": [1, 2]}, n_jobs=1, progress=False)
+    (home / "lost" / "ledger.sqlite").write_bytes(b"")  # zero-byte database: history lost
+    for f in ("ledger.sqlite-wal", "ledger.sqlite-shm"):
+        (home / "lost" / f).unlink(missing_ok=True)
+    for cmd in (["ls"], ["show", "lost"], ["report", "lost", "-o", str(tmp_path / "r.html")],
+                ["export", "lost"]):
+        p = _cli(cmd, home)
+        assert p.returncode == 1, (cmd, p.stderr[-400:])
+        assert "Traceback" not in p.stderr and "honestsweep:" in p.stderr
+
+

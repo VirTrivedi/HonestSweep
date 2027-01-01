@@ -10,14 +10,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .ledger import home
+from .ledger import LedgerError, home
 from .study import Study, resolve_ppy
-
-
-def _check_name(name: str) -> None:
-    # same rule as Study(): a plain folder name, so a study can never resolve outside the home dir
-    if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
-        raise ValueError(f"invalid study name {name!r}: must be a plain folder name")
 
 
 def _finite(o):
@@ -101,18 +95,22 @@ def _main(argv=None) -> int:
     if a.cmd == "ls":
         root = home()
         found = sorted(root.glob("*/ledger.sqlite")) if root.exists() else []
+        rc = 0
         for p in found:
-            s = Study.open(p.parent.name)
+            try:
+                s = Study.open(p.parent.name)
+            except LedgerError as e:
+                print(f"honestsweep: {e}", file=sys.stderr); rc = 1
+                continue
             print(f"{p.parent.name}\t{len(s.trials())} trials")
         if not found:
             print(f"honestsweep: no studies under {root}", file=sys.stderr)
-        return 0
+        return rc
     try:
-        _check_name(a.study)
-        s = Study.open(a.study)
+        s = Study.open(a.study)  # validates the name too (ValueError)
     except ValueError as e:
         print(f"honestsweep: {e}", file=sys.stderr); return 2
-    except FileNotFoundError as e:
+    except (FileNotFoundError, LedgerError) as e:
         print(f"honestsweep: {e}", file=sys.stderr); return 1
     if a.cmd == "export":
         cols, rows = _ledger_rows(s)
