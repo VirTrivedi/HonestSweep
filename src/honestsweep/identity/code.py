@@ -12,36 +12,45 @@ What goes into ``code_hash``:
   error (``UnstableCaptureError``), never a silent null: two different captured objects must not
   count as one trial.
 - **captured functions** (closure cells, and module-level helpers the function names) hashed the
-  same way, recursively, cycle-safe. Functions that live in the standard library or in
-  site-packages are recorded by name only: library versions are not part of the hash.
-- **simple module-level constants** the function names: numbers, strings, bytes, None and tuples
-  or frozensets of those. Other globals (lists and dicts, which are mutable state, DataFrames,
-  models, classes, modules) are not captured; pass what matters as a param or a closure variable,
-  or list a function in ``depends_on``.
+  same way, recursively, cycle-safe. A decorated function is hashed layer by layer: every
+  ``functools.wraps`` wrapper contributes its own source and captures (``@cost(1)`` and
+  ``@cost(50)`` differ); only ``lru_cache``/``cache`` wrappers are skipped. Functions and classes
+  that live in the standard library or in site-packages are recorded by name only: library
+  versions are not part of the hash.
+- **project classes** (defined in your code, not a library) the function names or captures:
+  the normalized source of the class and of its methods, and of their bases. The module name is
+  left out, so the same script run as ``__main__`` or imported, or moved to another file, keeps its id.
+- **module-level constants and data** the function names: numbers, strings, bytes, None, tuples or
+  frozensets of those, and arrays / Series / DataFrames by content. Other globals (lists, dicts,
+  sets, models, partials, enum members, paths, attributes of a module) are not captured; the names
+  are reported in ``StrategyIdentity.uncaptured`` (the ``identity.uncaptured_global`` diagnostic).
+  Pass what matters as a param or a closure variable, or list a function in ``depends_on``.
 
-``ignore_captures`` names variables to leave out (a logger, a lock: things that do not change the
-strategy's output).
+``ignore_captures`` names variables of the strategy function itself to leave out (a logger, a lock:
+things that do not change the strategy's output); a name that matches nothing is an error.
+
+The source of each function is read once and kept (``source_cache``): editing the file after the
+function was first hashed does not change the id, which would otherwise be recorded against code
+that is not the code running. Captured values are re-read on every call.
 """
 from __future__ import annotations
 
 import ast
 import dis
+import functools
 import hashlib
 import inspect
 import json
-import sys
-import sysconfig
 import textwrap
 import types
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from ..errors import IdentityError, StrategySourceError, UnstableCaptureError, UnstableParamError
+from ._library import is_library_module, is_library_path, stable_type_name
 from .data import data_id
 from .params import canonical_value
 from .scheme import CODE_ID_HEX, tag
@@ -54,11 +63,14 @@ class StrategyIdentity:
     """A strategy's identity: the ``code_hash`` string and the normalized source it came from.
 
     ``source`` is human-readable (comments, docstrings and decorators removed; helpers the strategy
-    calls are appended). It is kept in the ledger so a report can show what changed.
+    calls are appended). It is kept in the ledger so a report can show what changed. ``uncaptured``
+    lists the globals the strategy reads whose value is not in ``code_id`` (mutable containers,
+    objects, project modules): a change to one of them does not change the id.
     """
 
     code_id: str
     source: str
+    uncaptured: tuple[str, ...] = ()  # globals the function reads that are NOT part of code_id
 
 
 # -- normalized tree -----------------------------------------------------------------------
@@ -89,9 +101,12 @@ def _canon(node) -> str:
     return repr(node)
 
 
-def _read_source(fn: Callable) -> str:
+def _read_source(fn) -> str:
+    # from the code object: inspect.getsource(function) follows __wrapped__ and would return the
+    # source of the wrapped function instead of the wrapper's own
+    target = fn.__code__ if isinstance(fn, types.FunctionType) else fn
     try:
-        return textwrap.dedent(inspect.getsource(fn))
+        return textwrap.dedent(inspect.getsource(target))
     except (OSError, TypeError) as e:
         name = getattr(fn, "__qualname__", repr(fn))
         raise StrategySourceError(
@@ -121,40 +136,48 @@ def _normalize(fn: Callable) -> tuple[str, str]:
     return "ast:" + _canon(tree), readable
 
 
+def _normalize_class(cls: type) -> tuple[str, str]:
+    """(canonical text, readable source) of a project class. Decorators stay (``@dataclass(frozen=True)``
+    changes behaviour); the class name does not."""
+    src = _read_source(cls)
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        collapsed = " ".join(src.split())
+        return "raw:" + collapsed, collapsed
+    _strip_docstrings(tree)
+    readable = ast.unparse(tree)
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            node.name = "_"
+    return "ast:" + _canon(tree), readable
+
+
 # -- what counts as library code -----------------------------------------------------------
-
-@lru_cache(maxsize=1)
-def _library_roots() -> tuple[str, ...]:
-    paths = sysconfig.get_paths()
-    roots = {paths.get(k) for k in ("stdlib", "platstdlib", "purelib", "platlib")}
-    return tuple(sorted({str(Path(p).resolve()) for p in roots if p}))
-
 
 def _is_library(fn: types.FunctionType) -> bool:
     fname = getattr(fn.__code__, "co_filename", "")
-    if not fname or fname.startswith("<"):
-        return False
-    try:
-        path = str(Path(fname).resolve())
-    except OSError:
-        return False
-    if "site-packages" in path or "dist-packages" in path:
-        return True
-    return any(path.startswith(r) for r in _library_roots())
+    if fname.startswith("<"):
+        # generated code (numpy 1.x wraps its functions in "<__array_function__ internals>"):
+        # judge by the module the function claims to belong to; exec'd user code is not library
+        mod = getattr(fn, "__module__", None)
+        return bool(mod) and mod not in ("builtins", "__main__") and is_library_module(mod)
+    return is_library_path(fname)
 
 
-def _is_library_module(module: str | None) -> bool:
-    """True for builtins, the standard library and installed third-party packages."""
-    if not module:
-        return False
-    top = module.split(".")[0]
-    if top == "builtins" or top in sys.stdlib_module_names:
-        return True
-    f = getattr(sys.modules.get(top), "__file__", None)
-    if not f:
-        return False
-    path = str(Path(f).resolve())
-    return "site-packages" in path or "dist-packages" in path or any(path.startswith(r) for r in _library_roots())
+_LRU_TYPE = type(functools.lru_cache(maxsize=1)(lambda: None))
+
+
+def _layers(v) -> list:
+    """The object and everything it wraps (``__wrapped__``), outermost first, without lru_cache layers."""
+    out: list = []
+    seen: set[int] = set()
+    while v is not None and id(v) not in seen and len(seen) < 64:
+        seen.add(id(v))
+        if not isinstance(v, _LRU_TYPE):  # cosmetic: caching does not change the result
+            out.append(v)
+        v = getattr(v, "__wrapped__", None)
+    return out
 
 
 def _qualname(obj) -> str:
@@ -164,22 +187,40 @@ def _qualname(obj) -> str:
 # -- capture walker ------------------------------------------------------------------------
 
 class _Walk:
-    def __init__(self, ignore: frozenset[str]):
+    def __init__(self, ignore: frozenset[str], source_cache: dict | None = None):
         self.ignore = ignore
+        self.matched: set[str] = set()      # ignore_captures names that matched something
+        self.uncaptured: set[str] = set()   # globals read but not part of the id
+        self.source_cache: dict = {} if source_cache is None else source_cache
         self.stack: list[int] = []
         self.memo: dict[int, str] = {}
         self.sources: list[tuple[str, str]] = []  # (qualname, readable source), first seen first
+        self._record = True
+
+    def _source(self, obj, klass: bool = False) -> tuple[str, str]:
+        """Normalized (canonical, readable) source, read once per code object and then kept."""
+        key = obj if klass else obj.__code__
+        if key not in self.source_cache:
+            self.source_cache[key] = _normalize_class(obj) if klass else _normalize(obj)
+        return self.source_cache[key]
 
     # a value captured by closure / default / global
     def value(self, fn_name: str, name: str, v, where: str, depth: int) -> str | None:
         if callable(v) and hasattr(v, "__wrapped__"):  # functools.wraps, lru_cache ...
-            v = inspect.unwrap(v)
+            layers = _layers(v)
+            if layers and isinstance(layers[-1], types.FunctionType):
+                return self.function_ref(v, depth + 1, fn_name, name)
+            v = layers[-1] if layers else v
         if isinstance(v, types.FunctionType):
             return self.function_ref(v, depth + 1, fn_name, name)
         if isinstance(v, types.ModuleType):
+            if where == "global" and not is_library_module(v.__name__):
+                self.uncaptured.add(name)  # a project module is recorded by name, not by content
             return json.dumps({"$module": v.__name__})
         if isinstance(v, type):
-            return json.dumps({"$class": _qualname(v)})
+            if is_library_module(getattr(v, "__module__", None)):
+                return json.dumps({"$class": stable_type_name(v)})
+            return self.class_ref(v, depth + 1, fn_name, name)
         if isinstance(v, (types.MethodType, types.BuiltinMethodType)):
             owner = getattr(v, "__self__", None)
             if owner is None or isinstance(owner, types.ModuleType):
@@ -192,11 +233,9 @@ class _Walk:
             opart = self.value(fn_name, name, owner, where, depth + 1)
             return None if opart is None else json.dumps({"$method": [fpart, opart]})
         if isinstance(v, np.ufunc) or (callable(v) and hasattr(v, "__qualname__")
-                                       and _is_library_module(getattr(v, "__module__", None))):
+                                       and is_library_module(getattr(v, "__module__", None))):
             return json.dumps({"$ref": _qualname(v)})  # library callables by name (np.mean ...)
         if isinstance(v, (np.ndarray, pd.DataFrame, pd.Series, pd.Index)):
-            if where == "global":
-                return None
             try:
                 return json.dumps({"$data": data_id(v)})
             except IdentityError as e:
@@ -210,18 +249,67 @@ class _Walk:
                 return None
             raise UnstableCaptureError(_capture_msg(fn_name, name, where, v, str(e))) from e
 
-    def function_ref(self, fn: types.FunctionType, depth: int, owner: str = "?", name: str = "?") -> str:
-        fn = inspect.unwrap(fn)
-        if not isinstance(fn, types.FunctionType):
-            return json.dumps({"$ref": _qualname(fn)})
-        if _is_library(fn):
-            return json.dumps({"$ref": _qualname(fn)})
-        if depth > _MAX_HELPER_DEPTH:
-            raise IdentityError(f"helper functions of {owner!r} nest deeper than {_MAX_HELPER_DEPTH} "
-                                f"levels (at {_qualname(fn)}); simplify or use depends_on")
-        return json.dumps({"$fn": self.digest(fn, depth)})
+    def function_ref(self, fn, depth: int, owner: str = "?", name: str = "?") -> str:
+        """A function with every wrapper layer it sits in: each layer contributes its own source
+        and captures, so ``@cost(1)`` and ``@cost(50)`` are different even when the decorator
+        uses ``functools.wraps``."""
+        refs = []
+        for layer in _layers(fn):
+            if not isinstance(layer, types.FunctionType):
+                if is_library_module(getattr(layer, "__module__", None)):
+                    refs.append({"$ref": _qualname(layer)})
+                    continue
+                raise UnstableCaptureError(_capture_msg(
+                    owner, name, "wrapped callable", layer, "it wraps a callable that is not a plain function."))
+            if _is_library(layer):
+                refs.append({"$ref": _qualname(layer)})
+                continue
+            if depth > _MAX_HELPER_DEPTH:
+                raise IdentityError(f"helper functions of {owner!r} nest deeper than {_MAX_HELPER_DEPTH} "
+                                    f"levels (at {_qualname(layer)}); simplify or use depends_on")
+            refs.append({"$fn": self.digest(layer, depth)})
+        return json.dumps(refs[0] if len(refs) == 1 else {"$wrapped": refs})
 
-    def digest(self, fn: types.FunctionType, depth: int) -> str:
+    def class_ref(self, cls: type, depth: int, owner: str, name: str) -> str:
+        """A project class: the normalized source of the class body, its methods (with what they
+        capture) and its project bases. Named without its module."""
+        key = id(cls)
+        if key in self.memo:
+            return self.memo[key]
+        if key in self.stack:
+            return json.dumps({"$class": "cycle"})
+        if depth > _MAX_HELPER_DEPTH:
+            raise IdentityError(f"classes and helpers of {owner!r} nest deeper than {_MAX_HELPER_DEPTH} "
+                                f"levels (at {cls.__qualname__}); simplify or use depends_on")
+        self.stack.append(key)
+        try:
+            try:
+                norm, readable = self._source(cls, klass=True)
+            except StrategySourceError as e:
+                raise UnstableCaptureError(_capture_msg(
+                    owner, name, "class", cls, f"the source of class {cls.__qualname__} cannot be read "
+                    f"({e}).")) from e
+            if self._record:
+                self.sources.append((cls.__qualname__, readable))
+            members: dict[str, str] = {}
+            was = self._record
+            self._record = False  # the class source above already shows its methods
+            try:
+                for mname, m in sorted(vars(cls).items()):
+                    for f in _member_functions(m):
+                        members[mname + "/" + f.__name__] = self.function_ref(f, depth + 1, cls.__qualname__, mname)
+                bases = [self.value(owner, name, b, "base class", depth + 1) for b in cls.__bases__
+                         if b is not object]
+            finally:
+                self._record = was
+            body = json.dumps({"src": norm, "members": members, "bases": bases}, sort_keys=True, separators=(",", ":"))
+            ref = json.dumps({"$class": hashlib.sha256(body.encode()).hexdigest()})
+        finally:
+            self.stack.pop()
+        self.memo[key] = ref
+        return ref
+
+    def digest(self, fn: types.FunctionType, depth: int, root: bool = False) -> str:
         key = id(fn)
         if key in self.memo:
             return self.memo[key]
@@ -229,27 +317,38 @@ class _Walk:
             return "cycle"  # recursion: the function is already being hashed
         self.stack.append(key)
         try:
-            d = self._digest(fn, depth)
+            d = self._digest(fn, depth, root)
         finally:
             self.stack.pop()
         self.memo[key] = d
         return d
 
-    def _digest(self, fn: types.FunctionType, depth: int) -> str:
-        norm, readable = _normalize(fn)
-        self.sources.append((getattr(fn, "__qualname__", "?"), readable))
+    def _digest(self, fn: types.FunctionType, depth: int, root: bool) -> str:
+        norm, readable = self._source(fn)
+        if self._record:
+            self.sources.append((getattr(fn, "__qualname__", "?"), readable))
         code = fn.__code__
         qn = getattr(fn, "__qualname__", "?")
         caps: dict[str, dict[str, str]] = {"closure": {}, "defaults": {}, "globals": {}}
 
+        def ignored(name: str) -> bool:
+            if root and name in self.ignore:  # ignore_captures covers the strategy's own captures only
+                self.matched.add(name)
+                return True
+            return False
+
         def put(group: str, name: str, v, where: str):
-            if name in self.ignore:
+            if ignored(name):
                 return
             s = self.value(qn, name, v, where, depth)
             if s is not None:
                 caps[group][name] = s
+            elif group == "globals":
+                self.uncaptured.add(name)
 
         for name, cell in zip(code.co_freevars, fn.__closure__ or ()):
+            if ignored(name):
+                continue
             try:
                 v = cell.cell_contents
             except ValueError:  # cell not filled yet (a name bound later, or self-recursion)
@@ -265,10 +364,19 @@ class _Walk:
 
         local = set(code.co_varnames) | set(code.co_freevars)
         for name in sorted(_global_names(code) - local):
-            if name in fn.__globals__ and name not in self.ignore:
+            if name in fn.__globals__:
                 put("globals", name, fn.__globals__[name], "global")
         body = json.dumps({"src": norm, **caps}, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(body.encode()).hexdigest()
+
+
+def _member_functions(m) -> list[types.FunctionType]:
+    """The plain functions behind a class attribute (methods, static/class methods, properties)."""
+    if isinstance(m, (staticmethod, classmethod)):
+        m = m.__func__
+    if isinstance(m, property):
+        return [f for f in (m.fget, m.fset, m.fdel) if isinstance(f, types.FunctionType)]
+    return [m] if isinstance(m, types.FunctionType) else []
 
 
 def _is_simple_constant(v) -> bool:
@@ -308,30 +416,43 @@ def _global_names(code: types.CodeType) -> set[str]:
 # -- public --------------------------------------------------------------------------------
 
 def strategy_identity(fn: Callable, depends_on: Iterable[Callable] | None = None,
-                      ignore_captures: Iterable[str] = ()) -> StrategyIdentity:
+                      ignore_captures: Iterable[str] = (), *,
+                      source_cache: dict | None = None) -> StrategyIdentity:
     """Identity of a strategy function (and optional extra helpers): see the module docstring.
 
-    Raises StrategySourceError when the source cannot be read and UnstableCaptureError when a
-    captured value has no stable hash.
+    ``source_cache`` (a dict the caller keeps) holds the normalized source of every function and
+    class seen; pass the same dict on later calls to keep the source read the first time and refresh
+    only what the function captures.
+
+    Raises StrategySourceError when the source cannot be read, UnstableCaptureError when a
+    captured value has no stable hash and IdentityError when ``ignore_captures`` names something
+    the strategy does not capture.
     """
     if isinstance(ignore_captures, str):
         ignore_captures = [ignore_captures]
-    walk = _Walk(frozenset(ignore_captures))
-    inner = inspect.unwrap(fn)
-    if not isinstance(inner, types.FunctionType):
+    ignore = frozenset(ignore_captures)
+    walk = _Walk(ignore, source_cache)
+    layers = _layers(fn)
+    if not layers or not all(isinstance(x, types.FunctionType) for x in layers):
         name = getattr(fn, "__qualname__", repr(fn))
         raise StrategySourceError(
             f"cannot read the source of strategy {name!r} (it is not a plain Python function); "
             "define it in a .py file as a normal top-level function")
-    parts = [walk.digest(inner, 0)]
+    parts = [walk.digest(x, 0, root=True) for x in layers]  # the strategy and every decorator layer
     for extra in depends_on or ():
-        hi = inspect.unwrap(extra)
-        if not isinstance(hi, types.FunctionType):
+        ex = _layers(extra)
+        if not ex or not all(isinstance(x, types.FunctionType) for x in ex):
             raise StrategySourceError(f"cannot read the source of depends_on entry {extra!r}")
-        parts.append(walk.digest(hi, 0))
+        parts.extend(walk.digest(x, 0) for x in ex)
+    unmatched = sorted(ignore - walk.matched)
+    if unmatched:
+        raise IdentityError(
+            f"ignore_captures names {unmatched} but strategy {getattr(fn, '__qualname__', '?')!r} has no "
+            "closure variable, default argument or global of that name (a typo?). It only covers the "
+            "strategy function's own captures, not those of helpers it calls.")
     digest = hashlib.sha256(("honestsweep-code-c1\0" + "\0".join(parts)).encode()).hexdigest()
     src = "\n\n".join(f"# {qn}\n{s}" if i else s for i, (qn, s) in enumerate(walk.sources))
-    return StrategyIdentity(tag(digest, CODE_ID_HEX), src)
+    return StrategyIdentity(tag(digest, CODE_ID_HEX), src, tuple(sorted(walk.uncaptured - ignore)))
 
 
 def code_id(fn: Callable, depends_on: Iterable[Callable] | None = None,

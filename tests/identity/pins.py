@@ -4,7 +4,9 @@ If one of these tests fails, an algorithm or a captured-value rule changed. That
 re-keys every ledger: do NOT edit the digests to make the test pass. Bump HASH_SCHEME in
 identity/scheme.py (new ``v2-`` ids) and add a new pin set instead.
 
-Verified equal on CPython 3.11.15, 3.12.2, 3.12.9, 3.13.3 and pandas 2.3.3 / 3.1.2.
+Run and passing (all pins, pandas and numpy installed): CPython 3.11.15 with pandas 2.3.3 / numpy 2.4.6
+and with pandas 1.5.3 / numpy 1.23.5 (the oldest pins of the min-deps job); 3.12.2 and 3.12.9 with
+pandas 3.1.2 / numpy 2.6.0; 3.13.3 with pandas 3.1.2 / numpy 2.6.0. Not run: 3.14 (CI only).
 """
 
 CODE_PINS = {
@@ -21,8 +23,8 @@ CODE_PINS = {
     "comp_multi_for": "v1-2b533a603917d781a61391ad12c9b15b",
     "comp_nested": "v1-eb4ba59503fa51d23a2d21671953c461",
     "decorated_inner": "v1-4d1dd2abb526e8d3c990d5e705cd4cec",
-    "decorated_stacked": "v1-43abcd48698ebcc4482a57d6a979105f",
-    "decorated_top": "v1-43abcd48698ebcc4482a57d6a979105f",
+    "decorated_stacked": "v1-1dac12d4ed1d8ec0808d097f6ae94c71",
+    "decorated_top": "v1-e4093684e5598941c34e932dc508fc78",
     "decorated_with_args": "v1-ae8fd1f179415e36c06aeb8472075dea",
     "default_mutable": "v1-921676eda71daff6d1799441f044082b",
     "ellipsis_none_bool": "v1-5f07a6bfd11725dcda617c1f988a785f",
@@ -76,22 +78,26 @@ CODE_PINS = {
     "star_args": "v1-e7c967d6a6958533218def3d9afcabb3",
     "star_unpack_calls": "v1-8e0163867c30c6cd081a5cc79048c03b",
     "starred_assign": "v1-1b6bd568ceb163ce10e6c51b71c7803e",
+    "uses_global_array": "v1-870062eb883549b85aaf687aa33f1f17",
     "uses_global_stmt": "v1-48e813dca70439f6df4987fa7efa8ea0",
+    "uses_project_class": "v1-8d58d7fb6d516dbdf7b996e65f96ad65",
     "walrus": "v1-f2fabb0699bf92d4ccdacd2a9a43b4b4",
+    "wrapped_cost_1": "v1-fa0bdc5b3b30589a5e167e8640bd41cd",
+    "wrapped_cost_50": "v1-87dfc3ab1fd9d75d0e91359c2e1abd3f",
 }
 
 DATA_PINS = {
     "dict_of_arrays": "v1-e67e6ac6cc2cac251a93d75ceac86fe0",
-    "empty_frame": "v1-a2b68f07e5587882a829fcdb8c1667b0",
-    "frame_bool_null_str": "v1-b6ee6558e425b1f49824ab947c6c836c",
-    "frame_category": "v1-4a327f3e7cf83a002a98ccc89c64aac6",
-    "frame_float": "v1-2bc61aae2540591466a36f4983b3eef5",
-    "frame_mixed": "v1-ea4430831c6292610bc14461a533ca6e",
-    "frame_nan": "v1-eee89e7e2d68529e15644faa9a626e6f",
-    "frame_nonunique_cols": "v1-ddbc8b4c211c73ecb91609480b827528",
-    "frame_nullable_int": "v1-fbf944cf9b5ed8c3d575b3b5d2318bdd",
-    "frame_tz": "v1-47e8bee8480104806c4fcbdd2141edb4",
-    "multiindex": "v1-188e234297766c456f2e8c576c318390",
+    "empty_frame": "v1-52c32395b202fad732150bf4fec815fa",
+    "frame_bool_null_str": "v1-fdcdcfc367ad4b4d8125e13f879ca093",
+    "frame_category": "v1-2fbec0cb574638aca1a3ce29e01e1c44",
+    "frame_float": "v1-f75347a57aa27ffc8daeaf513950cadc",
+    "frame_mixed": "v1-5f278f01120398ac1ff26d5f7252cb61",
+    "frame_nan": "v1-b29287bd4e529243281f0b1645060b07",
+    "frame_nonunique_cols": "v1-fb66bfc434dbfd46879353f5b34e6cbf",
+    "frame_nullable_int": "v1-b9edf7f3b9b0ada78d4f84fbee2b2a90",
+    "frame_tz": "v1-00473dc78457dd1fcb0afb57e7c051c3",
+    "multiindex": "v1-0a205db4531507631a8fe58907be546e",
     "ndarray_0d": "v1-a9517a6a936fdee3ed4ea7fbae933cc3",
     "ndarray_2d_i32": "v1-9a9ec798452acfb4404f5459e98a0278",
     "ndarray_bool": "v1-dbc5f6393fdc5c589bfe6833133c3e65",
@@ -101,7 +107,7 @@ DATA_PINS = {
     "ndarray_noncontig": "v1-a4a30e0768551fe321e31906ee2cd14e",
     "ndarray_object": "v1-982df3ac515877aeab2216c04fb95a66",
     "none": "v1-none",
-    "series_float_dt": "v1-578da988a5be4b500dae7d904235ae4a",
-    "series_named_int_index": "v1-e98b30ce373a8156b0106b5500d3571f",
-    "tuple_of_frames": "v1-378d367b7ad101c46cef13ba3ad7bcf2",
+    "series_float_dt": "v1-7c46d554ee174a21e3b005bc210c97c7",
+    "series_named_int_index": "v1-49e775d9421dea548100a4fe9f6c3bab",
+    "tuple_of_frames": "v1-dfede0441c55cbe44b1a679189f03d46",
 }

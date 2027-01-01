@@ -16,10 +16,10 @@ def test_scheme_constant():
 
 
 def test_corpus_size():
-    # 64 functions parse on every supported Python; 6 more need 3.11 (except*) / 3.12 (PEP 695, 701),
-    # 2 need 3.14. Together 70 on 3.13 and 72 on 3.14 (the original 65-function corpus plus 5 for
-    # scopes and nested functions).
-    assert len(corpus._corpus()) == 64
+    # 68 functions parse on every supported Python; 6 more need 3.11 (except*) / 3.12 (PEP 695, 701),
+    # 2 need 3.14. Together 74 on 3.13 and 76 on 3.14 (the original 65-function corpus plus cases for
+    # scopes, nested functions, wrapper layers, project classes and global arrays).
+    assert len(corpus._corpus()) == 68
     assert len(_GATED) + len(_UNSUPPORTED) == 8
 
 
@@ -43,14 +43,15 @@ def test_newest_syntax_hashes_where_supported():
 
 
 def test_corpus_digests_are_distinct_except_cosmetic_twins():
-    twins = [("plain_sma", "plain_docstring"),            # a docstring and comments do not count
-             ("decorated_top", "decorated_stacked")]      # decorators on the function do not count
+    twins = [("plain_sma", "plain_docstring")]            # a docstring and comments do not count
     for a, b in twins:
         assert CODE_PINS[a] == CODE_PINS[b], (a, b)
     assert len(set(CODE_PINS.values())) == len(CODE_PINS) - len(twins)
     # nested functions keep their names and decorators: these pairs must differ
     assert CODE_PINS["decorated_inner"] != CODE_PINS["decorated_with_args"]
     assert CODE_PINS["nested_swap_a"] != CODE_PINS["nested_swap_b"]
+    # every wrapper layer counts: a wraps() decorator's own code and closure are in the id
+    assert len({CODE_PINS[n] for n in ("decorated_top", "decorated_stacked", "wrapped_cost_1", "wrapped_cost_50")}) == 4
 
 
 @pytest.mark.parametrize("name", sorted(data_cases()))

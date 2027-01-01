@@ -55,7 +55,7 @@ a script that calls `study.run(...)` at top level without the
 there, the strategy is killing its process (segfault, `os._exit`, out of memory); run with
 `n_jobs=1` to see why.
 
-**Does editing a comment add trials?** No. Comments, docstrings, whitespace, decorators and the
+**Does editing a comment add trials?** No. Comments, docstrings, whitespace, the text of decorators on the strategy and the
 function name are normalized away. Changing a constant or any logic does.
 
 **I changed a helper function, why did N not grow?** Helpers the strategy calls by name are part

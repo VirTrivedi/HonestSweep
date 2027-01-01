@@ -136,6 +136,8 @@ class Study:
         self._fn: Callable | None = None
         self._identity: StrategyIdentity | None = None
         self._hash_opts: tuple[list, list] = ([], [])
+        self._source_cache: dict = {}  # normalized sources, read once: see identity.code
+        self._identity_diag: dg.Diagnostic | None = None
         self._data_hash = data_id(data) if data is not None else None
 
     @classmethod
@@ -154,25 +156,32 @@ class Study:
         raises ``StrategySourceError`` / ``UnstableCaptureError`` if it cannot be hashed stably.
         ``ignore_captures`` names closure variables or defaults that do not affect the output."""
         def register(f: Callable):
-            identity = strategy_identity(f, depends_on, ignore_captures or ())
+            cache: dict = {}
+            identity = strategy_identity(f, depends_on, ignore_captures or (), source_cache=cache)
             self._fn = f
+            self._source_cache = cache
             self._hash_opts = (list(depends_on or ()), list(ignore_captures or ()))
             self._identity = identity
+            self._identity_diag = dg.uncaptured_globals(identity.uncaptured)
             return f
         return register(fn) if fn is not None else register
 
     def _refresh_identity(self) -> None:
-        """Recompute the strategy identity. It is computed when the strategy is registered (so an
-        unhashable capture fails early), but a helper defined further down the file, or a module
-        constant changed since, is only visible later: every run and results() re-reads it."""
+        """Recompute the strategy identity from the values it captures now. It is first computed
+        when the strategy is registered (so an unhashable capture fails early), but a helper defined
+        further down the file, or a module constant changed since, is only visible later. The source
+        text of each function is kept from the first time it was read, so editing the file while
+        this process runs cannot record the old code's returns under the new code's hash."""
         if self._fn is not None:
             depends_on, ignore = self._hash_opts
-            self._identity = strategy_identity(self._fn, depends_on, ignore)
+            self._identity = strategy_identity(self._fn, depends_on, ignore, source_cache=self._source_cache)
+            self._identity_diag = dg.uncaptured_globals(self._identity.uncaptured)
 
     # -- identity (public, read-only) ------------------------------------------------
     @property
     def code_hash(self) -> str | None:
         """Identity of the registered strategy (``v1-...``), or None before ``@study.strategy``."""
+        self._refresh_identity()
         return None if self._identity is None else self._identity.code_id
 
     @property
@@ -183,6 +192,7 @@ class Study:
     @property
     def strategy_source(self) -> str | None:
         """Normalized source of the registered strategy (and the helpers it calls), or None."""
+        self._refresh_identity()
         return None if self._identity is None else self._identity.source
 
     def trial_key(self, params: dict) -> TrialKey:
@@ -196,6 +206,7 @@ class Study:
             raise StrategyNotRegisteredError("register a strategy with @study.strategy first")
         if self._data_hash is None:
             raise MissingDataError("Study needs data=... to compute a trial's identity")
+        self._refresh_identity()
         return trial_key(self._identity.code_id, self._data_hash, params)
 
     # -- ledger ----------------------------------------------------------------
@@ -276,7 +287,7 @@ class Study:
                                "reopen with Study.open(name, data=...)")
         self._refresh_identity()
         t = self.ledger.trials()
-        cached = t[(t["code_hash"] == self.code_hash) & (t["data_hash"] == self._data_hash)
+        cached = t[(t["code_hash"] == self._identity.code_id) & (t["data_hash"] == self._data_hash)
                    & (t["status"] == "ok")]
         if cached.empty:
             raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
@@ -329,7 +340,7 @@ class Study:
         if backend == "ray" and timeout is not None:
             raise UsageError("timeout is only supported by the 'local' backend")
         self._refresh_identity()
-        ch, dh = self.code_hash, self._data_hash
+        ch, dh = self._identity.code_id, self._data_hash
         configs = expand_grid(grid)
         tkeys = [trial_key(ch, dh, p) for p in configs]  # once per config
         self.ledger.add_code_version(ch, self._identity.source)

@@ -1,5 +1,5 @@
 # ruff: noqa: B006, F821, F841, RUF013, PLR0133, UP037, UP028, TRY203, RUF100, E731, E501
-"""The code-hash corpus: 65 functions covering the constructs that made ``ast.dump`` and bytecode
+"""The code-hash corpus: 74 functions on 3.13 (the original 65 plus wrapper, class and global cases) covering the constructs that made ``ast.dump`` and bytecode
 differ across Python versions (moved from benchmarks/code_hash_cross_python.py).
 
 Editing ANY function below, including whitespace, changes its pinned digest in
@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 import tempfile
 from functools import cache, wraps
+
+import numpy as np
 
 GLOBAL_THRESHOLD = 0.5
 LOOKBACK = 20
@@ -408,6 +410,37 @@ def calls_cached_helper(df, n=3):
     return cached_helper(n)
 
 
+WEIGHTS = np.array([1.0, 2.0, 3.0])
+
+
+class Scaler:
+    k = 3
+
+    def apply(self, x):
+        return x * self.k
+
+
+def uses_project_class(df, n=3):
+    return Scaler().apply(n)
+
+
+def uses_global_array(df, n=3):
+    return WEIGHTS * n
+
+
+def make_wrapped_cost(bps):
+    def cost(f):
+        @wraps(f)
+        def wrapper(*a, **k):
+            return f(*a, **k) - bps / 1e4
+        return wrapper
+
+    @cost
+    def strat(df, n=3):
+        return n
+    return strat
+
+
 CORPUS_FUNCS = [
     plain_sma, plain_docstring, plain_returns_tuple, plain_if_else, plain_loop, plain_try,
     plain_with, plain_assert_del, plain_numbers, plain_strings, plain_ops, plain_subscripts,
@@ -421,6 +454,7 @@ CORPUS_FUNCS = [
     chained_compare_in, class_in_body_dataclass_like, plain_dedent_nested, long_signature,
     global_and_builtin, await_free_comprehension_in_default,
     nested_swap_a, nested_swap_b, shadows_globals, global_in_nested, calls_cached_helper,
+    uses_project_class, uses_global_array,
 ]
 
 
@@ -429,6 +463,8 @@ def _corpus():
     items["closure_window_5"] = make_closure(5)
     items["closure_window_9"] = make_closure(9)
     items["closure_func_cell"] = make_closure_func_cell(helper)
+    items["wrapped_cost_1"] = make_wrapped_cost(1)
+    items["wrapped_cost_50"] = make_wrapped_cost(50)
     items["closure_loop_default"] = make_closure_default_in_loop()
     # Multi-line expression: the lambda's source fragment does not parse, so it is hashed as
     # whitespace-collapsed text.

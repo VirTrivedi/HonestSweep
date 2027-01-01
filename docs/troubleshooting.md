@@ -200,7 +200,8 @@ N is the number of distinct (code hash, parameters) pairs ever run, failures inc
     growth: 4 ledger rows, 4 distinct trials, 0 failed, 2 code version(s)
     ```
 
-  Comments, docstrings, whitespace, decorators and the function name do not count.
+  Comments, docstrings, whitespace, the text of decorators on the strategy and the function name
+  do not count (a decorator's own code and the values it closes over do).
 - **You added parameter values.** Each new combination is a new trial. Old ones stay cached.
 - **You edited a helper the strategy calls** (or one listed in `depends_on`), a module-level
   constant it reads, or a closure variable or default argument.
@@ -241,8 +242,10 @@ changed behaviour. Ledgers written by honestsweep before 0.3.0 use an older hash
 The opposite problem: nothing reruns after you edit something the hash does not see. Simple
 module-level constants the strategy reads (numbers, strings, tuples) and the helper functions it
 calls **are** hashed: editing `SCALE = 1` to `SCALE = 5` is a new code version and reruns the
-grid. What is not hashed is any other global: a list or dict (mutable state), a DataFrame, a model,
-a class, a module, and anything read from files or the environment. Editing those leaves the
+grid, and so does a global array, Series or DataFrame. What is not hashed is any other global: a
+list, dict or set (mutable state), an object, a `functools.partial`, an enum member, a module
+attribute such as `config.WINDOW`, and anything read from files or the environment. The strategy's
+`Honest.diagnostics` then carries an `identity.uncaptured_global` caution naming them. Editing those leaves the
 cache untouched:
 
 ```text

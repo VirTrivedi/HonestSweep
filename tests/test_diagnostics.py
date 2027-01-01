@@ -51,6 +51,7 @@ BUILDERS = {
     "pbo.high": lambda: dg.pbo_high(0.7),
     "n.few_trials": lambda: dg.few_trials(5),
     "n.external": lambda: dg.external_trials(7),
+    "identity.uncaptured_global": lambda: dg.uncaptured_globals(["CFG", "WEIGHTS"]),
 }
 
 

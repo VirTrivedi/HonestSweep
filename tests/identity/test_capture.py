@@ -192,14 +192,16 @@ def test_unrelated_global_objects_are_not_captured_and_do_not_error():
     assert a == code_id(uses_lock)  # a Lock global is simply not part of the identity
 
 
-def test_global_dataframe_is_not_captured(monkeypatch):
+def test_global_dataframe_is_hashed_by_content_like_a_closure(monkeypatch):
     def f(d):
         return d * GLOBAL_DF  # noqa: F821
 
     monkeypatch.setitem(f.__globals__, "GLOBAL_DF", pd.Series([1.0]))
     a = code_id(f)
+    monkeypatch.setitem(f.__globals__, "GLOBAL_DF", pd.Series([1.0]))
+    assert code_id(f) == a
     monkeypatch.setitem(f.__globals__, "GLOBAL_DF", pd.Series([2.0]))
-    assert code_id(f) == a  # documented limit: pass it as a param or capture it in a closure
+    assert code_id(f) != a
 
 
 def test_local_variable_shadowing_a_global_is_not_captured(monkeypatch):

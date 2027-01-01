@@ -8,6 +8,11 @@ Accepted: None, bool, int, float, str, bytes; numpy scalars and arrays; list/tup
 JSON array, so ``(1, 2)`` and ``[1, 2]`` are the same trial); dict with str keys; set/frozenset
 (sorted); pathlib paths; Enum members; date/datetime/Timestamp; Decimal; dataclass instances.
 ``1`` and ``1.0`` are different trials; so are ``1`` and ``True``.
+
+Special values are tagged objects with a ``$`` key (``{"$f": "nan"}``, ``{"$set": [...]}``). A user
+dict with a ``$`` key is wrapped as ``{"$dict": {...}}`` so it can never collide with a tag. A
+project-defined enum or dataclass is named by its qualified name without its module (so running a
+script as ``__main__`` or importing it gives the same key); library types keep their module.
 """
 from __future__ import annotations
 
@@ -24,6 +29,7 @@ from typing import NoReturn
 import numpy as np
 
 from ..errors import UnstableParamError
+from ._library import stable_type_name
 
 _MAX_DEPTH = 32
 
@@ -52,8 +58,7 @@ def _canon(v, path: str, depth: int):
     if v is None or isinstance(v, str):
         return None if v is None else str(v)
     if isinstance(v, enum.Enum):  # before int/str: IntEnum and StrEnum are also ints/strs
-        t = type(v)
-        return {"$enum": f"{t.__module__}.{t.__qualname__}.{v.name}"}
+        return {"$enum": f"{stable_type_name(type(v))}.{v.name}"}
     if isinstance(v, (bool, np.bool_)):
         return bool(v)
     if isinstance(v, (int, np.integer)):
@@ -79,7 +84,9 @@ def _canon(v, path: str, depth: int):
             if not isinstance(k, str):
                 _fail(f"{path}[{k!r}]", k, " used as a dict key (keys must be str)")
             out[k] = _canon(x, f"{path}[{k!r}]", depth + 1)
-        return out
+        # "$"-keys are reserved for the tagged encodings below: a user dict that has one is wrapped,
+        # so {"$f": "nan"} can never be mistaken for a NaN (nor {"$set": ...} for a set, ...)
+        return {"$dict": out} if any(k.startswith("$") for k in out) else out
     if isinstance(v, (set, frozenset)):
         items = [_canon(x, f"{path}{{...}}", depth + 1) for x in v]
         return {"$set": sorted(items, key=_dumps)}
@@ -95,7 +102,7 @@ def _canon(v, path: str, depth: int):
         return {"$decimal": str(v)}
     if dataclasses.is_dataclass(v) and not isinstance(v, type):
         dc = type(v)
-        return {"$dataclass": f"{dc.__module__}.{dc.__qualname__}",
+        return {"$dataclass": stable_type_name(dc),
                 "fields": {f.name: _canon(getattr(v, f.name), f"{path}.{f.name}", depth + 1)
                            for f in dataclasses.fields(v)}}
     _fail(path, v)

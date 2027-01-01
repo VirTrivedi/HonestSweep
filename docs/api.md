@@ -23,8 +23,10 @@ Decorator (or plain call) that registers the strategy `fn(data, **params) -> pd.
 computes its code hash at once. The hash covers the normalized source, closure variables, default
 arguments, the functions the strategy calls (recursively) and the simple module-level constants it
 reads. `depends_on` is a list of extra functions, for ones reached dynamically (a registry,
-`getattr`). `ignore_captures` is a list of closure or default names left out of the hash (a logger,
-a lock). Raises `StrategySourceError` if the source cannot be read and `UnstableCaptureError` if a
+`getattr`). `ignore_captures` is a list of the strategy's own closure, default or global names left out of
+the hash (a logger, a lock); a name that matches none is an `IdentityError`. Decorator layers
+(`functools.wraps` wrappers) and project classes are hashed too; see
+[concepts](concepts.md#decorators-classes-and-module-level-values). Raises `StrategySourceError` if the source cannot be read and `UnstableCaptureError` if a
 captured value has no stable hash (see [`honestsweep.identity`](#honestsweepidentity)). Returns
 the function unchanged.
 
@@ -129,7 +131,7 @@ Pure functions, no I/O. Every id is prefixed `v1-`.
 | `HASH_SCHEME`, `PREFIX` | the scheme number (1) and the `"v1-"` prefix of every id |
 | `canonical_params(params) -> str` | canonical JSON of a params dict (algorithm p1); raises `UnstableParamError` for a value with no stable form. Used by the cache key and by grid de-duplication |
 | `code_id(fn, depends_on=None, ignore_captures=())` | the `code_hash` of a function (algorithm c1) |
-| `strategy_identity(fn, depends_on=None, ignore_captures=())` | a `StrategyIdentity` with `.code_id` and the normalized `.source` |
+| `strategy_identity(fn, depends_on=None, ignore_captures=(), *, source_cache=None)` | a `StrategyIdentity` with `.code_id`, the normalized `.source` and `.uncaptured` (globals read but not hashed). Pass the same `source_cache` dict on later calls to keep the source read the first time |
 | `data_id(data)` | the `data_hash` of a DataFrame, Series, array or dict/list of them (algorithm d1); `"v1-none"` for `None`; raises `IdentityError` for an unsupported type |
 | `cache_key(code_id, data_id, params)` | the cache key of one trial; `params` is a dict or its canonical text |
 | `trial_key(code_id, data_id, params) -> TrialKey` | `TrialKey(scheme, code_id, data_id, params_json, cache_key)` |
@@ -205,6 +207,7 @@ warning never changes a statistic or the verdict.
 | `pbo.high` | caution | probability of backtest overfitting above 0.5 | `pbo`, `threshold` |
 | `n.few_trials` | caution | fewer than 20 successful trials, statistics are rough | `n_ok` |
 | `n.external` | info | external trials count toward raw N only | `n` |
+| `identity.uncaptured_global` | caution | the strategy reads module-level names that are not part of its `code_hash` (lists, dicts, sets, objects, partials, project modules): changing them does not make a new trial | `names` |
 
 | Name | Meaning |
 |---|---|
@@ -213,7 +216,7 @@ warning never changes a statistic or the verdict.
 | `Channel` | collects diagnostics; `emit(d, once=..., scope=..., context=..., stacklevel=2)` also raises a `UserWarning` for a `warning`-severity one, `collect(d)` only records it |
 | `render_warning(d, context="")`, `render_cli(d)` | the Python-warning text and the `honestsweep show` line |
 | `reset_seen()` | forget which once-per-process warnings were already shown |
-| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials` | the builders: the one place each code's message is written |
+| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals` | the builders: the one place each code's message is written |
 
 ## `honestsweep.stats`
 

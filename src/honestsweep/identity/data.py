@@ -9,7 +9,8 @@ Each column (and the index) becomes a type tag plus little-endian bytes, fed to 
   (pandas 2) and a ``str`` column (pandas 3) of the same text agree
 - categoricals -> the categories then the integer codes
 
-Column names, index names and the column order are part of the hash. Anything else raises
+Column names, the columns' own name, index names, an index's frequency, whether a categorical is
+ordered, and the column order are part of the hash. Anything else raises
 :class:`~honestsweep.errors.IdentityError` rather than falling back to ``repr``.
 """
 from __future__ import annotations
@@ -130,7 +131,7 @@ def _encode(h, values, what: str) -> None:
     header = lambda t, extra="": h.update(f"|{t}{extra}:{n}|".encode())
 
     if isinstance(dtype, pd.CategoricalDtype):
-        header("cat")
+        header("cat", "-ordered" if dtype.ordered else "")
         cats = list(values.categories) if hasattr(values, "categories") else list(values.cat.categories)
         h.update(b"".join(_element(c) for c in cats))
         codes = np.asarray(values.codes if hasattr(values, "codes") else values.cat.codes, dtype="<i8")
@@ -186,6 +187,7 @@ def _encode(h, values, what: str) -> None:
 def _update_frame(h, df: pd.DataFrame) -> None:
     h.update(b"frame")
     h.update(json.dumps({"columns": [_name(c) for c in df.columns],
+                         "columns_names": [_name(n) for n in df.columns.names],
                          "index_names": [_name(n) for n in df.index.names]},
                         sort_keys=True, separators=(",", ":")).encode())
     _update_index(h, df.index)
@@ -193,8 +195,20 @@ def _update_frame(h, df: pd.DataFrame) -> None:
         _encode(h, df.iloc[:, i], f"column {df.columns[i]!r}")
 
 
+def _freq_text(idx) -> str:
+    """The frequency of a DatetimeIndex/TimedeltaIndex as text that does not depend on the pandas
+    version (alias strings changed: "M" became "ME"): offset class, multiple and simple options."""
+    freq = getattr(idx, "freq", None) if isinstance(idx, (pd.DatetimeIndex, pd.TimedeltaIndex)) else None
+    if freq is None:
+        return "none"
+    opts = {k: v for k, v in sorted(getattr(freq, "kwds", {}).items())
+            if v is None or isinstance(v, (bool, int, float, str))}
+    return f"{type(freq).__name__}:{freq.n}:{json.dumps(opts)}"
+
+
 def _update_index(h, idx) -> None:
     h.update(b"|index|")
+    h.update(f"freq={_freq_text(idx)}|".encode())
     if isinstance(idx, pd.MultiIndex):
         for lvl in range(idx.nlevels):
             _encode(h, idx.get_level_values(lvl), f"index level {lvl}")

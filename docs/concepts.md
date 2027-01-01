@@ -42,7 +42,7 @@ import numpy as np
 import pandas as pd
 
 from honestsweep import Study
-from honestsweep.identity import cache_key, canonical_params, code_id, data_id
+from honestsweep.identity import cache_key, canonical_params, code_id, data_id, strategy_identity
 
 rng = np.random.default_rng(0)
 idx = pd.bdate_range("2020-01-01", periods=500)
@@ -74,7 +74,8 @@ bytecode, so the same source gives the same hash on Python 3.11, 3.12, 3.13 and 
 
 ### Normalized away: these do not change it
 
-Comments, docstrings, whitespace and layout, decorators, and the function's own name.
+Comments, docstrings, whitespace and layout, the function's own name, and the decorator *text* on
+the strategy (the decorator's own code and the values it closes over are hashed: see below).
 
 <!-- runnable -->
 ```python
@@ -211,7 +212,9 @@ excluded by name: True
 
 The error message lists the fixes: pass the value as a grid parameter, build it inside the
 strategy, capture plain data instead, or, when the object cannot change the output (a logger, a
-lock), exclude it with `@study.strategy(ignore_captures=["name"])`.
+lock), exclude it with `@study.strategy(ignore_captures=["name"])`. The list covers the strategy
+function's own closure variables, defaults and globals only (not those of helpers it calls), and a
+name that matches none of them is an error, so a typo cannot silently leave something hashed.
 
 ### Helpers and constants the strategy reads are hashed
 
@@ -265,7 +268,7 @@ edit one level down: False
 
 What is *not* reachable by name is not seen: a function looked up in a registry, by `getattr`,
 imported dynamically, or reached through an imported module (`signals.compute(d)` records only the
-module name, so edits inside `compute` are invisible; classes are likewise recorded by name). List
+module name, so edits inside `compute` are invisible). List
 those functions in `depends_on`; their source is then folded in (the order of the
 list matters).
 
@@ -292,12 +295,26 @@ registry edited, not listed: True
 registry edited, listed in depends_on: False
 ```
 
-### Module-level constants: simple ones are captured
+### Decorators, classes and module-level values
+
+A decorated strategy is hashed layer by layer: the wrapper a decorator returns (written with
+`functools.wraps` or not) contributes its own source and the values it closes over, so `@cost(1)`
+and `@cost(50)` are different trials even though the strategy's text is identical. Only
+`functools.lru_cache`/`cache` wrappers are ignored.
+
+A **project class** the strategy uses (defined in your code, not in the standard library or a
+package) is hashed by the normalized source of its body and methods and of its project base
+classes, and is named without its module: the same script run as `__main__` or imported, or moved
+to another file, keeps its hash. Library classes are recorded by name.
 
 A global the strategy reads is hashed when it is a simple constant (a number, string, bytes,
-bool, `None`, or a tuple of those). Other globals are **not** captured: lists and dicts (mutable
-state: a counter or cache inside one would otherwise re-key the strategy on every run), DataFrames,
-models, classes and modules. Pass what matters as a grid parameter, a default argument or a
+bool, `None`, or a tuple of those) or an array, Series or DataFrame (by content, as in a closure).
+Other globals are **not** captured: lists, dicts and sets (mutable state: a counter or cache inside
+one would otherwise re-key the strategy on every run), objects, `functools.partial`, enum members,
+paths, and attributes of a module (`import config; config.WINDOW` records only the module name).
+honestsweep lists the names it read but did not capture in an `identity.uncaptured_global`
+diagnostic (`Honest.diagnostics`, the report, `honestsweep show`), and in
+`StrategyIdentity.uncaptured`. Pass what matters as a grid parameter, a default argument or a
 closure variable.
 
 <!-- runnable -->
@@ -307,25 +324,41 @@ BIG = pd.Series([1.0])
 
 
 def reads_global(data, k):
-    return data["ret"].rolling(k).mean().shift(1).fillna(0) * SCALE * BIG.iloc[0]
+    return data["ret"].rolling(k).mean().shift(1).fillna(0) * SCALE * BIG.iloc[0] * OPTIONS["w"]
 
 
+OPTIONS = {"w": 1}
 g1 = code_id(reads_global)
 SCALE = 2
 g2 = code_id(reads_global)
 print("global SCALE 1 -> 2:", g2 == g1)
 BIG = pd.Series([5.0])
-print("global Series changed:", code_id(reads_global) == g2)
+g3 = code_id(reads_global)
+print("global Series changed:", g3 == g2)
+OPTIONS["w"] = 7
+print("global dict changed:", code_id(reads_global) == g3)
+print("reported as uncaptured:", strategy_identity(reads_global).uncaptured)
 ```
 
 <!-- output -->
 ```text
 global SCALE 1 -> 2: False
-global Series changed: True
+global Series changed: False
+global dict changed: True
+reported as uncaptured: ('OPTIONS',)
 ```
 
-The second line is a blind spot (`True` means "treated as the same code"). See
-[what this does not detect](#what-this-does-not-detect).
+The third line is a blind spot (`True` means "treated as the same code"), which is why the name is
+reported. See [what this does not detect](#what-this-does-not-detect).
+
+### The source is read once
+
+honestsweep reads each function's source the first time it hashes it and keeps that text for the
+life of the process (the `Study`), re-reading only the values the function captures. Editing the
+`.py` file while a session is running therefore cannot record the old code's returns under the new
+code's hash: restart the process (or re-register the strategy in a new `Study`) to pick up an edit.
+`Study.code_hash` and `Study.trial_key` use the same rule as `run()`, so they agree with what is
+recorded.
 
 ### Source that cannot be read
 

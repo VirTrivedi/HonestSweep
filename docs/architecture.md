@@ -18,7 +18,8 @@ repository root.
 | `src/honestsweep/identity/__init__.py` | Hash scheme v1: pure functions with no I/O that decide "the same trial". Re-exports the public names (`HASH_SCHEME`, `canonical_params`, `code_id`, `data_id`, `cache_key`, `trial_identity`, `TrialKey`, `StrategyIdentity`). |
 | `src/honestsweep/identity/scheme.py` | `HASH_SCHEME`, the `v1-` prefix and id lengths. Any algorithm change must bump it. |
 | `src/honestsweep/identity/params.py` | `canonical_params` (algorithm p1): canonical JSON, one function for cache keys and grid de-duplication, no `repr` fallback. |
-| `src/honestsweep/identity/code.py` | `code_id`, `strategy_identity` (algorithm c1): canonical AST walk plus captured values, helper functions and constants. |
+| `src/honestsweep/identity/code.py` | `code_id`, `strategy_identity` (algorithm c1): canonical AST walk plus captured values, helper functions, decorator layers, project classes and global constants and data. |
+| `src/honestsweep/identity/_library.py` | What counts as library code (standard library, site-packages) versus project code; project types are named without their module. |
 | `src/honestsweep/identity/data.py` | `data_id` (algorithm d1): canonical column-wise bytes, independent of the pandas version and datetime unit. |
 | `src/honestsweep/identity/keys.py` | `cache_key`, `trial_key`, `trial_identity`, `TrialKey`. |
 | `src/honestsweep/ledger.py` | `Ledger`: SQLite database plus one Parquet file of returns per trial; schema and migrations. |

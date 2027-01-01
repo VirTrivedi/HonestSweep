@@ -23,6 +23,7 @@ dsr.effective_diagnostic info    effective-N DSR passes while raw-N does not (di
 pbo.high                 caution probability of backtest overfitting above 0.5
 n.few_trials             caution fewer than 20 ok trials
 n.external               info    external trials count toward raw N only
+identity.uncaptured_global caution the strategy reads globals that are not part of its code_hash
 ======================== ======= =========================================================
 """
 from __future__ import annotations
@@ -49,6 +50,7 @@ __all__ = [
     "render_warning",
     "reset_seen",
     "stats_undefined",
+    "uncaptured_globals",
 ]
 
 # code -> (severity, hint appended to the Python-warning text only)
@@ -63,6 +65,7 @@ CODES: dict[str, tuple[str, str | None]] = {
     "pbo.high": ("caution", None),
     "n.few_trials": ("caution", None),
     "n.external": ("info", None),
+    "identity.uncaptured_global": ("caution", None),
 }
 
 _SEEN: set = set()  # process-wide dedupe for warnings about things that do not change within a run
@@ -210,3 +213,16 @@ def few_trials(n_ok: int) -> Diagnostic:
 def external_trials(n: int) -> Diagnostic:
     return _make("n.external", f"{n} external trials count toward raw N only; effective N is "
                  "estimated from locally recorded trials", n=n)
+
+
+def uncaptured_globals(names: Iterable[str]) -> Diagnostic | None:
+    names = sorted(names)
+    if not names:
+        return None
+    return _make("identity.uncaptured_global",
+                 f"the strategy reads module-level {', '.join(repr(n) for n in names)} that "
+                 f"{'is' if len(names) == 1 else 'are'} not part of its code_hash (only numbers, strings, "
+                 "tuples, arrays and DataFrames are): changing them does not make a new trial. Pass them "
+                 "as params, capture them in a closure, or list the function that uses them in depends_on; "
+                 "silence this with ignore_captures if they cannot change the result",
+                 names=names)
