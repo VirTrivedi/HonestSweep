@@ -12,7 +12,8 @@ import pytest
 
 from honestsweep.cli import main
 from honestsweep.ledger import Ledger
-from tests.test_qa_report_cli import cli, populate
+from tests.helpers.cli import cli
+from tests.test_qa_report_cli import populate
 
 
 def _row(i, params, status="ok", **kw):
