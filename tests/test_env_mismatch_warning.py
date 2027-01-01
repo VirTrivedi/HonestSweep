@@ -1,10 +1,8 @@
 """Warn when a ledger is reopened under a different Python minor / pandas major."""
 from __future__ import annotations
 
-import shutil
 import sys
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -12,11 +10,9 @@ import pytest
 
 import honestsweep as hs
 from honestsweep import diagnostics
-from honestsweep import ledger as ledger_mod
 from honestsweep.cli import main
+from honestsweep.store import env as env_mod
 from tests.helpers import store
-
-FIX = Path(__file__).parent / "fixtures" / "ledger_0_1_0"
 
 
 def _data():
@@ -46,7 +42,7 @@ def _set(root, key, value):
 
 def test_first_run_records_environment(tmp_path):
     s = _run(tmp_path / "s")
-    for k, v in ledger_mod.current_env().items():
+    for k, v in env_mod.current_env().items():
         assert store.meta(s, k) == v
     assert store.meta(s, "env_python") == f"{sys.version_info.major}.{sys.version_info.minor}"
     assert store.meta(s, "env_honestsweep") == hs.__version__
@@ -134,28 +130,13 @@ def test_reset_clears_baseline(tmp_path):
     s.reset(confirm=True)
     assert store.meta(s, "env_python") is None
     store.record_env(s)  # now empty: a fresh baseline is recorded
-    assert store.meta(s, "env_python") == ledger_mod.current_env()["env_python"]
+    assert store.meta(s, "env_python") == env_mod.current_env()["env_python"]
 
 
 def test_no_baseline_recorded_for_existing_history(tmp_path):
     s = _run(tmp_path / "s")
     store.forget_env(s)
     store.record_env(s)  # trials exist: their environment is unknown, so nothing is recorded
-    assert store.meta(s, "env_python") is None
-
-
-def test_legacy_0_1_0_ledger_does_not_warn_and_stays_unrecorded(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    shutil.copytree(FIX / "legacy", home / "legacy")
-    monkeypatch.setenv("HONESTSWEEP_HOME", str(home))
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        s = hs.Study.open("legacy")
-        assert len(s.trials()) > 0
-        assert main(["show", "legacy"]) == 0
-    assert store.meta(s, "env_python") is None
-    assert store.env_warning(s) is None
-    store.record_env(s)
     assert store.meta(s, "env_python") is None
 
 

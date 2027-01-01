@@ -13,7 +13,7 @@ import warnings
 
 import pytest
 
-from honestsweep import ledger as ledger_mod
+from honestsweep import store as ledger_mod
 from tests.helpers.data import make_data as _make_data
 
 
@@ -32,7 +32,7 @@ def _close_ledgers(monkeypatch):
         warnings.simplefilter("ignore")
         for led in opened:
             with contextlib.suppress(AttributeError, sqlite3.Error):
-                led.con.close()  # AttributeError: the ledger failed before it opened a connection
+                led.close()  # AttributeError: the ledger failed before it set itself up
         opened.clear()
         gc.collect()
 

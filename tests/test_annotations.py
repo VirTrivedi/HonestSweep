@@ -23,28 +23,8 @@ def study(tmp_path, data):
     return s
 
 
-def _make_old_ledger(root):
-    """A 0.1.0-style ledger: no external_trials / annotations tables."""
-    from honestsweep import ledger as L
-    root.mkdir(parents=True)
-    (root / "returns").mkdir()
-    store.script(root, L.SCHEMA)
-    store.sql(root, "INSERT INTO trials (study, params, code_hash, cache_key, status) "
-                    "VALUES ('old', '{}', 'c', 'k1', 'failed')")
-
-
 def _open(root):
     return len(hs.Study("old", root=root).trials())
-
-
-def test_old_ledger_migrates_and_keeps_rows(tmp_path):
-    root = tmp_path / "old"
-    _make_old_ledger(root)
-    s = hs.Study.open("old", root=root)
-    assert len(s.trials()) == 1
-    assert s.external_trials().empty and s.annotations().empty
-    s.add_external_trials(3, "notebook")
-    assert store.external_total(s) == 3
 
 
 def test_reopen_is_idempotent(tmp_path, study):
@@ -56,9 +36,11 @@ def test_reopen_is_idempotent(tmp_path, study):
     assert len(s.annotations()) == 1 and len(s.trials()) == 12
 
 
-def test_concurrent_reopen_of_old_ledger(tmp_path):
+def test_concurrent_reopen(tmp_path):
     root = tmp_path / "old"
-    _make_old_ledger(root)
+    s = hs.Study("old", root=root)
+    store.add_row(s, {"study": "old", "params": "{}", "code_hash": "c", "cache_key": "k1", "status": "failed"})
+    s.close()
     with ProcessPoolExecutor(6) as ex:
         assert set(ex.map(_open, [root] * 12)) == {1}
     assert hs.Study.open("old", root=root).external_trials().empty

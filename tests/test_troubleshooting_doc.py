@@ -83,7 +83,7 @@ def test_invalid_study_name():
 
 def test_reset_needs_confirm(tmp_path):
     s = _study(tmp_path)
-    _raises(ValueError, "reset() wipes the study history; pass confirm=True", s.reset)
+    _raises(ValueError, "reset() moves the study history aside; pass confirm=True", s.reset)
 
 
 def test_unreadable_source(tmp_path):

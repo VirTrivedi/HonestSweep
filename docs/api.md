@@ -76,8 +76,11 @@ Record that `n` more trials were run elsewhere; they count toward N in `honest()
 ### `Study.annotate(cache_key_or_params, note, tags=None) -> str`
 Attach a note and optional tags to an existing trial, by `cache_key` or params dict. Stored separately; trial rows are never changed. `Study.annotations()` lists them.
 
-### `Study.reset(confirm=False)`
-Wipes the trial history and the stored strategy sources (`code_versions`). Requires `confirm=True`; logs the event.
+### `Study.reset(confirm=False) -> Path`
+Starts the study over without deleting anything: moves the whole study folder to `<study>.reset-<timestamp>` (next to it) and starts a new, empty one; returns the path of the old folder. Declared external trials, annotations and the event log are carried over; a `study reset` event is logged. Requires `confirm=True`. A handle that was open on the old folder is refused at its next write (`LedgerError`: reset or moved while open); do not reset while other processes use the study.
+
+### `Study.close()`
+Closes the ledger's database connection (safe to call twice). `Study` is also a context manager: `with Study("x", data=data) as study:` closes it on exit. A closed study cannot be used; reopen it with `Study.open`.
 
 ## `honestsweep.results.Results`
 
@@ -156,17 +159,27 @@ Pure functions, no I/O. Every id is prefixed `v1-`.
 | `trial_identity(fn, data, params, *, depends_on=None, ignore_captures=())` | all of the above from scratch, for tooling and tests |
 | `canonical_value(value)` | canonical JSON of one value |
 
-## `honestsweep.ledger`
+## `honestsweep.store`
 
-Mostly internal; these names are public because they appear in errors and behaviour you can observe.
+The storage layer. `Study`, `Results`, the Optuna adapter and the CLI use it only through the `Store`
+protocol (no SQL, no file paths); `Study.ledger` is the open store. One implementation ships,
+`SqliteParquetStore`, also importable as `Ledger`: see [the ledger format](ledger-format.md).
 
 | Name | Meaning |
 |---|---|
-| `LedgerError` | `RuntimeError` subclass (also a `HonestSweepError`, see [`honestsweep.errors`](#honestsweeperrors)) raised when the ledger on disk lost history it should have (an empty `trials` table next to `returns/*.parquet` files) or cannot be used (a read-only open refused because a non-empty `-wal` file exists). Import it from `honestsweep.ledger` |
+| `Store` | the protocol: what a storage backend must provide |
+| `Ledger(root)` | opens (or creates) the study folder `root`. Refuses a folder that is not format 1 (`LedgerVersionError`, `LedgerCorruptError`), waits at most 60 s for a lock (`LedgerBusyError`), and raises `LedgerLostHistoryError` for returns files without rows |
+| `Ledger.close()`, `Ledger.closed` | close the connection (safe twice); the context-manager form `with Ledger(root) as led:` closes it too |
 | `Ledger.readonly` | `True` when the study folder or database is not writable; the ledger is then opened for reading only (SQLite `immutable=1`) and writing raises `LedgerReadOnlyError` (a `PermissionError`) |
-| `Ledger.returns_file_ok(cache_key, n_obs)` | `True` if the Parquet file for `cache_key` exists, has a `returns` column and as many rows as the ledger records; a failing file is re-run by `Study.run` rather than treated as cached |
+| `Ledger.diagnostics` | `Diagnostic`s found at open; today `store.network_fs` |
+| `Ledger.add(row, returns=None, replace=False)` | records one trial (the Parquet file first, then the row); keeps one `ok` row per `cache_key` unless `replace=True` (used by `force=True`; the latest `ok` row wins). Rows are never updated or deleted |
+| `Ledger.has_ok(cache_key)`, `Ledger.has_ok_many(cache_keys)` | cache hits: an `ok` row whose returns file passes `returns_file_ok`; the second does one query for many keys |
+| `Ledger.returns_file_ok(cache_key, n_obs, sha256=None)` | `True` if the Parquet file for `cache_key` exists, has a `returns` column and as many rows as the ledger records; a failing file is re-run by `Study.run` rather than treated as a hit |
+| `Ledger.load_returns(cache_key)` | the returns of a trial, checked against the SHA-256 and row count its row recorded (`LedgerCorruptError` if the file changed) |
+| `Ledger.verify()` | an `IntegrityReport` (`.ok`, `.checked`, `.problems`, `.orphans`): every trial's newest `ok` row against its returns file |
+| `Ledger.count_trials(external=False)`, `Ledger.count_rows()` | N (distinct `(code_hash, params)`, plus external trials if asked) and the number of rows |
 | `Ledger.add_code_version(code_hash, source)`, `Ledger.code_versions()` | record (once per `code_hash`) and list the normalized strategy source kept in the `code_versions` table |
-| `Ledger.add(row, returns=None, replace=False)` | records one trial; keeps one `ok` row per `cache_key` unless `replace=True` (used by `force=True`, the latest `ok` row wins) |
+| `Ledger.reset()` | what `Study.reset(confirm=True)` calls: moves the study folder aside; returns the folder the old history was moved to (`<study>.reset-<timestamp>`) |
 
 ## `honestsweep.errors`
 
@@ -190,9 +203,11 @@ working; catch the honestsweep class, the builtin base will be dropped.
 | `UnstableParamError` | `IdentityError` | a param value with no stable canonical form (an arbitrary object, a function, a DataFrame), named by path and type | 1 |
 | `UnstableCaptureError` | `IdentityError` | a closure variable or default argument of the strategy that has no stable hash | 1 |
 | `LedgerError` | `RuntimeError` | base of the ledger errors | 1 |
-| `LedgerLostHistoryError` | `LedgerError` | `returns/*.parquet` files exist but the ledger has no rows | 1 |
+| `LedgerLostHistoryError` | `LedgerError` | the ledger has no rows although `manifest.json` says the study recorded trials | 1 |
+| `LedgerVersionError` | `LedgerError` | the ledger is a newer format than this honestsweep reads, or a pre-0.3.0 ledger (`PRAGMA user_version` 0), which is refused, not migrated | 1 |
+| `LedgerBusyError` | `LedgerError` | another process held the ledger's write lock for longer than 30 s (60 s when opening) | 1 |
 | `LedgerReadOnlyError` | `LedgerError`, `PermissionError` | writing to read-only storage, or a read-only open with an unmerged `-wal` file | 1 |
-| `LedgerCorruptError` | `LedgerError`, `ValueError` | an unusable cache_key, or a corrupt `periods_per_year` in the meta table | 1 |
+| `LedgerCorruptError` | `LedgerError`, `ValueError` | an unusable cache_key, a corrupt `periods_per_year`, a missing `manifest.json` or table, a file that is not a SQLite database, or a returns file that no longer matches its recorded checksum or length | 1 |
 | `ExecutionError` | | base of the backend errors | 1 |
 | `WorkerPoolError` | `ExecutionError`, `RuntimeError` | the worker pool died or could not start | 1 |
 | `BackendUnavailableError` | `ExecutionError`, `ImportError` | the `ray` backend or the Optuna adapter without its package installed | 1 |
@@ -226,6 +241,7 @@ warning never changes a statistic or the verdict.
 | `n.few_trials` | caution | fewer than 20 successful trials, statistics are rough | `n_ok` |
 | `n.external` | info | external trials count toward raw N only | `n` |
 | `identity.uncaptured_global` | caution | the strategy reads module-level names that are not part of its `code_hash` (lists, dicts, sets, objects, project modules): changing them does not make a new trial | `names` |
+| `store.network_fs` | warning | the study folder is on a network filesystem: the ledger uses a rollback journal and is for one machine at a time | `fs_type`, `path` |
 | `identity.capture_drift` | warning | the strategy changed something it captures while a run executed (a memoize cache, a counter). The run's trials are recorded and returned, under the identity taken before the run; the next `run()` would see a different identity and rerun everything. The message names the variable and gives the exact `ignore_captures=[...]` | `names`, `ignore_captures` |
 
 | Name | Meaning |
@@ -235,7 +251,7 @@ warning never changes a statistic or the verdict.
 | `Channel` | collects diagnostics; `emit(d, once=..., scope=..., context=..., stacklevel=2)` also raises a `UserWarning` for a `warning`-severity one, `collect(d)` only records it |
 | `render_warning(d, context="")`, `render_cli(d)` | the Python-warning text and the `honestsweep show` line |
 | `reset_seen()` | forget which once-per-process warnings were already shown |
-| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift` | the builders: the one place each code's message is written |
+| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs` | the builders: the one place each code's message is written |
 
 ## `honestsweep.stats`
 

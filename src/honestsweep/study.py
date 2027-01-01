@@ -8,6 +8,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Self
 
 import numpy as np
 import pandas as pd
@@ -37,10 +38,10 @@ from .identity import (
     strategy_identity,
     trial_key,
 )
-from .ledger import Ledger, home
 from .results import Results, check_periods_per_year, periods_per_year_from_meta
 from .stats import moments, sharpe
 from .stats.core import is_constant
+from .store import DB_NAME, Ledger, home
 
 
 def _now() -> str:
@@ -100,6 +101,15 @@ def resolve_ppy(ledger, data):
     return ppy
 
 
+def _failure_kind(err: str | None) -> str:
+    """Why a trial failed, from the backend's error text: a timeout, a dead worker, else the strategy."""
+    if err and err.startswith("timeout after"):
+        return "timeout"
+    if err and err.startswith("worker process died"):
+        return "infra"
+    return "strategy"
+
+
 def _check_name(name: str) -> None:
     if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
         raise UsageError(f"invalid study name {name!r}: must be a plain folder name")
@@ -133,8 +143,8 @@ class Study:
         self.root = Path(root) if root else home() / name
         self.ledger = Ledger(self.root)
         self._diag_seen: set = set()  # warnings already shown for this Study (see diagnostics.Channel)
-        Channel().emit(self.ledger.env_diagnostic(), once=dg._SEEN, scope=str(self.root.resolve()),
-                       context=f"study {name!r}: ")
+        for d in (self.ledger.env_diagnostic(), *self.ledger.diagnostics):
+            Channel().emit(d, once=dg._SEEN, scope=str(self.root.resolve()), context=f"study {name!r}: ")
         self._fn: Callable | None = None
         self._identity: StrategyIdentity | None = None
         self._hash_opts: tuple[list, list] = ([], [])
@@ -149,9 +159,21 @@ class Study:
         if root is None:
             _check_name(name)
         root = Path(root) if root else home() / name
-        if not (root / "ledger.sqlite").exists():
+        if not (root / DB_NAME).exists():
             raise StudyNotFoundError(f"no study {name!r} under {root.parent}")
         return cls(name, data=data, root=root)
+
+    # -- lifecycle -------------------------------------------------------------
+    def close(self) -> None:
+        """Close the ledger's database connection. Safe to call twice. The study cannot be used
+        afterwards (reopen it with ``Study.open``); ``with Study(...) as s:`` closes it for you."""
+        self.ledger.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
 
     # -- strategy registration -------------------------------------------------
     def strategy(self, fn: Callable | None = None, *, depends_on: list[Callable] | None = None,
@@ -334,24 +356,21 @@ class Study:
         """Shortcut for ``study.results().honest(S, seed)``."""
         return self.results().honest(S=S, seed=seed, _depth=1)
 
-    def reset(self, confirm: bool = False) -> None:
+    def reset(self, confirm: bool = False) -> Path:
+        """Start the study over. The whole study folder is moved aside to ``<study>.reset-<timestamp>``
+        (nothing is deleted, so the history stays recoverable) and a new, empty one takes its
+        place; its path is returned. Declared external trials, annotations and the event log are
+        carried over. Do not reset while another process has the study open."""
         if not confirm:
-            raise UsageError("reset() wipes the study history; pass confirm=True")
-        self.ledger.log_event("study reset: history wiped")
-        with self.ledger.con:
-            self.ledger.con.execute("DELETE FROM trials")
-            self.ledger.con.execute("DELETE FROM code_versions")  # the strategy source goes with the history
-        self.ledger.forget_env()  # the next run records a fresh baseline
-        for p in (self.root / "returns").glob("*.parquet"):
-            p.unlink()
-        for p in (self.root / "returns").glob(".*.tmp"):  # leftovers of an interrupted write
-            p.unlink(missing_ok=True)
+            raise UsageError("reset() moves the study history aside; pass confirm=True")
+        return self.ledger.reset()
 
     # -- running ---------------------------------------------------------------
     def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
             force: bool = False, progress: bool | None = None, timeout: float | None = None,
             ray_address: str | None = None, sampler=None, n_trials: int | None = None,
-            _run_id: int | None = None, _refresh: bool = True) -> Results:
+            _run_id: int | None = None, _refresh: bool = True,
+            _optuna_trials: dict[str, int] | None = None) -> Results:
         progress = _resolve_progress(progress)
         resolve_n_jobs(n_jobs)  # reject 0, -2, bool etc. up front, for every backend
         if periods_per_year is not None:
@@ -389,13 +408,9 @@ class Study:
         ppy = periods_per_year if periods_per_year is not None else _infer_ppy(
             self.data.index if hasattr(self.data, "index") else None)
         self.ledger.set_meta("periods_per_year", ppy)
-        todo, cached = [], 0
-        for i, p in enumerate(configs):
-            key = tkeys[i].cache_key
-            if not force and self.ledger.has_ok(key):
-                cached += 1
-            else:
-                todo.append((i, p))
+        hits = set() if force else self.ledger.has_ok_many(k.cache_key for k in tkeys)
+        todo = [(i, p) for i, p in enumerate(configs) if tkeys[i].cache_key not in hits]
+        cached = len(configs) - len(todo)
         failed = done = 0
         run_id = _run_id if _run_id is not None else self.ledger.next_run_id()
         self.ledger.record_env()
@@ -415,10 +430,11 @@ class Study:
                 finished = _now()
                 row = {"study": self.name, "params": tkeys[idx].params_json, "code_hash": ch,
                            "data_hash": dh, "cache_key": key, "started_at": finished, "finished_at": finished,
-                           "duration": dur, "run_id": run_id, "grid_pos": idx, "honestsweep_version": __version__,
+                           "duration": dur, "run_id": run_id, "grid_pos": idx,
+                           "optuna_trial": (_optuna_trials or {}).get(key), "honestsweep_version": __version__,
                            "python_version": platform.python_version(), "hostname": socket.gethostname()}
                 if ret is None:
-                    row.update(status="failed", error=err)
+                    row.update(status="failed", error=err, failure_kind=_failure_kind(err))
                     failed += 1
                     self.ledger.add(row)
                 else:
@@ -432,7 +448,7 @@ class Study:
                     row.update(status="ok", n_obs=len(ret), mean=mu, std=sd, sharpe=sr,
                                skew=skew, kurtosis=kurt)
                     if flat or not np.isfinite(sr):
-                        row.update(status="failed", error="zero or undefined volatility")
+                        row.update(status="failed", error="zero or undefined volatility", failure_kind="undefined_vol")
                         failed += 1
                         self.ledger.add(row)
                     else:

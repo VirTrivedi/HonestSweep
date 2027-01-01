@@ -262,7 +262,7 @@ a short page that says so, shows N (failed trials count) and lists the failures 
 ## CLI
 
 ```bash
-honestsweep ls                                   # studies under $HONESTSWEEP_HOME (or ./.honestsweep), with trial counts
+honestsweep ls                                   # studies under $HONESTSWEEP_HOME (or ./.honestsweep), with trial counts (--all also lists folders moved aside by reset)
 honestsweep show momentum                        # ledger rows, distinct trials, failures, code versions, last 10 rows
 honestsweep show momentum --json                 # the honest() statistics as JSON
 honestsweep export momentum --format csv --out runs/momentum.csv   # every ledger row, failed trials included

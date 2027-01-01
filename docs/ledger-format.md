@@ -3,7 +3,7 @@
 Every study keeps its history in a plain folder: one SQLite file with a row per trial, and one
 Parquet file of per-period returns per successful trial. You can read it with `sqlite3` and
 `pyarrow` or `pandas` without installing honestsweep. This page describes the format as of
-honestsweep 0.3.x (the code on `main`). Ledgers written before 0.3.0 use the old hash format and are not reused by it (see [hash scheme v1](#hash-scheme-v1)).
+honestsweep 0.3.x (the code on `main`), ledger format 1. Ledgers written before 0.3.0 (honestsweep 0.1 and 0.2) cannot be opened by 0.3: they have no format version and use the old hash format. honestsweep refuses them with a clear error and never migrates them (see [format version and manifest](#format-version-and-manifest)).
 
 
 ## Folder layout
@@ -15,11 +15,12 @@ Each study is one folder under it, named after the study:
 ```text
 $HONESTSWEEP_HOME/
   demo/                     <- one study
+    manifest.json           <- format name and version, hash schemes, who created the folder
     ledger.sqlite           <- the trial table, events, meta
     ledger.sqlite-wal       <- SQLite write-ahead log (exists while a connection is open)
     ledger.sqlite-shm       <- SQLite shared-memory index for the WAL
     returns/
-      <cache_key>.parquet   <- one file per successful trial
+      <cache_key>.<sha256[:16]>.parquet   <- one file per successful trial row
 ```
 
 `Study(name, root=...)` can put a study at any path; the layout inside that folder is the same.
@@ -29,13 +30,16 @@ If you copy a ledger while a process is writing, copy the `-wal` and `-shm` file
 database, or use `sqlite3 ledger.sqlite ".backup copy.sqlite"`. A copy of `ledger.sqlite` alone
 can miss recent rows.
 
-**Lost history is detected.** If `ledger.sqlite` has no trial rows but `returns/` holds Parquet
-files, opening the study raises `LedgerError` instead of starting an empty study with N = 0. The
+**Lost history is detected.** `manifest.json` records (`first_write_done`) that the study has committed
+at least one trial. If `ledger.sqlite` then has no trial rows, opening the study raises `LedgerLostHistoryError` (a `LedgerError`) instead of starting an empty study with N = 0. The
 usual causes are a zero-byte or replaced `ledger.sqlite`, a dropped `trials` table, or a `-wal`
 file deleted after a crash (the newest rows lived only in the WAL). Restore the database (with its
-`-wal`) from a backup, or delete `returns/*.parquet` to start over on purpose. `Study.reset()`
-leaves a state that opens fine. One exception avoids a false alarm: `Ledger.add` writes the Parquet before the row, so a second process opening a brand-new study in that gap would see a returns file and no rows. If the newest returns file is under 3 seconds old, the check waits up to 3 seconds for the first row to appear before raising; a file that old with no row is treated as lost history. The check cannot see a *partial* loss: if some rows survive,
-orphan Parquet files are indistinguishable from the harmless ones left by a crash.
+`-wal`) from a backup, or delete `manifest.json` and `returns/*.parquet` to start over on purpose. `Study.reset()`
+leaves a state that opens fine. A process killed during the study's *first* trial, after its returns file
+was written but before its row was committed, leaves a file and no row, and `first_write_done` still false:
+that study opens normally and the file is a harmless orphan (`Ledger.verify()` lists it). The check cannot
+see a *partial* loss: if some rows survive, orphan Parquet files are indistinguishable from the harmless
+ones left by a crash.
 
 **Rows with an unsafe `cache_key` are skipped, not fatal.** A row whose `cache_key` is not a
 short `[A-Za-z0-9_-]` token (possible in a merged or shared ledger) cannot name a returns file.
@@ -49,13 +53,21 @@ counts toward raw N, so the skip can only make the verdict more conservative.
 ```sql
 CREATE TABLE trials (
   trial_id INTEGER PRIMARY KEY AUTOINCREMENT,
-  study TEXT, params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT,
-  status TEXT, error TEXT, n_obs INTEGER, sharpe REAL, mean REAL, std REAL,
-  skew REAL, kurtosis REAL, started_at TEXT, finished_at TEXT, duration REAL,
-  honestsweep_version TEXT, python_version TEXT, hostname TEXT,
-  run_id INTEGER, grid_pos INTEGER, optuna_trial INTEGER
+  study TEXT, params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('ok', 'failed')), error TEXT, n_obs INTEGER,
+  sharpe REAL, mean REAL, std REAL, skew REAL, kurtosis REAL, started_at TEXT, finished_at TEXT,
+  duration REAL, honestsweep_version TEXT, python_version TEXT, hostname TEXT,
+  run_id INTEGER, grid_pos INTEGER, optuna_trial INTEGER,
+  writer_id TEXT NOT NULL, seq INTEGER NOT NULL,
+  failure_kind TEXT CHECK (failure_kind IN ('strategy', 'timeout', 'infra', 'undefined_vol')),
+  returns_sha256 TEXT,
+  UNIQUE (writer_id, seq)
 );
 CREATE INDEX ix_cache ON trials(cache_key);
+CREATE TRIGGER trials_no_update BEFORE UPDATE ON trials
+  BEGIN SELECT RAISE(ABORT, 'trials is append-only'); END;
+CREATE TRIGGER trials_no_delete BEFORE DELETE ON trials
+  BEGIN SELECT RAISE(ABORT, 'trials is append-only'); END;
 CREATE TABLE events (ts TEXT DEFAULT CURRENT_TIMESTAMP, message TEXT);
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 ```
@@ -71,8 +83,8 @@ cid  name                 type     notnull  dflt_value  pk
 2    params               TEXT     0                    0
 3    code_hash            TEXT     0                    0
 4    data_hash            TEXT     0                    0
-5    cache_key            TEXT     0                    0
-6    status               TEXT     0                    0
+5    cache_key            TEXT     1                    0
+6    status               TEXT     1                    0
 7    error                TEXT     0                    0
 8    n_obs                INTEGER  0                    0
 9    sharpe               REAL     0                    0
@@ -89,10 +101,13 @@ cid  name                 type     notnull  dflt_value  pk
 20   run_id               INTEGER  0                    0
 21   grid_pos             INTEGER  0                    0
 22   optuna_trial         INTEGER  0                    0
+23   writer_id            TEXT     1                    0
+24   seq                  INTEGER  1                    0
+25   failure_kind         TEXT     0                    0
+26   returns_sha256       TEXT     0                    0
 ```
 
-There are no `NOT NULL`, `UNIQUE` or foreign-key constraints besides the primary key. Several
-rows can share a `cache_key` (see [guarantees](#what-is-and-is-not-guaranteed)).
+`cache_key`, `status`, `writer_id` and `seq` are `NOT NULL`; `status` is `ok` or `failed`; `(writer_id, seq)` is unique. There are no foreign keys. Several rows can share a `cache_key` (see [guarantees](#what-is-and-is-not-guaranteed)). Triggers abort every `UPDATE` and `DELETE` on `trials`.
 
 ### Table `trials`
 
@@ -101,7 +116,7 @@ failed configuration.
 
 | Column | Type | Meaning |
 | --- | --- | --- |
-| `trial_id` | INTEGER | Primary key, `AUTOINCREMENT`. Strictly increasing, never reused, not even after `reset()`. Row order is insertion order, which for a parallel sweep is completion order. |
+| `trial_id` | INTEGER | Primary key, `AUTOINCREMENT`. Strictly increasing and never reused within a study folder (`reset()` starts a new folder, whose ids begin again at 1). Row order is insertion order, which for a parallel sweep is completion order. |
 | `study` | TEXT | Study name, repeated on every row. |
 | `params` | TEXT | The configuration as canonical JSON (scheme p1, see [hash scheme v1](#hash-scheme-v1)): keys sorted, no spaces, for example `{"hold":5,"lookback":20}`. Numpy scalars are stored as plain numbers, tuples as arrays, and sets, paths, enums, dates and dataclasses as tagged objects such as `{"$set":[1,2]}`. A value with no stable form is refused before the trial runs; nothing is stored as a `repr`. |
 | `code_hash` | TEXT | `v1-` plus 32 hex characters: a SHA-256 of the normalized strategy source (comments, docstrings, whitespace and the function's own name are ignored; the code and captured values of every decorator layer are hashed), its closure values and default arguments, the helper functions and project classes it uses, the simple module-level constants and arrays it reads, plus any `depends_on` functions. Scheme c1. |
@@ -118,12 +133,16 @@ failed configuration.
 | `started_at` | TEXT | ISO 8601 UTC timestamp with offset, such as `2026-12-29T23:27:01.123456+00:00`. Currently equal to `finished_at`: both are set when the parent process receives the result. |
 | `finished_at` | TEXT | Same format. Time the parent recorded the result. |
 | `duration` | REAL | Seconds the trial function took, measured in the worker. This is the real timing. |
-| `honestsweep_version` | TEXT | Package version that wrote the row (renamed from `sweeplab_version`, see [migrations](#column-migration-history)). |
+| `honestsweep_version` | TEXT | Package version that wrote the row. |
 | `python_version` | TEXT | `platform.python_version()` of the parent process. |
 | `hostname` | TEXT | `socket.gethostname()` of the parent process. |
-| `run_id` | INTEGER | Sweep number: each `Study.run` call takes `MAX(run_id) + 1` (1 for an empty table). `NULL` on rows written before this column existed. |
-| `grid_pos` | INTEGER | Position of the configuration in that sweep's expanded grid, so run order does not depend on completion order. Always 0 for trials from the Optuna adapter. `NULL` on old rows. |
-| `optuna_trial` | INTEGER | Optuna's trial number, for rows made through `study.run(space, sampler=..., n_trials=...)`. `NULL` otherwise. Set by an `UPDATE` right after the row is inserted. |
+| `run_id` | INTEGER | Sweep number: each `Study.run` call takes the next number from a counter kept in `meta` (1 for a new study). |
+| `grid_pos` | INTEGER | Position of the configuration in that sweep's expanded grid, so run order does not depend on completion order. Position within the batch for trials from the Optuna adapter. |
+| `optuna_trial` | INTEGER | Optuna's trial number, for rows made through `study.run(space, sampler=..., n_trials=...)`. `NULL` otherwise. Set when the row is inserted. |
+| `writer_id` | TEXT | A random id of the process-level store that wrote the row (one per opened `Ledger`). With `seq` it identifies a row across ledgers, so two ledgers can be merged without renumbering. |
+| `seq` | INTEGER | The row's number among the rows of its `writer_id`: 1, 2, 3 ... (gaps are possible). |
+| `failure_kind` | TEXT | Why a `failed` row failed: `strategy` (the function raised), `timeout`, `infra` (the worker process died) or `undefined_vol` (zero or undefined volatility). `NULL` for `ok` rows. |
+| `returns_sha256` | TEXT | SHA-256 of the row's Parquet file as written. `NULL` on failed rows. Reads and `Ledger.verify()` check it. |
 
 ### Table `events`
 
@@ -134,10 +153,10 @@ A free-text log. `ts` defaults to `CURRENT_TIMESTAMP` (UTC, `YYYY-MM-DD HH:MM:SS
 | `ts` | TEXT | When the event was logged. |
 | `message` | TEXT | Event text. |
 
-Events written today: `study reset: history wiped`, logged by `Study.reset(confirm=True)`; `run N: this ledger was written under a different environment ...`, logged by a run under a changed Python or pandas (see `meta`); and
+Events written today: `study reset: history moved to <folder>`, logged by `Study.reset(confirm=True)` in the new study's log; `run N: this ledger was written under a different environment ...`, logged by a run under a changed Python or pandas (see `meta`); and
 `external trials added: N (reason)`, logged by `Study.add_external_trials`. A ledger that was never reset and had no external trials added has an empty `events` table. Because
-`reset()` empties `trials` but keeps `events`, this table is how you can tell that a history was
-wiped.
+`reset()` carries `events` over to the new study folder, this table is how you can tell that a history was
+moved aside.
 
 ### Table `meta`
 
@@ -170,7 +189,7 @@ and prints a `warning:` line in `honestsweep show`; a run under the mismatch als
 `env_honestsweep` and `env_numpy` are recorded for reference and never compared. A ledger
 created before these keys existed has none of them, and no warning: its history cannot be
 attributed to one environment, and nothing is added to it afterwards. `Study.reset(confirm=True)`
-deletes them, so the next run records a new baseline. The `trials` table also keeps the exact
+starts a new folder, so the next run records a new baseline. The `trials` table also keeps the exact
 `python_version` and `honestsweep_version` of each row. A read-only ledger is never written to.
 See [Python or pandas version changed](troubleshooting.md#python-or-pandas-version-changed).
 
@@ -178,7 +197,7 @@ See [Python or pandas version changed](troubleshooting.md#python-or-pandas-versi
 
 Trials you ran elsewhere and declared with `Study.add_external_trials(n, reason)`. They count
 toward N. The table is append-only: triggers abort every `UPDATE` and `DELETE`, a `CHECK`
-requires `n > 0` and a non-blank `reason`, and `Study.reset()` leaves it alone. (Anyone with
+requires `n > 0` and a non-blank `reason`, and `Study.reset()` copies it into the new study folder. (Anyone with
 write access to the file can still drop the triggers; they guard against accidents, not
 against tampering.)
 
@@ -192,7 +211,7 @@ against tampering.)
 ### Table `annotations`
 
 Notes and tags attached to a trial with `Study.annotate()`. They live apart from `trials`, whose
-rows are never modified. Also append-only (update and delete are aborted by triggers).
+rows are never modified. Also append-only (update and delete are aborted by triggers); `Study.reset()` copies them into the new study folder.
 
 | Column | Type | Meaning |
 | --- | --- | --- |
@@ -221,6 +240,7 @@ ledger whose strategy you want private.
 | --- | --- | --- |
 | `ix_cache` | `trials(cache_key)` | Cache lookups before every sweep (`has_ok`). |
 | `ix_annotations_key` | `annotations(cache_key)` | Looking up the notes of a trial. |
+| `sqlite_autoindex_trials_1` | `trials(writer_id, seq)` | SQLite's index for the `UNIQUE (writer_id, seq)` constraint. |
 
 The ledger also has SQLite's own `sqlite_sequence` table, created by `AUTOINCREMENT`. There is
 no index on `(code_hash, params)`, which is what the trial count is based on, so counting trials
@@ -230,13 +250,11 @@ scans the table. That is fast at the sizes honestsweep is tested at.
 
 | Setting | Value | Where |
 | --- | --- | --- |
-| `journal_mode` | `WAL` | Executed on every open; the mode is stored in the file, so it stays `wal` for any reader. |
+| `journal_mode` | `WAL` | Set when the study is created; the mode is stored in the file, so it stays `wal` for any reader. `delete` (a rollback journal) when the study folder is on a detected network filesystem, see [network filesystems](#network-filesystems). |
 | busy timeout | 30 seconds | `sqlite3.connect(..., timeout=30)`. A per-connection setting, not stored in the file: your own connection starts at 5 seconds in Python's `sqlite3` and 0 in the `sqlite3` shell. |
-| `user_version` | 0 (never set) | There is no schema version number. The schema is detected by looking at `PRAGMA table_info(trials)`. |
+| `user_version` | 1 | The ledger format version, see [format version and manifest](#format-version-and-manifest). |
 
-On open, if the very first setup hits `database is locked` (several processes creating the same
-new study), honestsweep retries up to 50 times with a growing sleep of 0.1 s upward before
-giving up. Each write is its own transaction. Readers do not block writers in WAL mode, so
+Each write is its own `BEGIN IMMEDIATE` transaction. Opening a ledger retries a locked database (several processes creating the same new study) with a growing sleep, for at most 60 seconds in all; a write waits at most 30 seconds for the lock. After that honestsweep raises `LedgerBusyError`, naming the file, instead of waiting longer. Readers do not block writers in WAL mode, so
 reading a ledger while a sweep runs is safe.
 
 **Read-only storage.** If the study folder or `ledger.sqlite` is not writable (an archive, a
@@ -245,7 +263,7 @@ read-only mount), honestsweep opens the database with SQLite's `immutable=1`, so
 its `-shm` file. Because `immutable=1` skips locking and ignores the WAL, the open is refused
 (`LedgerError`) when a non-empty `-wal` file exists; open the study once on writable storage, or
 copy it there, to merge the log. Anything that writes (`run` on uncached configs, annotations,
-external trials) raises `PermissionError` naming the ledger. Do not mount a ledger read-only
+external trials) raises `LedgerReadOnlyError` (a `PermissionError`) naming the ledger. Do not mount a ledger read-only
 while another process is still writing to it.
 
 ## Hash scheme v1
@@ -284,17 +302,20 @@ are not constants, module attributes, `os.environ`, files and random state are n
 first kinds are reported by the `identity.uncaptured_global` diagnostic); a date index's frequency
 is in `data_hash`, so a CSV round trip that drops it changes the hash.
 
-`Study.reset(confirm=True)` also clears `code_versions`, so the strategy source does not outlive the
-history.
+`Study.reset(confirm=True)` moves the old folder, `code_versions` included, aside, so the new study starts without the strategy source; it stays in the moved folder.
 
-**Ledgers from before 0.3.0** hold 16-hex-digit hashes in the old format. They are read as they
-are, but their keys never match new ones, so a study that continues an old ledger reruns every
-configuration and counts it again. Start a new study for 0.3.0.
+**Ledgers from before 0.3.0** hold 16-hex-digit hashes in the old format and have no format version. honestsweep 0.3 refuses to open them (`LedgerVersionError`); start a new study.
 
 ## Parquet returns files
 
-Each `ok` trial has one file, `returns/<cache_key>.parquet`, where `<cache_key>` is the full
-67-character `cache_key` from the `trials` row (`v1-` and 64 hex digits). It is written with
+Each `ok` trial row has one file, `returns/<cache_key>.<sha256[:16]>.parquet`, where `<cache_key>` is the full
+67-character `cache_key` from the `trials` row (`v1-` and 64 hex digits) and the second part is the first 16
+hex digits of the file's SHA-256, which the row stores in full in `returns_sha256`. The name carries the content, so a
+file is never overwritten with different bytes: a forced rerun, or the loser of a race between two processes,
+writes a new file, and only the row that was inserted points at it. (A row without a hash, such as one merged in
+from elsewhere, uses `<cache_key>.parquet`.)
+
+**Disk growth.** Every forced rerun (`force=True`) of an `ok` configuration adds one returns file and nothing deletes the old one (about 25 KB each for a daily series of a few thousand points), and a lost race or a crash between the file and its row leaves one more. `Ledger.verify()` reports them: `superseded` for files of older rows that a forced rerun replaced, `orphans` for files no row refers to; neither is an error. Version 0.3.0 has no pruning; delete them by hand if you must, only those `verify()` lists. The file is written with
 `returns.rename("returns").to_frame().to_parquet(path)`, so:
 
 * one data column, named `returns`, of type `double` (float64);
@@ -304,45 +325,68 @@ Each `ok` trial has one file, `returns/<cache_key>.parquet`, where `<cache_key>`
   integer `RangeIndex` is stored only in the Parquet metadata, with no index column;
 * the values are finite and never empty: the trial is marked failed otherwise.
 
-Failed trials have no file. The files are written by pandas through pyarrow with default
+Failed trials have no file. The SHA-256 of each file's bytes is stored in `trials.returns_sha256`, and reading a trial's returns checks it (and the row count `n_obs`), so a file that was edited or truncated after it was written is refused instead of read. The files are written by pandas through pyarrow with default
 options (engine `pyarrow`, Snappy compression), so any Parquet reader works.
 
 Returns are per period, not annualized and not cumulative.
 
-## Column migration history
+## Format version and manifest
 
-The format has no version number, so history is kept in code: on every open, `Ledger.__init__`
-inspects `PRAGMA table_info(trials)` and upgrades older tables in place.
+`PRAGMA user_version` of `ledger.sqlite` is the format version: **1** in honestsweep 0.3. The same
+number, with the hash scheme ids, is in `manifest.json`, written atomically in the
+transaction that creates the database and rewritten atomically once more, when the first trial
+row is committed (`first_write_done`):
 
-| Change | Commit | What the code does |
-| --- | --- | --- |
-| Initial schema, with `run_id` and `grid_pos` columns in the `CREATE TABLE` and an `ALTER TABLE ... ADD COLUMN` for ledgers that lacked them | `127076e` (MVP) | Adds any of `run_id`, `grid_pos` that are missing, as `INTEGER`. Old rows keep `NULL`. |
-| `optuna_trial` | `2e13d53` (Optuna adapter) | Adds `optuna_trial INTEGER` the same way. |
-| `external_trials` and `annotations` tables, indexes and triggers | trial annotations PR (#20) | Created with `CREATE ... IF NOT EXISTS` every time the ledger is opened, so an older ledger gains them (empty) on first open by a newer honestsweep. |
-| `sweeplab_version` renamed to `honestsweep_version` | `076b083` (project rename, in 0.1.0) | If `sweeplab_version` exists and `honestsweep_version` does not, runs `ALTER TABLE trials RENAME COLUMN sweeplab_version TO honestsweep_version`. |
+```json
+{
+  "format": "honestsweep-ledger",
+  "schema_version": 1,
+  "hash_schemes": [1],
+  "created_by": "honestsweep 0.3.0",
+  "created_at": "2027-01-01T12:00:00.000000+00:00",
+  "first_write_done": true
+}
+```
 
-Practical consequences:
+On open, honestsweep checks both:
 
-* A ledger from before the rename is upgraded the next time honestsweep opens it. If you read it
-  with `sqlite3` first, the column is still called `sweeplab_version`.
-* Migration only touches the `trials` table. The project rename also changed the default home
-  directory from `.sweeplab` (and the variable `SWEEPLAB_HOME`) to `.honestsweep`
-  (`HONESTSWEEP_HOME`). Nothing moves old data: to keep an old ledger, move its folder or point
-  `HONESTSWEEP_HOME` at it.
-* Rows written before `run_id` and `grid_pos` existed have `NULL` there. Result ordering treats a
-  missing `run_id` as 0 and a missing `grid_pos` as the `trial_id`.
-* There is no downgrade path. An older honestsweep that opens a newer ledger works only as long
-  as no required column is missing: it inserts a fixed list of columns and ignores extra ones.
+| Found | Result |
+|---|---|
+| a newer `user_version` or `schema_version` | `LedgerVersionError`: "written by a newer honestsweep, upgrade". Nothing is changed. |
+| tables but `user_version` 0 (a 0.1 or 0.2 ledger) | `LedgerVersionError`: not supported, start a new study. There is no migration code. |
+| `manifest.json` missing, unreadable, or for another format | `LedgerCorruptError` naming the file |
+| a table missing (`meta`, `events` ...) | `LedgerCorruptError` naming the table. A missing `trials` table next to returns files is `LedgerLostHistoryError`. |
+| a file that is not a SQLite database | `LedgerCorruptError` |
+
+A future format change will add a migration registry that runs in one transaction and never on a
+read-only open; version 1 has none.
+
+## Network filesystems
+
+SQLite's WAL mode needs shared memory between the processes using the database, which a network
+mount does not provide.
+
+* **Local filesystems** (ext4, APFS, NTFS ...) are fully supported for several processes using one
+  study at once. SQLite's write lock serializes them.
+* **A network filesystem** (NFS, SMB/CIFS, sshfs ...) is supported for **one machine at a time**.
+  When honestsweep opens a study it detects such a mount (Linux: `/proc/mounts`; macOS: `mount`;
+  Windows: UNC paths and remote drives), uses a rollback journal (`journal_mode=delete`) instead of
+  WAL, and reports a `store.network_fs` diagnostic (a `UserWarning`). Do not sweep the same study
+  from several machines: locking over a network is not reliable, and there are no cross-machine
+  leases in 0.3. Detection is best effort; if it misses a mount, nothing changes.
+* `Study.reset` moves the folder; a handle that was open on the old folder is refused at its next write (`LedgerError`: reset or moved while open) instead of writing into the wrong place. Do not reset while other processes use the study. On Windows the move fails with a `LedgerError` (after a short bounded retry) while any other handle or process has a file of the study open, or the folder is the current directory; close them and retry.
+* Several drivers on one host do not coordinate which configurations to run: two sweeps of the same
+  grid can both compute a configuration. The ledger keeps one `ok` row per `cache_key` anyway.
 
 ## What is and is not guaranteed
 
 Guaranteed by the code:
 
-* **Rows are only inserted.** Normal operation never rewrites or deletes a trial row, and a
-  failed or repeated attempt becomes a new row instead of overwriting the old one. There are two
-  exceptions, both by design: the Optuna adapter sets `optuna_trial` on the row it just
-  inserted, and `Study.reset(confirm=True)` deletes every `trials` row and every Parquet file
-  (and logs an event).
+* **Rows are only inserted.** A trigger aborts every `UPDATE` and `DELETE` on `trials`, and a
+  failed or repeated attempt becomes a new row instead of overwriting the old one. There is no
+  exception: `Study.reset(confirm=True)` does not delete rows, it moves the whole study folder to
+  `<study>.reset-<timestamp>` and starts a new one (the event log records it). The triggers guard against
+  accidents; anyone with write access can still drop them.
 * **Only the parent process writes.** Workers (local process pool, timeout workers, or Ray) only
   compute and send results back; the process that called `Study.run` inserts the rows and
   writes the Parquet files.
@@ -351,27 +395,29 @@ Guaranteed by the code:
   it; a missing file makes the configuration run again).
 * **Concurrent studies are safe to open.** Several processes can use the same study folder at
   once. SQLite locking serializes the writes.
-* **`trial_id` is monotonic**, even across `reset()`.
+* **`trial_id` is monotonic** within a study folder.
+* **Returns files are checked.** Each ok row stores the SHA-256 of its file; `Ledger.verify()` and every read compare against it.
 
 Not guaranteed:
 
-* **Tamper evidence.** Anyone with write access can edit or delete rows and files. There are no
-  checksums, signatures or triggers. N is only as honest as the people and processes using the
-  ledger.
+* **Tamper evidence.** Anyone with write access can edit or delete rows and files (the checksums
+  and triggers catch accidents, not a person who rewrites both the file and its row). N is only as honest
+  as the people and processes using the ledger.
 * **No duplicate `ok` rows per `cache_key`.** Two processes sweeping the same configuration at
   the same moment can both run it and both insert an `ok` row. A missing Parquet file also
-  causes a second `ok` row. Counting rules below ignore these duplicates; the Parquet file is
-  the same name and is overwritten.
-* **Orphan Parquet files.** A Parquet file can exist without a row (if the process died between
-  the two writes). Orphans do not affect N. The Parquet write itself is atomic (temp file in the
-  same folder, `fsync`, then `os.replace`), so a crash leaves no partial `<cache_key>.parquet`.
+  causes a second `ok` row. Counting rules below ignore these duplicates; each row's file has its
+  own content-addressed name, so neither overwrites the other's.
+* **Orphan Parquet files.** A Parquet file can exist without a row (the process died between
+  the two writes, or lost a race). Orphans do not affect N and never make a row's checksum wrong,
+  because no file is overwritten. The Parquet write itself is atomic (temp file in the same folder,
+  `fsync`, `os.replace`, then `fsync` of the folder), so a crash leaves no partial file.
 * **Forced reruns append.** `run(..., force=True)` on a configuration that already has an `ok`
-  row inserts a new `ok` row and overwrites the Parquet file; readers take the latest `ok` row
-  per `cache_key`. Older rows keep their metrics but their returns are gone.
+  row inserts a new `ok` row pointing at a new Parquet file; readers take the latest `ok` row
+  per `cache_key`. Older rows keep their metrics and, since files are never overwritten, their
+  returns (the older files are history; they are not deleted).
 * **Real start times.** `started_at` equals `finished_at`; use `duration`.
 * **Stable text formats.** `error` is whatever Python produced, and `params` for objects with no
   JSON form falls back to `repr`.
-* **A schema version.** See [migrations](#column-migration-history).
 
 ## How N is derived
 
@@ -481,7 +527,7 @@ ok = trials[trials.status == "ok"].drop_duplicates("cache_key")
 best = ok.loc[ok.sharpe.idxmax()]
 print(json.loads(best.params), round(best.sharpe, 4))
 
-path = f"{root}/returns/{best.cache_key}.parquet"
+path = f"{root}/returns/{best.cache_key}.{best.returns_sha256[:16]}.parquet"
 print(pq.read_schema(path))
 r = pd.read_parquet(path)["returns"]
 print(r.dtype, r.index.dtype, len(r))
@@ -489,8 +535,8 @@ print(r.head(3))
 print(round(r.mean() / r.std(ddof=1), 4))   # equals the stored per-period Sharpe
 
 # T x N matrix of every successful trial, aligned on the common dates
-wide = pd.concat({k: pd.read_parquet(f"{root}/returns/{k}.parquet")["returns"]
-                  for k in ok.cache_key}, axis=1, join="inner").dropna()
+wide = pd.concat({r.cache_key: pd.read_parquet(f"{root}/returns/{r.cache_key}.{r.returns_sha256[:16]}.parquet")["returns"]
+                  for r in ok.itertuples()}, axis=1, join="inner").dropna()
 print(wide.shape)
 ```
 

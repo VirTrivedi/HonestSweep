@@ -72,7 +72,7 @@ warn_unused_configs = true
 # Known errors in modules that open PRs are still editing. Remove each entry
 # once the PRs touching that module have merged and the errors are fixed.
 [[tool.mypy.overrides]]
-module = ["honestsweep.ledger", "honestsweep.study", "honestsweep.stats.cscv"]
+module = ["honestsweep.study", "honestsweep.stats.cscv"]
 ignore_errors = true
 
 [tool.coverage.run]

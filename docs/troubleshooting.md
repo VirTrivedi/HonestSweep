@@ -146,16 +146,16 @@ exclusive lock on `ledger.sqlite`. honestsweep waits 30 seconds for the lock bef
 **Cause.** Another process (for example a second sweep on the same study, or a SQLite client) has the ledger open for writing.
 
 **Fix.** Close the other process, or run it against a different study name or
-`HONESTSWEEP_HOME`. Do not put the ledger on a network or cloud-synced folder. Results already
+`HONESTSWEEP_HOME`. Do not put the ledger on a cloud-synced folder, and use a network filesystem from one machine only (see [network filesystems](ledger-format.md#network-filesystems)). Results already
 written are kept; rerun the same grid to resume.
 
-### `reset() wipes the study history`
+### `reset() moves the study history aside`
 
 ```text
-ValueError: reset() wipes the study history; pass confirm=True
+ValueError: reset() moves the study history aside; pass confirm=True
 ```
 
-**Fix.** `study.reset(confirm=True)`. This deletes the history and the stored returns.
+**Fix.** `study.reset(confirm=True)`. This moves the whole study folder to `<study>.reset-<timestamp>` next to it (nothing is deleted) and starts a new, empty one; declared external trials and annotations are carried over.
 
 ## A trial fails but the sweep continues
 

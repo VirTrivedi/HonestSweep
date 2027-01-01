@@ -19,8 +19,8 @@ from .analysis import (
 )
 from .diagnostics import Channel
 from .errors import LedgerCorruptError, UsageError
-from .ledger import _SAFE_KEY
 from .stats.core import AUTOCORR_VIF_FLAG
+from .store import is_safe_key
 
 __all__ = ["Honest", "Results", "autocorr_diagnostic", "autocorr_message", "check_periods_per_year",
            "data_window_stats", "periods_per_year_from_meta"]
@@ -105,7 +105,7 @@ class Results:
         ledger = self.study.ledger
         all_t = ledger.trials()
         df = all_t[all_t["data_hash"] == self.data_hash]
-        bad = pd.Series([not (isinstance(k, str) and _SAFE_KEY.fullmatch(k)) for k in df["cache_key"]],
+        bad = pd.Series([not is_safe_key(k) for k in df["cache_key"]],
                         index=df.index, dtype=bool)
         invalid_rows = 0
         invalid_keys: frozenset = frozenset()

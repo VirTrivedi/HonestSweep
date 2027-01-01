@@ -5,7 +5,6 @@ import pytest
 
 import honestsweep as hs
 from tests import strategies as S
-from tests.helpers import store
 from tests.helpers.study import mk
 
 optuna = pytest.importorskip("optuna")
@@ -57,27 +56,6 @@ def test_honest_after_adaptive_search(tmp_path, data):
     h = res.honest()
     assert h.n_trials_raw == len(s.trials())
     assert np.isfinite(h.psr)
-
-
-def test_ledger_migration_adds_column(tmp_path):
-    root = tmp_path / "old"
-    store.make_sweeplab_era_ledger(root)
-    st = hs.Study("old", root=root)
-    assert "optuna_trial" in st.trials().columns
-
-
-def test_ledger_with_old_version_column_keeps_data(tmp_path):
-    """Ledgers written under the working name `sweeplab` keep their rows and stay writable."""
-    root = tmp_path / "old"
-    store.make_sweeplab_era_ledger(root, "INSERT INTO trials (study, cache_key, status, sweeplab_version) "
-                                         "VALUES ('old', 'k1', 'failed', '0.1.0.dev0')")
-    st = hs.Study("old", root=root)
-    t = st.trials()
-    assert "sweeplab_version" not in t.columns
-    assert list(t["honestsweep_version"]) == ["0.1.0.dev0"]
-    store.add_row(st, {"study": "old", "cache_key": "k2", "status": "failed",
-                   "honestsweep_version": "0.1.0.dev0"})
-    assert len(st.trials()) == 2
 
 
 def test_bad_arguments(tmp_path, data):

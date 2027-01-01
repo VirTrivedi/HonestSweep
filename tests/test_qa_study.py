@@ -438,7 +438,7 @@ def test_concurrent_processes_same_ledger(tmp_path):
     assert (rows.status == "ok").all()
     # every ok row has a readable parquet
     for k in rows.cache_key.unique():
-        s = pd.read_parquet(root / "returns" / f"{k}.parquet")["returns"]
+        s = pd.read_parquet(store.returns_file(root, k))["returns"]
         assert len(s) > 100
     d = Q.make_data(300)
     s = hs.Study("c", data=d, root=root)
@@ -462,7 +462,7 @@ def test_concurrent_duplicate_rows_are_deduped_in_results(tmp_path):
     s.strategy(Q.good)
     r = s.run({"a": list(range(10))}, n_jobs=1, progress=False)
     assert r.honest().n_trials_raw == 10 and len(r.trials) == 10
-    assert len(pd.read_parquet(root / "returns" / f"{r.trials.cache_key[0]}.parquet")) > 100
+    assert len(pd.read_parquet(store.returns_file(root, r.trials.cache_key[0]))) > 100
 
 
 SLOW = """
@@ -517,4 +517,4 @@ def test_kill_mid_sweep_then_resume(tmp_path):
     assert len(first) == before
     assert first.params.is_unique
     for k in first.cache_key:
-        assert (root / "returns" / f"{k}.parquet").exists()
+        assert store.returns_file(root, k).exists()

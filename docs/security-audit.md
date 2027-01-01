@@ -58,7 +58,7 @@ Only param names/values reach figure text; strategy and study names appear only 
 
 ## 2. SQL
 
-Every statement in `ledger.py`, `study.py`, `adapters/optuna.py` uses `?` placeholders for values.
+Every statement in `store/`, `study.py`, `adapters/optuna.py` uses `?` placeholders for values.
 The only f-strings are `INSERT INTO trials ({cols}) VALUES ({qs})` with `COLUMNS` (a module constant) and
 `ALTER TABLE trials ADD COLUMN {col}` over a fixed tuple. No user string reaches SQL text. **Safe.**
 A received `ledger.sqlite` is itself untrusted input to SQLite (see F4).
@@ -95,7 +95,7 @@ Behaviour change: the CLI no longer accepts an absolute path as the study name; 
 * `HONESTSWEEP_HOME` and `root=` are trusted configuration; the study name is validated against `/`, `\`,
   NUL, `.`, `..` and empty.
 * `ls` globs `*/ledger.sqlite` and follows symlinks inside the home folder; same trust as the home folder.
-* Parquet file names are `cache_key`s (see F2); `Study.reset` only unlinks `returns/*.parquet`.
+* Parquet file names are `cache_key`s (see F2); `Study.reset` moves the whole study folder aside and deletes nothing.
 
 ## 4. Pickle / cloudpickle
 

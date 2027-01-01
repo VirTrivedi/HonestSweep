@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import inspect
-import sqlite3
 
 import numpy as np
 import pandas as pd
@@ -167,10 +166,7 @@ def test_lost_history_is_a_ledger_lost_history_error(home):
     db = s.ledger.db_path
     s.ledger.close()
     (home / "s" / "ledger.sqlite-wal").unlink(missing_ok=True)
-    con = sqlite3.connect(db)
-    with con:
-        con.execute("DELETE FROM trials")
-    con.close()
+    db.write_bytes(b"")  # a zero-byte replacement: a valid, empty database
     with pytest.raises(LedgerLostHistoryError):
         hs.Study("s", data=_data())
 

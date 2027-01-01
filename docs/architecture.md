@@ -25,7 +25,17 @@ repository root.
 | `src/honestsweep/identity/_library.py` | What counts as library code (standard library, site-packages) versus project code; project types are named without their module. |
 | `src/honestsweep/identity/data.py` | `data_id` (algorithm d1): canonical column-wise bytes, independent of the pandas version and datetime unit. |
 | `src/honestsweep/identity/keys.py` | `cache_key`, `trial_key`, `trial_identity`, `TrialKey`. |
-| `src/honestsweep/ledger.py` | `Ledger`: SQLite database plus one Parquet file of returns per trial; schema and migrations. |
+| `src/honestsweep/store/__init__.py` | The storage layer: exports `Store`, `Ledger` (the SQLite + Parquet store), `home`, `is_safe_key`. Everything outside `store/` reaches storage only through this API. |
+| `src/honestsweep/store/protocol.py` | `Store`: the protocol `Study`, `Results`, the adapters and the CLI depend on. |
+| `src/honestsweep/store/sqlite_parquet.py` | `SqliteParquetStore` (`Ledger`): opening and validating a study folder, inserting trials, lookups, reset (moves the folder aside), close. |
+| `src/honestsweep/store/schema.py` | The format-1 DDL: tables, append-only triggers, the column lists. |
+| `src/honestsweep/store/connection.py` | Bounded-wait connect, the `BEGIN IMMEDIATE` write transaction, the read-only (`immutable=1`) open. |
+| `src/honestsweep/store/returns.py` | The Parquet returns files: atomic write, footer check, checksummed read. |
+| `src/honestsweep/store/integrity.py` | Lost-history detection at open, and `verify` (rows against returns files and SHA-256). |
+| `src/honestsweep/store/manifest.py` | `manifest.json`: written at creation, updated once (`first_write_done`), read and validated on open. |
+| `src/honestsweep/store/layout.py` | File names, `home()`, `is_safe_key`. |
+| `src/honestsweep/store/fs.py` | Network-filesystem detection (decides WAL versus rollback journal). |
+| `src/honestsweep/store/env.py` | The recorded environment (Python, pandas, numpy, honestsweep versions) and its comparison. |
 | `src/honestsweep/results.py` | `Results`: reads the ledger once into a `Snapshot` (deduplicated, ordered view) and builds `Evidence`, the `Verdict` and the `Honest` view from it. |
 | `src/honestsweep/analysis/__init__.py` | The analysis layer: Snapshot, Evidence, Verdict, Policy, Honest. Pure: no Study, no connection. |
 | `src/honestsweep/analysis/snapshot.py` | `Snapshot` (one immutable read of the ledger; each returns file read once) and the one definition of N (`n_trials`). |
@@ -56,7 +66,7 @@ repository root.
 Dependencies point one way: `stats` imports nothing from the rest of the package; `results` and
 `report` use `stats`; `study` uses everything else; `backends`, `adapters` and `cli` sit on top.
 (`results.py` and `report` import `stats`, and `study.py` imports `results`, `backends`,
-`grid`, `hashing` and `ledger`. `errors` and `diagnostics` are the bottom layer: they import
+`grid`, `identity` and `store`. `errors` and `diagnostics` are the bottom layer: they import
 nothing from the package.) `tests/test_import_rules.py` checks the layer order statically; its
 `KNOWN_VIOLATIONS` list names the import edges that still break it.
 
@@ -148,26 +158,30 @@ Step by step, with the code that does it:
 Each study lives in `$HONESTSWEEP_HOME/<name>/` (default `.honestsweep/<name>/`):
 
 ```text
-ledger.sqlite          trials, events and meta tables (WAL mode)
-returns/<cache_key>.parquet   one column, "returns", per ok trial
+manifest.json          format name and version, hash scheme ids, creator, creation time
+ledger.sqlite          trials, events and meta tables (WAL mode; PRAGMA user_version = 1)
+returns/<cache_key>.<sha256[:16]>.parquet   one column, "returns", per ok trial row (content-addressed)
 ```
 
-Tables: `trials` (one row per recorded run of a config; columns listed in `ledger.COLUMNS`
-plus the autoincrement `trial_id`), `events` (free-text log; written by `reset()`, external trials and runs under a changed environment), and
+The format is stamped twice (`user_version` and the manifest); a folder of another format is
+refused with a named error and never migrated. The exact schema is in
+[the ledger format](ledger-format.md). Tables: `trials` (one row per recorded run of a config;
+columns listed in `schema.ROW_COLUMNS` plus `trial_id`, `writer_id`, `seq` and `returns_sha256`), `events` (free-text log; written by `reset()`, external trials and runs under a changed environment), and
 `meta` (key/value; `periods_per_year`, `last_run_id` and the `env_*` keys recording the Python, pandas, numpy and honestsweep versions that created the study).
 
 Invariants, and where each is enforced:
 
-- **Append-only.** `Ledger.add` is the only writer of `trials` rows during a run, and it only
-  inserts. There are two intentional exceptions: `Study.reset(confirm=True)` deletes all rows
-  and Parquet files (and logs an event), and the Optuna adapter updates `optuna_trial` on rows
-  of the run it just finished.
+- **Append-only.** `Ledger.add` is the only writer of `trials` rows, and it only inserts;
+  triggers abort every UPDATE and DELETE. There is no exception: `Study.reset(confirm=True)` moves the
+  whole study folder aside to `<study>.reset-<timestamp>` and starts a new one, and the Optuna adapter
+  passes the trial number into the insert (`Study.run(..., _optuna_trials=...)`).
 - **Parent-only writes.** Workers (process pool, timeout workers, Ray tasks) return values to the
   parent, and only the parent calls `Ledger.add`. Several *parent* processes may still write to
-  the same study at once; that is what the WAL mode, the 30 s SQLite timeout and the retry loop
-  in `Ledger.__init__` are for.
+  the same study at once; that is what the WAL mode, the 30 s SQLite timeout and the bounded
+  open retry in `store/connection.py` are for (a longer wait is a `LedgerBusyError`). On a network
+  filesystem the ledger uses a rollback journal and is for one machine at a time.
 - **Returns before row.** `Ledger.add` writes the Parquet file first and the row second, so an
-  `ok` row always has its Parquet file. `has_ok` additionally reads the file's Parquet footer and
+  `ok` row always has its Parquet file. The file's SHA-256 is stored on the row and checked on every read. `has_ok` (batched as `has_ok_many`) additionally reads the file's Parquet footer and
   requires a `returns` column and as many rows as the ledger's `n_obs`; a missing, truncated or
   wrong-length file is a cache miss, so the trial is run again (and a new `ok` row is added).
 - **Dedupe by `cache_key`.** The ledger may hold several rows for one `cache_key` (a retried
@@ -188,27 +202,19 @@ Invariants, and where each is enforced:
 
 Surprising behavior and known limits:
 
-- `run_id` is `MAX(run_id) + 1` read without a lock, so two processes that start a run at the same
-  moment can get the same `run_id`. Rows are still correct; only their relative ordering inside
-  that shared id falls back to `grid_pos`/`trial_id`.
+- `run_id` comes from a counter in `meta`, allocated under the write lock, so concurrent processes
+  get distinct ids.
 - Each `Study` object holds its own `data_hash` taken at construction. The CLI `report` command
   reopens a study without data and borrows the `data_hash` of the most recent ok trial.
 - `periods_per_year` is stored per study, last run wins.
 
-### Adding a ledger column with a migration
+### Changing the ledger format
 
-1. Add the column to the `CREATE TABLE` in `SCHEMA` and to `COLUMNS` in
-   `src/honestsweep/ledger.py` (new studies get it from `SCHEMA`).
-2. Add an `ALTER TABLE ... ADD COLUMN` for old databases in `Ledger.__init__`, next to the existing
-   one for `run_id`, `grid_pos` and `optuna_trial`; those are checked against
-   `PRAGMA table_info`, so the migration is idempotent. A rename follows the
-   `sweeplab_version` to `honestsweep_version` example. New columns must be nullable: old rows
-   keep NULL, and code that reads them must cope.
-3. Populate it in `Study.run` (the row dict) and, if it should be visible, in the report table
-   columns in `src/honestsweep/report/tables.py`.
-4. Add a test that builds a ledger with the old schema, opens it with the new code, and checks the
-   column exists and old rows are intact (see `test_old_ledger_without_run_columns_is_migrated` in
-   `tests/test_fixes.py` and the migration tests in `tests/test_optuna_adapter.py`). Never reorder or drop columns.
+There is no migration code in format 1. A change to the schema bumps `SCHEMA_VERSION` in
+`store/manifest.py`, and then needs a migration registry (`{from_version: callable}`, run in one
+transaction, never on a read-only open) and a fixture ledger of the previous format in the tests.
+New trial columns also go into `ROW_COLUMNS` in `store/schema.py`, are filled in `Study.run`, and are
+documented in `docs/ledger-format.md` (a test compares the page with the real schema).
 
 ## Backends
 
@@ -241,7 +247,7 @@ Strategies and data must be picklable with cloudpickle for any parallel path.
 `Study.run(space, sampler=optuna_study, n_trials=N)` calls `run_optuna`. `space(trial)` returns
 a params dict. For each of the `n_trials` rounds the adapter calls `ask()`, builds the params,
 runs that one config through the normal `Study.run` (so caching, failure isolation, hashing and
-ledger writes are shared), stamps the Optuna trial number onto that run's rows, and `tell`s Optuna
+ledger writes are shared), passes the Optuna trial numbers into the inserted rows, and `tell`s Optuna
 the stored per-period Sharpe (or FAIL). Limits: the Optuna study must maximize; only the local
 backend with no timeout is allowed; trials run one at a time; a config already in the ledger is
 cache-hit, creates no row, and gets no `optuna_trial` value. Adaptive search makes trials
@@ -316,7 +322,7 @@ when it is absent.
 branch that returns an int exit code. `main(argv)` takes an argument list, so test it by calling
 it directly and capturing output (see `tests/test_qa_report_cli.py`). Document it in the guide.
 
-**A new ledger column.** See [Adding a ledger column with a migration](#adding-a-ledger-column-with-a-migration).
+**A new ledger column.** See [Changing the ledger format](#changing-the-ledger-format).
 
 **A new search adapter.** Follow `adapters/optuna.py`: drive `Study.run([params], n_jobs=1)` per
 proposal so you inherit caching and hashing, import the library lazily, and add the hook in

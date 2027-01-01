@@ -67,20 +67,20 @@ def test_documented_column_order_matches(study):
     cols = store.columns(study)
     text = doc_text()
     ddl = text[text.index("CREATE TABLE trials"):text.index("CREATE INDEX ix_cache")]
-    assert re.findall(r"\b([a-z_]+) (?:INTEGER|TEXT|REAL)", ddl) == cols
+    assert re.findall(r"\b([a-z0-9_]+) (?:INTEGER|TEXT|REAL)", ddl) == cols
 
 
 def test_documented_index_pragmas_and_files(study):
     def pragma(stmt):
         return store.live(study, stmt)
-    assert [r[1] for r in pragma("PRAGMA index_list(trials)")] == ["ix_cache"]
+    assert sorted(r[1] for r in pragma("PRAGMA index_list(trials)")) == ["ix_cache", "sqlite_autoindex_trials_1"]
     assert [r[1] for r in pragma("PRAGMA index_list(annotations)")] == ["ix_annotations_key"]
     assert [r[2] for r in pragma("PRAGMA index_info(ix_cache)")] == ["cache_key"]
     assert pragma("PRAGMA journal_mode")[0][0] == "wal"
-    assert pragma("PRAGMA user_version")[0][0] == 0
+    assert pragma("PRAGMA user_version")[0][0] == 1
     assert pragma("PRAGMA busy_timeout")[0][0] == 30000
     text = doc_text()
-    for needle in ("ledger.sqlite", "returns/<cache_key>.parquet", "HONESTSWEEP_HOME",
+    for needle in ("ledger.sqlite", "returns/<cache_key>.<sha256[:16]>.parquet", "HONESTSWEEP_HOME",
                    "`.honestsweep`", "ix_cache", "periods_per_year", "WAL"):
         assert needle in text
     assert (study.root / "ledger.sqlite").is_file()
@@ -92,7 +92,7 @@ def test_documented_meta_key_and_parquet_layout(study):
     ok = study.trials().query("status == 'ok'")
     assert len(ok) == 2
     files = sorted(p.name for p in (study.root / "returns").iterdir())
-    assert files == sorted(f"{k}.parquet" for k in ok["cache_key"])
+    assert files == sorted(f"{k}.{sha[:16]}.parquet" for k, sha in zip(ok["cache_key"], ok["returns_sha256"], strict=True))
     assert all(re.fullmatch(r"v1-[0-9a-f]{64}", k) for k in ok["cache_key"])
     df = pd.read_parquet(study.root / "returns" / files[0])
     assert list(df.columns) == ["returns"]
@@ -129,28 +129,20 @@ def test_documented_n_query_with_external_trials(study):
     assert "SELECT COALESCE(SUM(n), 0) FROM external_trials" in doc_text()
 
 
-def test_documented_migrations(tmp_path):
-    """A ledger from the sweeplab era (no optuna_trial, sweeplab_version) is upgraded in place."""
-    root = tmp_path / "old"
-    store.make_sweeplab_era_ledger(root, "INSERT INTO trials (study, sweeplab_version) VALUES ('old', '0.0.1')")
-    from honestsweep.ledger import Ledger
-    led = Ledger(root)
-    try:
-        cols = store.columns(led)
-        assert "sweeplab_version" not in cols and "honestsweep_version" in cols
-        assert cols[-3:] == ["run_id", "grid_pos", "optuna_trial"]
-        row = store.live(led, "SELECT honestsweep_version, run_id FROM trials")[0]
-        assert row == ("0.0.1", None)  # value kept, new columns NULL
-    finally:
-        led.close()
-    text = doc_text()
-    for needle in ("sweeplab_version", "honestsweep_version", "run_id", "grid_pos", "optuna_trial"):
-        assert needle in text
-
-
-def test_reset_is_the_documented_exception(study):
-    study.reset(confirm=True)
+def test_reset_moves_the_folder_aside_as_documented(study):
+    aside = study.reset(confirm=True)
+    assert store.trial_count(aside) == 3
     assert study.trials().empty
-    assert store.live(study, "SELECT message FROM events") == [
-        ("study reset: history wiped",)]
+    assert [m.split(" to ")[0] for (m,) in store.live(study, "SELECT message FROM events")] == [
+        "study reset: history moved"]
     assert list((study.root / "returns").iterdir()) == []
+
+
+def test_documented_manifest_and_triggers(study):
+    import json
+    text = doc_text()
+    m = json.loads((study.root / "manifest.json").read_text())
+    assert set(m) == {"format", "schema_version", "hash_schemes", "created_by", "created_at", "first_write_done"}
+    for needle in ("honestsweep-ledger", "trials_no_update", "trials_no_delete", "LedgerVersionError",
+                   "Network filesystems", "writer_id", "returns_sha256", "failure_kind"):
+        assert needle in text

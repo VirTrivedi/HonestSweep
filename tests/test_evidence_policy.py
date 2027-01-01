@@ -22,7 +22,7 @@ from honestsweep.analysis import (
     build_honest,
     n_trials,
 )
-from honestsweep.ledger import Ledger
+from honestsweep.store import Ledger
 from tests import golden_honest as g
 
 GOLDEN = json.loads((Path(__file__).parent / "fixtures" / "honest_golden.json").read_text())

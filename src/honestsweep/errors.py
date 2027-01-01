@@ -12,8 +12,8 @@ from __future__ import annotations
 
 __all__ = [
     "AnalysisError", "BackendUnavailableError", "ExecutionError", "HonestSweepError",
-    "IdentityError", "LedgerCorruptError", "LedgerError", "LedgerLostHistoryError",
-    "LedgerReadOnlyError", "MissingDataError", "NoSuccessfulTrialsError", "StrategyNotRegisteredError",
+    "IdentityError", "LedgerBusyError", "LedgerCorruptError", "LedgerError", "LedgerLostHistoryError",
+    "LedgerReadOnlyError", "LedgerVersionError", "MissingDataError", "NoSuccessfulTrialsError", "StrategyNotRegisteredError",
     "StrategySourceError", "StudyNotFoundError", "UnknownTrialError", "UnstableCaptureError",
     "UnstableParamError",
     "UsageError", "UsageTypeError", "WorkerPoolError", "exit_code_for",
@@ -81,6 +81,14 @@ class LedgerLostHistoryError(LedgerError):
 
 class LedgerReadOnlyError(LedgerError, PermissionError):
     """A write was attempted on read-only storage, or a read-only open was refused."""
+
+
+class LedgerVersionError(LedgerError):
+    """The ledger's format is newer than this honestsweep understands, or is not a 0.3.0+ ledger."""
+
+
+class LedgerBusyError(LedgerError):
+    """The ledger stayed locked by another process for longer than honestsweep is willing to wait."""
 
 
 class LedgerCorruptError(LedgerError, ValueError):
