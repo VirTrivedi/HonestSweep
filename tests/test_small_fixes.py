@@ -134,3 +134,11 @@ def test_cli_lost_history_is_a_clean_error(tmp_path):
         assert "Traceback" not in p.stderr and "honestsweep:" in p.stderr
 
 
+# -- (5) dead names -------------------------------------------------------------------------
+def test_dead_names_removed(tmp_path):
+    s = _study(tmp_path)
+    assert not hasattr(s.ledger, "seen_pair")
+    s.run({"a": [1, 2]}, n_jobs=1, progress=False)
+    assert not hasattr(s.results(), "_cache")
+
+

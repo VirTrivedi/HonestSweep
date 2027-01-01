@@ -105,7 +105,6 @@ class Results:
         self.ppy = check_periods_per_year(periods_per_year)
         self._honest: Honest | None = None
         self._honest_sig: tuple | None = None
-        self._cache: dict = {}
         self._skipped: set = set()   # unsafe cache_keys already warned about
 
     # -- data ------------------------------------------------------------------
