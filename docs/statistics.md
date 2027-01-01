@@ -74,11 +74,11 @@ expected maximum of \(N\) draws from a normal distribution with variance \(V\). 
 In `honest()`, \(\widehat{SR}\), \(T\), \(\gamma_3\) and \(\gamma_4\) are those of the best
 configuration. The statistic is computed twice:
 
-- **Raw N:** \(N\) is the count of distinct (code hash, parameters) pairs ever run, and \(V\) is
+- **Raw N:** \(N\) is the trial count ([definition](concepts.md#the-rule)), and \(V\) is
   the variance of the Sharpes of all successful trials on the current data.
 - **Effective N (diagnostic only):** \(N\) is the effective number of trials below, and \(V\) is the
   variance of the Sharpes of one representative series per cluster. The verdict does not use it,
-  and it **can pass pure noise**: in `benchmarks/results/null_calibration_reps300.md`, on grids of
+  and it **can pass pure noise**: in `benchmarks/research/results/null_calibration_reps300.md`, on grids of
   250 independent noise trials the clustering gave \(N_{\text{eff}} \approx 2\) and this DSR
   exceeded 0.95 in 85 to 99 percent of sweeps (raw-N DSR: 0 percent). On smooth grids of 20
   trials it did so 18 to 20 percent of the time. Read it as the most generous reading, never as
@@ -107,7 +107,7 @@ trial's returns and warns:
 
 with \(\hat\rho_k\) the lag-\(k\) sample autocorrelation (mean-centred). This is the
 Bartlett-weighted variance-inflation factor of a sample mean (the same definition as
-`benchmarks/correlated_grid_fp.py`). It is 1 for independent returns and about \(h\) for a
+`benchmarks/research/correlated_grid_fp.py`). It is 1 for independent returns and about \(h\) for a
 \(h\)-period moving average of independent returns. `honest()` reports `best_autocorr_lag1`,
 `best_autocorr_vif` and `autocorr_warning`, which is true when VIF is above 2
 (`AUTOCORR_VIF_FLAG` in `honestsweep.stats.core`); a flag line is added to `flags`, and the report and
@@ -115,7 +115,7 @@ Bartlett-weighted variance-inflation factor of a sample mean (the same definitio
 unchanged. `honestsweep.stats.autocorr_vif`, `lag1_autocorr`.
 
 The threshold comes from the null simulations in
-[`benchmarks/results/correlated_grid_fp_reps200.md`](https://github.com/VirTrivedi/honestsweep/blob/main/benchmarks/results/correlated_grid_fp_reps200.md)
+[`benchmarks/research/results/correlated_grid_fp_reps200.md`](https://github.com/VirTrivedi/honestsweep/blob/main/benchmarks/research/results/correlated_grid_fp_reps200.md)
 and the same generators rerun for 40 seeds per grid: the winner's VIF stayed at or below 1.9 on
 every grid whose returns are not smoothed (up to 1.5 on null data, up to 1.9 with an injected
 AR(1) signal of coefficient 0.3, where the true VIF is about 1.9), and was between 3.8 and 11.2 (median about 7) on the grid whose trials are independently
@@ -172,8 +172,8 @@ assigned to the cluster whose mean series they correlate with most.
 
     The paper reports Monte Carlo recovery of the true block count on random block-correlation
     matrices (Section 9). honestsweep has **not** reproduced those experiments or their numbers.
-    A reference port of the paper's Appendix algorithm, `honestsweep.stats.effective_n.onc_clusters`,
-    is included for comparison only; `honest()` does not use it. On clean synthetic blocks both
+    A reference port of the paper's Appendix algorithm (`benchmarks/onc_reference.py` in the
+    repository, not part of the installed package) is used for comparison in the tests only; `honest()` does not use it. On clean synthetic blocks both
     recover the true count in the tests; on very noisy blocks they can disagree and neither is
     reliable. Treat the effective N as an estimate.
 
@@ -188,8 +188,6 @@ with \(\bar\rho\) the mean off-diagonal correlation, clipped to \([1, N]\). This
 the [FAQ](faq.md#effective-n-fallback-formula). It is not used for any DSR number.
 
 `honestsweep.stats.effective_n_clustering`, `cluster_representatives`, `effective_n_fallback`.
-The comparison helper `onc_clusters` lives in `honestsweep.stats.effective_n` and is not part of
-the public `honestsweep.stats` namespace.
 
 ## Probability of backtest overfitting (CSCV)
 

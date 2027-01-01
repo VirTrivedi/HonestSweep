@@ -276,14 +276,10 @@ if __name__ == "__main__":
 report written: True
 ```
 
-`res.report(...)` returns the absolute path of a single self-contained HTML file (a few
-megabytes, because plotly.js is inlined; it needs no server). Open it in a browser, for example
-with `open report.html` on macOS or `xdg-open report.html` on Linux. It has the headline numbers and
-verdict, the distribution of trial Sharpes with the best one and the expected-maximum-under-noise
-level marked, the in-sample versus out-of-sample plot behind PBO, the trial-correlation heatmap
-ordered by cluster, an equity curve for the winner, and a sortable table of every trial. The
-quickest check is the Sharpe distribution: the winner sits at the right edge of a bell curve
-centred on zero, close to the level that pure luck would reach.
+`res.report(...)` returns the absolute path of a single self-contained HTML file. Open it in a
+browser. The quickest check is the Sharpe distribution: the winner sits at the right edge of a
+bell curve centred on zero, close to the level that pure luck would reach. The
+[user guide](guide.md#html-report) lists what else the report shows.
 
 ## 8. Use the command line
 
@@ -298,9 +294,6 @@ honestsweep ls
 tutorial	200 trials
 ```
 
-`ls` lists the studies under `$HONESTSWEEP_HOME` (or `./.honestsweep`) with their ledger row
-counts.
-
 ```bash
 honestsweep show tutorial
 ```
@@ -312,16 +305,13 @@ tutorial: 200 ledger rows, 200 distinct trials, 0 failed, 2 code version(s)
       ...
 ```
 
-`show` summarizes the ledger: rows, distinct trials, failures and how many versions of your
-code it has seen (two here, the original and the inverted one), followed by the last ten rows.
-Per-period Sharpe values in this table are not annualized.
+`show` prints rows, distinct trials, failures and how many versions of your code the ledger has seen (two here, the original and the inverted one).
 
 ```bash
 honestsweep report tutorial -o report.html
 ```
 
-`report` writes the same HTML report from the ledger alone and prints its path. For a study that
-has seen several datasets it reports on the most recent one.
+The [CLI section of the guide](guide.md#cli) documents every command.
 
 ## What you have seen
 

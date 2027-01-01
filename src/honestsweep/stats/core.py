@@ -185,7 +185,7 @@ def autocorr_vif(returns, lags: int = AUTOCORR_LAGS) -> float:
 
     1 for independent returns; the PSR/DSR standard error assumes 1. Positive autocorrelation
     (smoothed P&L, overlapping holdings, stale prices) gives VIF > 1 and a Sharpe that looks more
-    significant than it is. Same definition as ``benchmarks/correlated_grid_fp.py`` (q = 20).
+    significant than it is. Same definition as ``benchmarks/research/correlated_grid_fp.py`` (q = 20).
     NaN for fewer than ``lags + 2`` finite observations.
     """
     x = np.asarray(returns, dtype=float)

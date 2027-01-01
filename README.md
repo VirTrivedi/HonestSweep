@@ -36,10 +36,8 @@ if __name__ == "__main__":                  # required in scripts on macOS/Windo
     res.report("report.html")               # self-contained HTML report
 ```
 
-Put `study.run(...)` under an `if __name__ == "__main__":` guard when you run a script. The
-default local backend uses worker processes, which on macOS and Windows re-import your script;
-without the guard you get a `RuntimeError` ("A worker process died...") instead of results. In a
-notebook or REPL no guard is needed.
+Put `study.run(...)` under an `if __name__ == "__main__":` guard when you run a script; see
+[why](https://virtrivedi.github.io/HonestSweep/troubleshooting/). Notebooks do not need it.
 
 CLI: `honestsweep ls`, `honestsweep show <study>`, `honestsweep report <study> -o report.html`.
 
