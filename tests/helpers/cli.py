@@ -5,7 +5,7 @@ Use this when the process is not the point of the test. Tests of process-level b
 ``tests.cli_diag.run_cli`` / ``tests.helpers.subprocess``.
 
 The environment (``HONESTSWEEP_HOME``) and the working directory are restored on exit, and the
-warn-once registry is restored so a run here cannot hide or cause a warning in another test.
+seen-diagnostics registry is restored so a run here cannot hide or cause a warning in another test.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 
 from honestsweep import cli as cli_mod
-from honestsweep import study as study_mod
+from honestsweep import diagnostics
 
 
 @contextlib.contextmanager
@@ -24,7 +24,7 @@ def in_home(home, cwd=None):
     """Point ``HONESTSWEEP_HOME`` (and optionally the cwd) at a path for the duration of the block."""
     old_env = os.environ.get("HONESTSWEEP_HOME")
     old_cwd = os.getcwd()
-    old_warned = set(study_mod._WARNED)
+    saved_seen = set(diagnostics._SEEN)  # no public getter; reset_seen() is the public way to clear
     os.environ["HONESTSWEEP_HOME"] = str(home)
     try:
         if cwd is not None:
@@ -36,8 +36,8 @@ def in_home(home, cwd=None):
             os.environ.pop("HONESTSWEEP_HOME", None)
         else:
             os.environ["HONESTSWEEP_HOME"] = old_env
-        study_mod._WARNED.clear()
-        study_mod._WARNED.update(old_warned)
+        diagnostics.reset_seen()
+        diagnostics._SEEN.update(saved_seen)
 
 
 def cli(args, home, cwd=None) -> subprocess.CompletedProcess:
