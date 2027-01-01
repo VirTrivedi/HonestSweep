@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 
 import pandas as pd
 
+from ..errors import BackendUnavailableError
 from .local import evaluate
 from .njobs import resolve_n_jobs
 
@@ -15,7 +16,7 @@ def _import_ray():
     try:
         import ray
     except ImportError as e:
-        raise ImportError(_MISSING) from e
+        raise BackendUnavailableError(_MISSING) from e
     return ray
 
 

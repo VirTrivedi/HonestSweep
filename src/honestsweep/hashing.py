@@ -11,6 +11,8 @@ from collections.abc import Callable
 import numpy as np
 import pandas as pd
 
+from .errors import StrategySourceError, UnstableParamError
+
 
 def _strip_docstrings(tree: ast.AST) -> ast.AST:
     for node in ast.walk(tree):
@@ -35,7 +37,7 @@ def _source_dump(fn: Callable) -> str:
         src = textwrap.dedent(inspect.getsource(fn))
     except (OSError, TypeError) as e:
         name = getattr(fn, "__qualname__", repr(fn))
-        raise ValueError(
+        raise StrategySourceError(
             f"cannot read the source of strategy {name!r} ({e}); define it in a .py file "
             "as a normal top-level function") from e
     try:
@@ -148,7 +150,7 @@ def check_stable_params(params: dict) -> None:
         elif hasattr(v, "item"):  # numpy scalar: canonicalized via .item()
             return
         elif _ADDR in repr(v):
-            raise ValueError(
+            raise UnstableParamError(
                 f"param {path} has a value whose repr contains a memory address ({repr(v)[:80]}). "
                 "The address differs in every process, so the cache would never hit and each run "
                 "would add phantom trials to the ledger (inflating N). Pass a stable value "

@@ -49,7 +49,7 @@ See the [Ray status note](guide.md#backends) in the user guide.
 
 ## FAQ
 
-**`RuntimeError: A worker process died before returning a result`, what do I do?** Almost always
+**`WorkerPoolError: A worker process died before returning a result`, what do I do?** Almost always
 a script that calls `study.run(...)` at top level without the
 [`__main__` guard](troubleshooting.md#missing-if-__name__-__main__-guard). If the guard is already
 there, the strategy is killing its process (segfault, `os._exit`, out of memory); run with

@@ -22,13 +22,14 @@ from collections.abc import Callable
 from typing import Any
 
 from ..backends.njobs import resolve_n_jobs
+from ..errors import BackendUnavailableError, UsageError, UsageTypeError
 
 
 def _import_optuna():
     try:
         import optuna
     except ImportError as e:
-        raise ImportError("the Optuna adapter needs optuna: pip install honestsweep[optuna]") from e
+        raise BackendUnavailableError("the Optuna adapter needs optuna: pip install honestsweep[optuna]") from e
     return optuna
 
 
@@ -48,11 +49,11 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
     """
     optuna = _import_optuna()
     if not callable(space):
-        raise TypeError("with sampler=..., the first argument must be space(trial) -> dict")
+        raise UsageTypeError("with sampler=..., the first argument must be space(trial) -> dict")
     if n_trials is None or n_trials < 1:
-        raise ValueError("n_trials must be a positive integer when using an Optuna sampler")
+        raise UsageError("n_trials must be a positive integer when using an Optuna sampler")
     if optuna_study.direction != optuna.study.StudyDirection.MAXIMIZE:
-        raise ValueError("optuna study must use direction='maximize' (objective is Sharpe)")
+        raise UsageError("optuna study must use direction='maximize' (objective is Sharpe)")
     batch = _resolve_batch(n_jobs)
     from ..backends.local import check_timeout
     from ..hashing import cache_key
