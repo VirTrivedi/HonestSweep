@@ -1,5 +1,7 @@
+import ast
 import json
 import os
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -10,9 +12,8 @@ import pytest
 import honestsweep as hs
 from honestsweep.study import _infer_ppy
 from tests import qa_fixtures as Q
-from tests.cli_diag import run_cli
+from tests.helpers.cli import cli, in_home
 from tests.helpers.study import mk, run
-from tests.helpers.subprocess import run_py
 
 REPO = Path(__file__).resolve().parents[1]
 ENV = {**os.environ, "PYTHONPATH": str(REPO), "LOKY_MAX_CPU_COUNT": "2"}
@@ -251,20 +252,13 @@ def test_report_after_data_change_only_current_data(tmp_path):
 
 
 # ------------------------------------------------------------ CLI
-def cli(args, home, cwd=None):
-    return run_cli(args, {**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(cwd or home.parent), timeout=120)
-
-
 def populate(home, fn_name="good", name="demo", n=300, freq="B", grid="[1,2,3,4]", seed=0):
-    code = f"""
-import honestsweep as hs
-from tests import qa_fixtures as Q
-if __name__ == "__main__":
-    s = hs.Study({name!r}, data=Q.make_data({n}, {seed}, {freq!r}))
-    s.strategy(Q.{fn_name})
-    s.run({{"a": {grid}}}, n_jobs=1, progress=False)
-"""
-    return run_py("-c", code, env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=home.parent)
+    """Run a small sweep into ``home`` in-process; returns a CompletedProcess with returncode 0."""
+    with in_home(home, Path(home).parent):
+        s = hs.Study(name, data=Q.make_data(n, seed, freq))
+        s.strategy(getattr(Q, fn_name))
+        s.run({"a": ast.literal_eval(grid)}, n_jobs=1, progress=False)
+    return subprocess.CompletedProcess([], 0, "", "")
 
 
 def test_cli_empty_home(tmp_path):
