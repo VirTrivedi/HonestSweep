@@ -12,6 +12,7 @@ import pytest
 
 import honestsweep as hs
 from honestsweep.ledger import Ledger
+from tests.cli_diag import run_cli
 
 REPO = Path(__file__).resolve().parents[1]
 ENV = {**os.environ, "LOKY_MAX_CPU_COUNT": "2"}
@@ -59,8 +60,7 @@ def json_a(params):
 
 
 def _cli(args, home):
-    return subprocess.run([sys.executable, "-m", "honestsweep.cli", *args], capture_output=True, text=True,
-                          env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(home.parent), timeout=120)
+    return run_cli(args, {**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(home.parent), timeout=120)
 
 
 def test_cli_show_and_report_with_fractional_periods_per_year(tmp_path):
