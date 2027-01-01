@@ -72,6 +72,26 @@ def test_verdict_style_ignores_verdict_text():
     assert adapter.verdict_view(H(verdict="survives deflation", dsr_raw_n=0.2)).style == "bad"
 
 
+def test_survives_with_flags_is_not_styled_bad():
+    # a 'survives' verdict carrying a few-trials / external-trials flag must not be red
+    # ("backtest overfitting" contains "overfit"); undefined is warn, overfit is bad
+    flags = ["only 5 trials: DSR has little to deflate", "3 external trials counted"]
+    ok = H(
+        verdict="survives deflation (not evidence of backtest overfitting)",
+        flags=flags,
+        dsr_raw_n=0.99,
+        pbo=0.2,
+    )
+    assert adapter.verdict_view(ok).style == "good"
+    assert (
+        adapter.verdict_view(H(verdict="undefined", flags=flags, dsr_raw_n=float("nan"))).style
+        == "warn"
+    )
+    assert (
+        adapter.verdict_view(H(verdict="likely overfit", flags=flags, dsr_raw_n=0.5)).style == "bad"
+    )
+
+
 def test_headline_view_reads_honest_fields():
     v = adapter.headline_view(H(n_trials_raw=7))
     assert v.n_trials_raw == 7 and v.dsr_raw_n == 0.99 and v.mintrl_periods == 200.0
