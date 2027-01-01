@@ -83,3 +83,39 @@ def test_report_and_cli(home, data, tmp_path, capsys):
         assert main(["show", "w", "--json"]) == 0
     j = json.loads(capsys.readouterr().out)
     assert j["n_trials_multi_window"] == 3 and j["n_trials_raw"] == 3
+
+
+def _window_warning_site(call):
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        call()
+    (w,) = [w for w in rec if "data windows" in str(w.message)]
+    return w.filename, w.lineno
+
+
+def test_window_warning_points_at_the_callers_line(home, data):
+    _run(data.iloc[:200])
+    res = _run(data.iloc[200:])
+    here = Path(__file__).resolve()
+
+    def via_results():
+        res.honest()  # CALLSITE-RESULTS
+
+    fn, line = _window_warning_site(via_results)
+    assert Path(fn).resolve() == here
+    assert "CALLSITE-RESULTS" in here.read_text().splitlines()[line - 1]
+
+    s = hs.Study("w", data=data.iloc[200:])
+    s.strategy(strat)
+
+    def via_study():
+        s.honest()  # CALLSITE-STUDY
+
+    fn, line = _window_warning_site(via_study)
+    assert Path(fn).resolve() == here
+    assert "CALLSITE-STUDY" in here.read_text().splitlines()[line - 1]
+
+    res2 = _run(data.iloc[200:], name="w2")
+    _run(data.iloc[:200], name="w2")  # same study name, other window: evidence() path
+    fn, line = _window_warning_site(lambda: res2.evidence())  # CALLSITE-EVIDENCE
+    assert Path(fn).resolve() == here

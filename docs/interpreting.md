@@ -16,10 +16,14 @@ the real-data notebook" is copied from real output of the bundled examples.
 best Sharpe 1.47 (annualized) after 200 trials; deflated Sharpe probability 0.75; probability of backtest overfitting 0.69: likely overfit
 ```
 
-The verdict is one sentence in that form. The part after the final colon is either
-`likely overfit` or `survives deflation`. It says `likely overfit` when the deflated Sharpe
-probability computed with the raw N is below 0.95, or when the probability of backtest overfitting
-is above 0.5. Otherwise it says `survives deflation`. The effective-N DSR is a diagnostic only: it is
+The verdict is one sentence in that form, rendered from a structured `Verdict` (`h.verdict_result`:
+a `status`, the diagnostic codes that caused it, and the policy name and version). The part after
+the final colon is `likely overfit`, `survives deflation` or `undefined (non-finite statistics)`.
+The rule is policy `threshold` version 1, defined once in `honestsweep.analysis.verdict`: a sweep
+survives deflation only if the raw-N deflated Sharpe probability is at least 0.95 (`DSR_MIN`) and
+the probability of backtest overfitting is at most 0.5 (`PBO_MAX`). A NaN or infinite value for
+either is `undefined` and never survives. Programs should read `h.verdict_result.status` or
+`h.survives`, not the text. The effective-N DSR is a diagnostic only: it is
 not used for the verdict, and its single flag (below) does not change it. If there are too few trials to compute the PBO (fewer than two
 successful trials with enough aligned rows), the PBO clause is left out of the sentence.
 

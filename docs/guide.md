@@ -227,7 +227,7 @@ the effective-N DSR can pass pure noise). Neither is exact for adaptive search; 
 `res.honest()` returns an `Honest` object (`str(h)` is the one-line verdict, `h.to_dict()` the
 fields). Every field is listed in the [API reference](api.md#honestsweepresultshonest); how to
 read them is on [Interpreting the verdict](interpreting.md). The verdict says "likely overfit" if
-DSR (raw N) is below 0.95 **or** PBO is above 0.5, otherwise "survives deflation", and `flags`
+DSR (raw N) is below 0.95 **or** PBO is above 0.5, "undefined" if either is NaN, otherwise "survives deflation", and `flags`
 explains why ([thresholds](interpreting.md#what-honest-returns)). Annualization uses
 `periods_per_year`, inferred from the data's index frequency (252 for business-daily); pass
 `periods_per_year=` to `run` to override it.
