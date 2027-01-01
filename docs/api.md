@@ -1,7 +1,7 @@
 # API reference
 
-Hand-written reference for the public API. Everything here is importable from `honestsweep` or
-`honestsweep.stats`.
+Hand-written reference for the public API. Everything here is importable from `honestsweep`, `honestsweep.errors`,
+`honestsweep.diagnostics` or `honestsweep.stats`.
 
 `honestsweep.__version__` is the installed version string (`"0.2.1"`).
 
@@ -16,7 +16,7 @@ A named collection of trials. `data` is the DataFrame, Series or array handed to
 Without `root`, `name` must be a plain folder name.
 
 ### `Study.open(name, data=None, root=None) -> Study`
-Class method. Reopens an existing study; raises `FileNotFoundError` if there is no ledger.
+Class method. Reopens an existing study; raises `StudyNotFoundError` (a `FileNotFoundError`) if there is no ledger.
 
 ### `Study.strategy(fn=None, *, depends_on=None)`
 Decorator (or plain call) that registers the strategy `fn(data, **params) -> pd.Series` and
@@ -77,7 +77,7 @@ Returned by `Study.run`. A view of the study's trials on the current data.
 | `best()` | dict: `params`, `sharpe`, `sharpe_annualized`, `cache_key`, `trial_id` |
 | `best_returns()` | the best configuration's returns |
 | `honest(S=16, seed=0)` | an `Honest` summary (cached until the ledger changes) |
-| `report(path="report.html")` | writes the HTML report and returns its absolute path; if all trials failed, a failures-only page; raises `ValueError` if there are no trials |
+| `report(path="report.html")` | writes the HTML report and returns its absolute path; if all trials failed, a failures-only page; raises `AnalysisError` (a `ValueError`) if there are no trials |
 
 ## `honestsweep.results.Honest`
 
@@ -100,9 +100,10 @@ A dataclass; `str(h)` is `h.verdict`, `h.to_dict()` returns a dict.
 | `pbo` | float or None | probability of backtest overfitting; `None` if fewer than 2 trials |
 | `mintrl_periods`, `mintrl_years` | float | minimum track record length |
 | `best_autocorr_lag1`, `best_autocorr_vif` | float or None | lag-1 autocorrelation and 20-lag variance-inflation factor of the best trial's returns (`None` where undefined, e.g. too few observations) |
-| `autocorr_warning` | bool | true when the VIF is above 2; adds a `caution` entry to `flags`; does not change the verdict (default `False`) |
+| `autocorr_warning` | bool | true when the VIF is above 2; adds an `autocorr.high` diagnostic; does not change the verdict (default `False`) |
 | `verdict` | str | one-line summary |
-| `flags` | list[str] | warnings |
+| `diagnostics` | list[`Diagnostic`] | every caution and warning behind the verdict, each with a stable `code` (see [`honestsweep.diagnostics`](#honestsweepdiagnostics)); default `[]` |
+| `flags` | list[str] (property) | the `message` of each entry of `diagnostics`; derived, kept for one release |
 
 ## `honestsweep.ledger`
 
@@ -110,10 +111,76 @@ Mostly internal; these names are public because they appear in errors and behavi
 
 | Name | Meaning |
 |---|---|
-| `LedgerError` | `RuntimeError` subclass raised when the ledger on disk lost history it should have (an empty `trials` table next to `returns/*.parquet` files) or cannot be used (a read-only open refused because a non-empty `-wal` file exists). Import it from `honestsweep.ledger` |
-| `Ledger.readonly` | `True` when the study folder or database is not writable; the ledger is then opened for reading only (SQLite `immutable=1`) and writing raises `PermissionError` |
+| `LedgerError` | `RuntimeError` subclass (also a `HonestSweepError`, see [`honestsweep.errors`](#honestsweeperrors)) raised when the ledger on disk lost history it should have (an empty `trials` table next to `returns/*.parquet` files) or cannot be used (a read-only open refused because a non-empty `-wal` file exists). Import it from `honestsweep.ledger` |
+| `Ledger.readonly` | `True` when the study folder or database is not writable; the ledger is then opened for reading only (SQLite `immutable=1`) and writing raises `LedgerReadOnlyError` (a `PermissionError`) |
 | `Ledger.returns_file_ok(cache_key, n_obs)` | `True` if the Parquet file for `cache_key` exists, has a `returns` column and as many rows as the ledger records; a failing file is re-run by `Study.run` rather than treated as cached |
 | `Ledger.add(row, returns=None, replace=False)` | records one trial; keeps one `ok` row per `cache_key` unless `replace=True` (used by `force=True`, the latest `ok` row wins) |
+
+## `honestsweep.errors`
+
+Every failure honestsweep raises on purpose is a `HonestSweepError`, so `except HonestSweepError`
+catches them all. Exceptions raised by your strategy are not wrapped: they are stored as text on
+the failed trial. For one release each class below also inherits the builtin it replaced, so
+existing `except ValueError` (or `KeyError`, `RuntimeError`, `FileNotFoundError`, ...) clauses keep
+working; catch the honestsweep class, the builtin base will be dropped.
+
+| Class | Also a | Raised for | CLI exit |
+|---|---|---|---|
+| `HonestSweepError` | `Exception` | base of all below (an unclassified one exits 1) | 1 |
+| `UsageError` | `ValueError` | a bad argument or call order: invalid study name, `periods_per_year`, `timeout`, `n_jobs`, `backend`, `reset()` without `confirm=True`, ambiguous trial params | 2 |
+| `UsageTypeError` | `UsageError`, `TypeError` | an argument of the wrong type (`n`, `tags`, a trial reference) | 2 |
+| `StrategyNotRegisteredError` | `UsageError`, `RuntimeError` | `run()` or `results()` before `@study.strategy` | 2 |
+| `MissingDataError` | `UsageError`, `RuntimeError` | the call needs `data=...` and the study has none | 2 |
+| `UnknownTrialError` | `UsageError`, `KeyError` | `annotate()` with a cache_key or params that match no trial | 2 |
+| `StudyNotFoundError` | `FileNotFoundError` | `Study.open` of a study that does not exist | 1 |
+| `IdentityError` | `ValueError` | a strategy or params that cannot be hashed stably | 1 |
+| `StrategySourceError` | `IdentityError` | the strategy's source cannot be read | 1 |
+| `UnstableParamError` | `IdentityError` | a param value whose repr contains a memory address | 1 |
+| `LedgerError` | `RuntimeError` | base of the ledger errors | 1 |
+| `LedgerLostHistoryError` | `LedgerError` | `returns/*.parquet` files exist but the ledger has no rows | 1 |
+| `LedgerReadOnlyError` | `LedgerError`, `PermissionError` | writing to read-only storage, or a read-only open with an unmerged `-wal` file | 1 |
+| `LedgerCorruptError` | `LedgerError`, `ValueError` | an unusable cache_key, or a corrupt `periods_per_year` in the meta table | 1 |
+| `ExecutionError` | | base of the backend errors | 1 |
+| `WorkerPoolError` | `ExecutionError`, `RuntimeError` | the worker pool died or could not start | 1 |
+| `BackendUnavailableError` | `ExecutionError`, `ImportError` | the `ray` backend or the Optuna adapter without its package installed | 1 |
+| `AnalysisError` | `ValueError` | nothing to analyse or report on | 1 |
+| `NoSuccessfulTrialsError` | `AnalysisError` | `honest()`, `best()` and friends when no trial succeeded | 1 |
+
+`exit_code_for(exc)` returns the status the `honestsweep` command exits with for an exception; the
+CLI reads it from the class (`exit_code`), so a new error class needs no change in `cli.py`.
+
+## `honestsweep.diagnostics`
+
+Everything honestsweep tells you about a result is a `Diagnostic(code, severity, message, details)`:
+a frozen record with a stable `code`, a `severity`, one `message` and a `details` mapping.
+`Honest.diagnostics` lists them, `Honest.flags` is their messages, the report, `honestsweep show`
+and Python warnings render the same record, so one condition reads the same everywhere.
+
+Severity decides where it appears: `warning` is also a Python `UserWarning` (shown once, see below),
+`caution` and `info` only appear in `Honest.diagnostics`, the report and `honestsweep show`. A
+warning never changes a statistic or the verdict.
+
+| Code | Severity | Meaning | `details` keys |
+|---|---|---|---|
+| `env.mismatch` | warning | the ledger was written under a different Python minor or pandas major; `cache_key` may differ and N can inflate. Warned once per process when the study is opened | `differences` |
+| `keys.invalid_skipped` | warning | ledger rows with an unsafe `cache_key` were left out of the results (they still count toward N). Warned once per key per `Results` | `rows`, `keys` |
+| `windows.multi` | warning | the same trials were run on several data hashes; N does not grow with data windows. Warned once per `Study` object | `n_windows`, `n_pairs` |
+| `autocorr.high` | caution | the best trial's returns are autocorrelated (20-lag VIF above 2), so PSR and DSR are probably overconfident | `lag1`, `vif`, `threshold` |
+| `stats.undefined` | caution | the deflated Sharpe probability or PBO is NaN | |
+| `dsr.below_threshold` | caution | raw-N deflated Sharpe probability below 0.95 | `dsr`, `n`, `threshold` |
+| `dsr.effective_diagnostic` | info | the effective-N figure passes while the raw-N one does not (diagnostic only) | `dsr_effective_n` |
+| `pbo.high` | caution | probability of backtest overfitting above 0.5 | `pbo`, `threshold` |
+| `n.few_trials` | caution | fewer than 20 successful trials, statistics are rough | `n_ok` |
+| `n.external` | info | external trials count toward raw N only | `n` |
+
+| Name | Meaning |
+|---|---|
+| `Diagnostic` | the record; `str(d)` is `d.message`, `d.to_dict()` is JSON-ready (`show --json` lists them under `diagnostics`) |
+| `CODES` | dict of every code to `(severity, docs hint)` |
+| `Channel` | collects diagnostics; `emit(d, once=..., scope=..., context=..., stacklevel=2)` also raises a `UserWarning` for a `warning`-severity one, `collect(d)` only records it |
+| `render_warning(d, context="")`, `render_cli(d)` | the Python-warning text and the `honestsweep show` line |
+| `reset_seen()` | forget which once-per-process warnings were already shown |
+| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials` | the builders: the one place each code's message is written |
 
 ## `honestsweep.stats`
 

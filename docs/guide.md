@@ -140,7 +140,7 @@ Workers only compute; the parent writes the ledger.
 !!! warning "Scripts need an `if __name__ == \"__main__\":` guard"
     On macOS and Windows (and Linux with Python 3.14+), worker processes start by re-importing
     your script. Without a guard they re-run `Study.run` themselves and die, and honestsweep
-    raises `RuntimeError: A worker process died before returning a result...` (chained to the
+    raises `WorkerPoolError` (a `RuntimeError`): `A worker process died before returning a result...` (chained to the
     original `BrokenProcessPool`). Keep the run under the guard:
 
     ```python

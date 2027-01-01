@@ -5,7 +5,6 @@ import os
 import platform
 import socket
 import sys
-import warnings
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,7 +14,17 @@ import pandas as pd
 from tqdm.auto import tqdm
 
 from . import __version__
+from . import diagnostics as dg
 from .backends.local import check_timeout, run_local
+from .diagnostics import Channel
+from .errors import (
+    MissingDataError,
+    StrategyNotRegisteredError,
+    StudyNotFoundError,
+    UnknownTrialError,
+    UsageError,
+    UsageTypeError,
+)
 from .grid import expand_grid
 from .hashing import cache_key, canonical_params, code_hash, data_hash
 from .ledger import Ledger, home
@@ -74,7 +83,7 @@ def _infer_ppy(idx) -> int:
 
 def _check_name(name: str) -> None:
     if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
-        raise ValueError(f"invalid study name {name!r}: must be a plain folder name")
+        raise UsageError(f"invalid study name {name!r}: must be a plain folder name")
 
 def _resolve_progress(progress: bool | None) -> bool:
     """Explicit argument > HONESTSWEEP_PROGRESS env var (0/1) > auto (stderr is a TTY or a notebook)."""
@@ -96,9 +105,6 @@ def _resolve_progress(progress: bool | None) -> bool:
         return False
 
 
-_WARNED: set = set()  # (ledger folder, message) pairs already warned about in this process
-
-
 class Study:
     def __init__(self, name: str, data=None, root: str | Path | None = None):
         if root is None:
@@ -107,11 +113,9 @@ class Study:
         self.data = data
         self.root = Path(root) if root else home() / name
         self.ledger = Ledger(self.root)
-        msg = self.ledger.env_warning()
-        if msg and (str(self.root.resolve()), msg) not in _WARNED:
-            _WARNED.add((str(self.root.resolve()), msg))
-            warnings.warn(f"study {name!r}: {msg} (see docs/troubleshooting.md, 'Python or pandas "
-                          "version changed')", UserWarning, stacklevel=2)
+        self._diag_seen: set = set()  # warnings already shown for this Study (see diagnostics.Channel)
+        Channel().emit(self.ledger.env_diagnostic(), once=dg._SEEN, scope=str(self.root.resolve()),
+                       context=f"study {name!r}: ")
         self._fn: Callable | None = None
         self._code_hash: str | None = None
         self._data_hash = data_hash(data) if data is not None else None
@@ -122,7 +126,7 @@ class Study:
             _check_name(name)
         root = Path(root) if root else home() / name
         if not (root / "ledger.sqlite").exists():
-            raise FileNotFoundError(f"no study {name!r} under {root.parent}")
+            raise StudyNotFoundError(f"no study {name!r} under {root.parent}")
         return cls(name, data=data, root=root)
 
     # -- strategy registration -------------------------------------------------
@@ -147,11 +151,11 @@ class Study:
         search...). They count toward N when deflating. Entries are cumulative and permanent:
         there is no way to remove or reduce them, not even by reset(). Returns the new total."""
         if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
-            raise TypeError(f"n must be a positive int, got {type(n).__name__}")
+            raise UsageTypeError(f"n must be a positive int, got {type(n).__name__}")
         if n <= 0:
-            raise ValueError(f"n must be a positive int, got {n}; external trials can only be added")
+            raise UsageError(f"n must be a positive int, got {n}; external trials can only be added")
         if not isinstance(reason, str) or not reason.strip():
-            raise ValueError("reason is required: say where the extra trials were run")
+            raise UsageError("reason is required: say where the extra trials were run")
         self.ledger.add_external(int(n), reason.strip())
         self.ledger.log_event(f"external trials added: {int(n)} ({reason.strip()})")
         return self.ledger.external_total()
@@ -165,7 +169,7 @@ class Study:
         params dict. Stored apart from the trial rows, which are never modified. Returns the
         cache_key annotated."""
         if not isinstance(note, str) or not note.strip():
-            raise ValueError("note is required and must be a non-empty string")
+            raise UsageError("note is required and must be a non-empty string")
         if tags is None:
             tag_list = []
         elif isinstance(tags, str):
@@ -174,9 +178,9 @@ class Study:
             try:
                 tag_list = list(tags)
             except TypeError:
-                raise TypeError("tags must be a string or a list of strings") from None
+                raise UsageTypeError("tags must be a string or a list of strings") from None
         if not all(isinstance(t, str) and t.strip() for t in tag_list):
-            raise ValueError("tags must be non-empty strings")
+            raise UsageError("tags must be non-empty strings")
         tag_list = [t.strip() for t in tag_list]
         key = self._resolve_trial(cache_key_or_params)
         self.ledger.add_annotation(key, note.strip(), tag_list)
@@ -185,7 +189,7 @@ class Study:
     def _resolve_trial(self, ref) -> str:
         if isinstance(ref, str):
             if not self.ledger.has_key(ref):
-                raise KeyError(f"no trial with cache_key {ref!r} in this study")
+                raise UnknownTrialError(f"no trial with cache_key {ref!r} in this study")
             return ref
         if isinstance(ref, dict):
             keys = self.ledger.keys_for_params(canonical_params(ref))
@@ -194,26 +198,26 @@ class Study:
                 if own in keys:
                     return own
             if not keys:
-                raise KeyError(f"no trial with params {ref!r} in this study")
+                raise UnknownTrialError(f"no trial with params {ref!r} in this study")
             if len(keys) > 1:
-                raise ValueError(f"params {ref!r} match {len(keys)} trials (different code or data); "
+                raise UsageError(f"params {ref!r} match {len(keys)} trials (different code or data); "
                                  "pass the cache_key instead")
             return keys[0]
-        raise TypeError("expected a cache_key string or a params dict, got " + type(ref).__name__)
+        raise UsageTypeError("expected a cache_key string or a params dict, got " + type(ref).__name__)
 
     def results(self) -> Results:
         """Results for the registered strategy, built from the cache. Runs nothing."""
         if self._fn is None:
-            raise RuntimeError("no strategy registered: register one with @study.strategy "
+            raise StrategyNotRegisteredError("no strategy registered: register one with @study.strategy "
                                "(the same function you ran) before calling results()")
         if self.data is None:
-            raise RuntimeError("Study needs data=... to select the trials of the current data; "
+            raise MissingDataError("Study needs data=... to select the trials of the current data; "
                                "reopen with Study.open(name, data=...)")
         t = self.ledger.trials()
         cached = t[(t["code_hash"] == self._code_hash) & (t["data_hash"] == self._data_hash)
                    & (t["status"] == "ok")]
         if cached.empty:
-            raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
+            raise UsageError("nothing cached for this strategy and data: call study.run(grid) first")
         ppy = periods_per_year_from_meta(self.ledger.get_meta("periods_per_year"), None)
         if ppy is None:
             ppy = _infer_ppy(self.data.index if hasattr(self.data, "index") else None)
@@ -225,7 +229,7 @@ class Study:
 
     def reset(self, confirm: bool = False) -> None:
         if not confirm:
-            raise ValueError("reset() wipes the study history; pass confirm=True")
+            raise UsageError("reset() wipes the study history; pass confirm=True")
         self.ledger.log_event("study reset: history wiped")
         with self.ledger.con:
             self.ledger.con.execute("DELETE FROM trials")
@@ -245,7 +249,7 @@ class Study:
             periods_per_year = check_periods_per_year(periods_per_year)
         if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
             if backend != "local":
-                raise ValueError(
+                raise UsageError(
                     f"sampler= only supports backend='local' (got {backend!r}): the Optuna adapter "
                     "asks and tells trials from this process. For parallelism use n_jobs=N with "
                     "the local backend; for a time limit use timeout=SECONDS.")
@@ -255,14 +259,14 @@ class Study:
         if n_jobs is None:
             n_jobs = -1
         if self._fn is None:
-            raise RuntimeError("register a strategy with @study.strategy first")
+            raise StrategyNotRegisteredError("register a strategy with @study.strategy first")
         if self.data is None:
-            raise RuntimeError("Study needs data=... to run")
+            raise MissingDataError("Study needs data=... to run")
         if backend not in ("local", "ray"):
-            raise ValueError(f"unknown backend {backend!r}: choose 'local' or 'ray'")
+            raise UsageError(f"unknown backend {backend!r}: choose 'local' or 'ray'")
         check_timeout(timeout)
         if backend == "ray" and timeout is not None:
-            raise ValueError("timeout is only supported by the 'local' backend")
+            raise UsageError("timeout is only supported by the 'local' backend")
         ch, dh = self._code_hash, self._data_hash
         configs = expand_grid(grid)
         todo, cached = [], 0

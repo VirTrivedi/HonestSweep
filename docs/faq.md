@@ -60,7 +60,7 @@ are not supported with Ray.
 
 ## FAQ
 
-**`RuntimeError: A worker process died before returning a result`, what do I do?** Almost always
+**`WorkerPoolError: A worker process died before returning a result`, what do I do?** Almost always
 a script that calls `study.run(...)` at top level. On macOS and Windows the worker processes
 re-import the script, so wrap the call in `if __name__ == "__main__":`. Notebooks and `n_jobs=1`
 do not need this. If the guard is already there, the strategy is killing its process (segfault,

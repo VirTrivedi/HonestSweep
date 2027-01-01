@@ -11,6 +11,8 @@ import cloudpickle
 import numpy as np
 import pandas as pd
 
+from ..errors import UsageError, WorkerPoolError
+
 _STATE: dict = {}
 
 
@@ -58,8 +60,8 @@ _POOL_HELP = (
 )
 
 
-def _pool_error(orig: BaseException) -> RuntimeError:
-    return RuntimeError(_POOL_HELP.format(orig=f"{type(orig).__name__}: {orig}"))
+def _pool_error(orig: BaseException) -> WorkerPoolError:
+    return WorkerPoolError(_POOL_HELP.format(orig=f"{type(orig).__name__}: {orig}"))
 
 
 def check_timeout(timeout: float | None) -> None:
@@ -67,7 +69,7 @@ def check_timeout(timeout: float | None) -> None:
         return
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float, np.integer, np.floating)) \
             or not (0 < timeout < float("inf")):
-        raise ValueError(f"timeout must be a positive number of seconds or None, got {timeout!r}")
+        raise UsageError(f"timeout must be a positive number of seconds or None, got {timeout!r}")
 
 
 def _timeout_worker(conn, fn_bytes: bytes, data_bytes: bytes) -> None:
@@ -143,7 +145,7 @@ def _run_with_timeout(fn: Callable, data, tasks: list[tuple[int, dict]], n_jobs:
                         code = w["proc"].exitcode
                         kill(w)
                         if task is None:
-                            raise RuntimeError(
+                            raise WorkerPoolError(
                                 "timeout worker died during startup. If your script has no "
                                 "`if __name__ == \"__main__\":` guard around Study.run, add one "
                                 "(required on macOS/Windows), or pass n_jobs=1.") from None

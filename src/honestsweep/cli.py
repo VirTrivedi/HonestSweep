@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .diagnostics import data_windows, render_cli
+from .errors import HonestSweepError, UsageError, exit_code_for
 from .ledger import home
 from .study import Study
 
@@ -17,7 +19,7 @@ from .study import Study
 def _check_name(name: str) -> None:
     # same rule as Study(): a plain folder name, so a study can never resolve outside the home dir
     if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
-        raise ValueError(f"invalid study name {name!r}: must be a plain folder name")
+        raise UsageError(f"invalid study name {name!r}: must be a plain folder name")
 
 
 def _finite(o):
@@ -111,10 +113,8 @@ def _main(argv=None) -> int:
     try:
         _check_name(a.study)
         s = Study.open(a.study)
-    except ValueError as e:
-        print(f"honestsweep: {e}", file=sys.stderr); return 2
-    except FileNotFoundError as e:
-        print(f"honestsweep: {e}", file=sys.stderr); return 1
+    except HonestSweepError as e:
+        print(f"honestsweep: {e}", file=sys.stderr); return exit_code_for(e)
     if a.cmd == "export":
         cols, rows = _ledger_rows(s)
         data = _render_export(cols, rows, a.format).encode("utf-8")
@@ -129,8 +129,8 @@ def _main(argv=None) -> int:
     if a.cmd in ("report", "show"):
         try:
             _ledger_ppy(s)
-        except ValueError as e:
-            print(f"honestsweep: {e}", file=sys.stderr); return 1
+        except HonestSweepError as e:
+            print(f"honestsweep: {e}", file=sys.stderr); return exit_code_for(e)
     t = s.trials()
     if a.cmd == "show" and a.json:
         ok = t[t.status == "ok"]
@@ -144,25 +144,22 @@ def _main(argv=None) -> int:
     if a.cmd == "show":
         print(f"{a.study}: {len(t)} ledger rows, {t[['code_hash','params']].drop_duplicates().shape[0]} distinct trials, "
               f"{(t.status == 'failed').sum()} failed, {t.code_hash.nunique()} code version(s)")
-        env_msg = s.ledger.env_warning()
-        if env_msg:
-            print(f"warning: {env_msg}")
+        if (d := s.ledger.env_diagnostic()) is not None:
+            print(render_cli(d))
         n_ext = s.ledger.external_total()
         if n_ext:
             print(f"{n_ext} external trial(s) recorded; they count toward N")
-        from .results import data_window_message, data_window_stats
-        n_win, n_multi = data_window_stats(t)
-        if n_multi:
-            print("warning: " + data_window_message(n_win, n_multi))
+        from .results import autocorr_diagnostic, data_window_stats
+        if (d := data_windows(*data_window_stats(t))) is not None:
+            print(render_cli(d))
         print(t.tail(10)[["trial_id", "params", "status", "sharpe"]].to_string(index=False))
         ok = t[t.status == "ok"]
         if not ok.empty:
-            from .results import Results, autocorr_message
-            from .stats.core import AUTOCORR_VIF_FLAG
+            from .results import Results
             s._data_hash = ok.iloc[-1]["data_hash"]
             ac1, vif = Results(s, _ledger_ppy(s))._autocorrelation()
-            if vif is not None and vif > AUTOCORR_VIF_FLAG:
-                print(autocorr_message(ac1, vif))
+            if (d := autocorr_diagnostic(ac1, vif)) is not None:
+                print(render_cli(d))
         return 0
     # report needs the data hash of the latest ok trial; reopen without data via ledger only
     from .results import Results

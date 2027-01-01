@@ -12,8 +12,8 @@ import pandas as pd
 import pytest
 
 import honestsweep as hs
+from honestsweep import diagnostics
 from honestsweep import ledger as ledger_mod
-from honestsweep import study as study_mod
 from honestsweep.cli import main
 
 FIX = Path(__file__).parent / "fixtures" / "ledger_0_1_0"
@@ -30,7 +30,7 @@ def strat(d, k=1):
 
 @pytest.fixture(autouse=True)
 def _fresh_warned():
-    study_mod._WARNED.clear()
+    diagnostics.reset_seen()
 
 
 def _run(root, grid=None):
@@ -125,7 +125,7 @@ def test_cli_show_and_report_surface_it(tmp_path, monkeypatch, capsys):
     with pytest.warns(UserWarning):
         assert main(["show", "s"]) == 0
     assert "warning: this ledger was written under a different environment" in capsys.readouterr().out
-    study_mod._WARNED.clear()
+    diagnostics.reset_seen()
     out = tmp_path / "r.html"
     with pytest.warns(UserWarning):
         assert main(["report", "s", "-o", str(out)]) == 0

@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 
 from .. import __version__
 from .. import stats as st
+from ..errors import AnalysisError
 from ..results import autocorr_message
 
 CSS = """body{font-family:system-ui,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1rem;color:#222}
@@ -262,7 +263,7 @@ def _write_no_success_report(res, path: str) -> str:
     this page says so, shows N, and lists the failures. A study with no trials at all raises."""
     trials = res.trials
     if trials.empty:
-        raise ValueError("no trials recorded for the current data; nothing to report")
+        raise AnalysisError("no trials recorded for the current data; nothing to report")
     all_t = res.all_trials
     n_raw = int(all_t.drop_duplicates(["code_hash", "params"]).shape[0]) + res.study.ledger.external_total()
     failed = trials[trials["status"] != "ok"]

@@ -1,4 +1,4 @@
-"""Text quoted in fenced blocks of docs/interpreting.md must exist in results.py."""
+"""Text quoted in fenced blocks of docs/interpreting.md must exist in results.py or diagnostics.py."""
 from __future__ import annotations
 
 import re
@@ -6,7 +6,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "docs" / "interpreting.md"
-SOURCE = ROOT / "src" / "honestsweep" / "results.py"
+SOURCES = [ROOT / "src" / "honestsweep" / "results.py", ROOT / "src" / "honestsweep" / "diagnostics.py"]
+SOURCE_TEXT = "\n".join(p.read_text() for p in SOURCES)
 
 
 def _squash(s: str) -> str:
@@ -23,7 +24,7 @@ def test_page_has_quoted_blocks():
 
 
 def test_quoted_verdict_and_flag_text_exists_in_source():
-    src = _squash(SOURCE.read_text())
+    src = _squash(SOURCE_TEXT)
     missing = []
     for line in _fenced_text_lines():
         # numbers and sentence punctuation are filled in by f-strings; check the static words
@@ -35,7 +36,7 @@ def test_quoted_verdict_and_flag_text_exists_in_source():
 
 
 def test_quoted_verdict_words_exist_in_source():
-    src = SOURCE.read_text()
+    src = SOURCE_TEXT
     for phrase in ("likely overfit", "survives deflation", "few trials: statistics are rough"):
         assert phrase in src
         assert phrase in PAGE.read_text()

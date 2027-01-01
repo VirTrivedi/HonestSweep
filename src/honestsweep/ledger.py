@@ -16,6 +16,9 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .diagnostics import Diagnostic, env_mismatch
+from .errors import LedgerCorruptError, LedgerError, LedgerLostHistoryError, LedgerReadOnlyError  # noqa: F401  (LedgerError is re-exported)
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS trials (
   trial_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -84,10 +87,6 @@ def _newest_age(files) -> float:
     return min(ages) if ages else float("inf")
 
 
-class LedgerError(RuntimeError):
-    """The ledger on disk is missing history it should have, or cannot be used as it is."""
-
-
 def _can_write(root: Path) -> bool:
     db = root / "ledger.sqlite"
     return os.access(root, os.W_OK) and (not db.exists() or os.access(db, os.W_OK))
@@ -136,7 +135,7 @@ class Ledger:
         """
         wal = Path(str(self.db_path) + "-wal")
         if wal.exists() and wal.stat().st_size > 0:
-            raise LedgerError(
+            raise LedgerReadOnlyError(
                 f"ledger {self.db_path} is read-only but has an unmerged write-ahead log "
                 f"({wal.name}); open it once on writable storage (or copy the folder somewhere "
                 "writable) so the log is merged into ledger.sqlite")
@@ -168,7 +167,7 @@ class Ledger:
                 orphans = list((self.root / "returns").glob("*.parquet"))
         if orphans:
             self.con.close()
-            raise LedgerError(
+            raise LedgerLostHistoryError(
                 f"ledger {self.db_path} has no trials, but {len(orphans)} returns file(s) exist in "
                 f"{self.root / 'returns'}: the trial history appears to have been lost (empty or "
                 "replaced ledger.sqlite, dropped table, deleted -wal file). Restore ledger.sqlite "
@@ -177,7 +176,7 @@ class Ledger:
 
     def _writable(self) -> None:
         if self.readonly:
-            raise PermissionError(f"ledger {self.db_path} is on read-only storage; it cannot be written")
+            raise LedgerReadOnlyError(f"ledger {self.db_path} is on read-only storage; it cannot be written")
 
     def set_meta(self, key: str, value) -> None:
         self._writable()
@@ -193,7 +192,7 @@ class Ledger:
         # cache_key comes from a SQLite row, which may belong to a shared or merged ledger;
         # never let it escape the returns/ folder.
         if not isinstance(cache_key, str) or not _SAFE_KEY.fullmatch(cache_key):
-            raise ValueError(f"invalid cache_key {cache_key!r}: expected a short [A-Za-z0-9_-] token")
+            raise LedgerCorruptError(f"invalid cache_key {cache_key!r}: expected a short [A-Za-z0-9_-] token")
         return self.root / "returns" / f"{cache_key}.parquet"
 
     @contextmanager
@@ -403,13 +402,13 @@ class Ledger:
                 out.append(f"{label} {was} -> {now[key]}")
         return out
 
+    def env_diagnostic(self) -> Diagnostic | None:
+        """The ``env.mismatch`` diagnostic, or None when the environment matches (or was not recorded)."""
+        return env_mismatch(self.env_mismatches())
+
     def env_warning(self) -> str | None:
-        diff = self.env_mismatches()
-        if not diff:
-            return None
-        return ("this ledger was written under a different environment (" + ", ".join(diff) + "): "
-                "code_hash, data_hash and cache_key may differ, so earlier cached trials can run "
-                "again and N can inflate")
+        d = self.env_diagnostic()
+        return None if d is None else d.message
 
     def forget_env(self) -> None:
         with self.con:
