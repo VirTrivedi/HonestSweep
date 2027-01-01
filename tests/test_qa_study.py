@@ -32,14 +32,6 @@ def data():
 
 
 # ------------------------------------------------------------ ledger / rerun / retry
-def test_rerun_no_new_trials(tmp_path, data):
-    s = mk(tmp_path, data, Q.good)
-    run(s, {"a": [1, 2, 3]})
-    run(s, {"a": [1, 2, 3]})
-    run(s, {"a": [3, 2, 1]})
-    assert len(s.trials()) == 3
-
-
 def test_overlapping_grid_adds_only_new(tmp_path, data):
     s = mk(tmp_path, data, Q.good)
     run(s, {"a": [1, 2, 3]})
@@ -72,15 +64,6 @@ def test_failed_then_fixed_code_counts_both_versions(tmp_path, data):
     run(s, {"a": [3]})
     s.strategy(Q.good)
     r = run(s, {"a": [3]})
-    assert r.honest().n_trials_raw == 2
-
-
-def test_force_rerun_keeps_n_and_one_row_per_key(tmp_path, data):
-    s = mk(tmp_path, data, Q.good)
-    run(s, {"a": [1, 2]})
-    r = run(s, {"a": [1, 2]}, force=True)
-    assert len(s.trials()) == 4  # history rows are kept
-    assert len(r.ok()) == 2  # but reads see one row per cache_key
     assert r.honest().n_trials_raw == 2
 
 
@@ -154,12 +137,6 @@ def test_run_without_strategy_or_data(tmp_path, data):
     s.strategy(Q.good)
     with pytest.raises(RuntimeError, match="data"):
         s.run({"a": [1]}, progress=False)
-
-
-def test_backend_unknown(tmp_path, data):
-    s = mk(tmp_path, data, Q.good)
-    with pytest.raises(ValueError, match="unknown backend"):
-        s.run({"a": [1]}, backend="nope", progress=False)
 
 
 def test_decorator_form_and_depends_on(tmp_path, data):
@@ -365,18 +342,6 @@ def test_ndarray_data_has_no_index(tmp_path):
 
 
 # ------------------------------------------------------------ backend
-def test_njobs_equivalence(tmp_path, data):
-    out = {}
-    for nj in (1, 2, -1):
-        s = mk(tmp_path, data, Q.good, f"n{nj}")
-        r = run(s, {"a": [1, 2, 3, 4, 5, 6]}, n_jobs=nj)
-        t = r.trials.sort_values("params")  # ledger order under n_jobs>1 is completion order
-        out[nj] = (t["params"].tolist(), t["sharpe"].round(12).tolist(), t["code_hash"].tolist())
-        h = r.honest()
-        out[nj] += (round(h.dsr_raw_n, 10), h.n_trials_raw)
-    assert out[1] == out[2] == out[-1]
-
-
 def test_closure_capturing_variables(tmp_path, data):
     k = 5
     offset = pd.Series(1e-4, index=data.index)

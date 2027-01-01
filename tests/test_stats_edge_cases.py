@@ -1,4 +1,4 @@
-"""Edge-case probes for honestsweep.stats (complements test_stats_*.py and test_qa_stats.py).
+"""Edge-case probes for honestsweep.stats (complements test_stats_*.py).
 
 Only behavior that is clearly right is asserted. Behavior that is questionable is
 deliberately NOT asserted; it is described in the PR body instead.
@@ -543,3 +543,63 @@ def test_cscv_scale_invariant_at_tiny_scales(scale):
     scaled = st.cscv(x * scale, S=8)
     assert scaled.pbo == base.pbo
     np.testing.assert_allclose(scaled.logits, base.logits)
+
+
+# ------------------------------------------- moved from the retired test_qa_stats.py
+# (the only tests with these scenarios; everything else in that file had a same-or-stronger
+# twin above)
+@pytest.mark.parametrize(
+    "T,S,N",
+    [(100, 16, 5), (103, 16, 3), (97, 16, 4), (100, 14, 3), (100, 2, 3),
+     (8, 16, 3), (4, 16, 2), (100, 16, 2), (100, 16, 300)],
+)
+def test_cscv_runs_and_result_invariants_over_shapes(T, S, N):
+    c = st.cscv(mat(T, N, seed=1), S=S)
+    assert 0.0 <= c.pbo <= 1.0
+    assert c.S % 2 == 0 and c.S <= S
+    assert T // c.S >= 2
+    assert len(c.logits) == c.n_combinations == len(c.is_sharpe) == len(c.oos_sharpe)
+    assert np.isfinite(c.logits).all()
+
+
+def test_cscv_pure_noise_pbo_near_half_and_true_edge_low():
+    pbos = [st.cscv(mat(400, 30, seed=s), S=10).pbo for s in range(5)]
+    assert 0.2 < np.mean(pbos) < 0.8
+    x = mat(400, 30, seed=9)
+    x[:, 0] += 0.03  # dominant strategy in every block (scale matches mat's 0.01 sigma)
+    assert st.cscv(x, S=10).pbo < 0.1
+
+
+def test_dsr_is_monotone_non_increasing_in_n():
+    prev = 2
+    for n in [1, 2, 10, 100, 1e4, 1e12]:
+        d = st.dsr(0.2, 250, 0.0, 3.0, n, 0.01)
+        assert 0 <= d <= prev + 1e-12
+        prev = d
+
+
+def test_effn_two_blocks_found():
+    b1, b2 = mat(300, 1, seed=1), mat(300, 1, seed=2)
+    x = np.hstack([b1 + 0.1 * mat(300, 5, seed=3), b2 + 0.1 * mat(300, 5, seed=4)])
+    k, lab, _ = st.effective_n_clustering(x)
+    assert k == 2
+    assert len(set(lab[:5])) == 1 and len(set(lab[5:])) == 1 and lab[0] != lab[5]
+
+
+def test_effn_large_n_samples_columns():
+    k, lab, order = st.effective_n_clustering(mat(60, 800), max_trials=200)
+    assert len(lab) == 800 and sorted(order) == list(range(800))
+    assert lab.min() == 0 and lab.max() == k - 1
+
+
+# constant columns have zero variance: the correlation matrix must not produce NaN
+# (the only tests that reach the constant-column branch in stats/effective_n.py)
+@pytest.mark.parametrize("n_const,n_var", [(2, 2), (4, 0)])
+def test_effn_constant_columns_no_crash_no_nan(n_const, n_var):
+    x = np.hstack([mat(100, n_var, seed=5), np.ones((100, n_const))]) if n_var else np.ones((100, n_const))
+    k, lab, _ = st.effective_n_clustering(x)
+    assert np.isfinite(k) and len(lab) == n_var + n_const
+    v = st.effective_n_fallback(x)
+    assert np.isfinite(v) and 1 <= v <= n_var + n_const
+    if not n_var:  # all-identical constant columns are one cluster
+        assert k == 1 and v == pytest.approx(1.0)

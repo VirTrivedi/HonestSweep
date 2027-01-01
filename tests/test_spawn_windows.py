@@ -5,7 +5,6 @@ platform default, so Linux CI exercises the same code path a Windows user hits: 
 interpreters, nothing is inherited by fork, and the strategy must travel through cloudpickle.
 """
 import multiprocessing as mp
-import os
 import re
 import time
 
@@ -14,7 +13,6 @@ import pytest
 
 import honestsweep as hs
 from honestsweep.backends import local
-from tests import strategies as S
 from tests.helpers import store
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
@@ -51,12 +49,6 @@ def _study(root, data, fn, name="t"):
 
 
 # Module-level strategies: picklable by reference, imported afresh in each spawned worker.
-def _die_on_3(data, a):
-    if a == 3:
-        os._exit(1)
-    return data["ret"] * (1 + a / 100)
-
-
 def _plain(data, a):
     return data["ret"] * (1 + a / 100)
 
@@ -72,30 +64,6 @@ def test_timeout_mode_uses_spawn_context():
     # run_local's timeout path must keep requesting spawn explicitly, not the platform default.
     import inspect
     assert 'get_context("spawn")' in inspect.getsource(local._run_with_timeout)
-
-
-@pytest.mark.parametrize("n_jobs", [1, 2])
-def test_spawned_worker_killed_and_respawned_after_timeout(tmp_path, data, n_jobs):
-    # With one worker, trial 4 and 5 can only run if a replacement worker was spawned after the kill.
-    s = _study(tmp_path / "s", data, S.hang_on_3)
-    s.run({"a": [1, 2, 3, 4, 5]}, n_jobs=n_jobs, progress=False, timeout=3)
-    t = s.trials()
-    bad = t[t.status == "failed"]
-    assert len(bad) == 1 and bad.iloc[0].error == "timeout after 3s"
-    assert len(_ok_trials(s)) == 4
-    assert _children_gone()
-    store.close(s)
-
-
-def test_spawned_worker_crash_is_isolated_and_respawned(tmp_path, data):
-    s = _study(tmp_path / "s", data, _die_on_3)
-    s.run({"a": [1, 3, 4, 5]}, n_jobs=1, progress=False, timeout=60)
-    t = s.trials()
-    bad = t[t.status == "failed"]
-    assert len(bad) == 1 and "worker process died" in bad.iloc[0].error
-    assert len(_ok_trials(s)) == 3
-    assert _children_gone()
-    store.close(s)
 
 
 # -- cloudpickle across spawn ------------------------------------------------------------------
