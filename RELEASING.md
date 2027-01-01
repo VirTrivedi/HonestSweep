@@ -2,7 +2,7 @@
 
 This is the exact procedure the repository uses, as it works on `main`. It was written from
 `.github/workflows/release.yml`, `.github/workflows/ci.yml`, `pyproject.toml`, `CHANGELOG.md`,
-the git history and the one release so far (v0.1.0). Replace `X.Y.Z` with the new version.
+the git history and the releases so far (v0.1.0 to v0.2.1). Replace `X.Y.Z` with the new version.
 
 ## What happened for v0.1.0
 
@@ -18,7 +18,7 @@ the git history and the one release so far (v0.1.0). Replace `X.Y.Z` with the ne
    using trusted publishing (OIDC, `id-token: write`). No API token is stored anywhere.
 7. The release was then verified by installing from PyPI. No GitHub Release was created for v0.1.0 (only the tag exists).
 
-What the workflow does now (added after v0.1.0, not yet exercised by a real tag): a `verify` job
+What the workflow does now (added after v0.1.0, exercised by every tag since v0.2.0): a `verify` job
 sits between `build` and `publish` and must pass before the `pypi` approval prompt appears; after
 `publish` succeeds, `smoke` runs the post-publish install test and `github-release` creates the
 GitHub Release whose notes are the tag's `CHANGELOG.md` section (`.github/scripts/extract_changelog.py`). It still does not run lint (CI does).
@@ -184,19 +184,10 @@ The owner and repository are the values `gh repo view --json nameWithOwner` repo
 environment (Settings, Environments) must exist with at least one required reviewer. For a project that
 does not yet exist on PyPI, add it as a "pending publisher" with the same values.
 
-## 7. Open items that affect releases
+## 7. Things that affect releases
 
-Checked against GitHub when this file was written; re-check before relying on them
-(`gh pr view N --json state`).
-
-- If merged: PR #44 (add lower bounds to runtime dependencies). Until it merges, `pyproject.toml`
-  declares runtime dependencies with no lower bounds, so an install can resolve very old versions of
-  pandas, numpy and friends.
-- If merged: PR #13 (post-publish smoke test, Dependabot, Python 3.14). It adds a smoke job after
-  publishing; once merged, check that job in the Release run in addition to the manual
-  verification above, and update this file to match what the job actually does.
-- If merged: PR #42 (minimum dependency versions workflow and proposed lower bounds). It adds a CI job
-  that tests the lowest supported dependency versions; once merged, require it to be green in step 1.
-
-All three were open (not merged) when this file was written, so none of them is part of the
-current procedure.
+- Runtime dependencies have lower bounds, and the `Minimum dependency versions` workflow
+  (`min-deps.yml`) tests the lowest supported versions; require it to be green in step 1.
+- The `github-release` and post-publish `smoke` jobs run after `publish`; check both in the
+  Release run in addition to the manual verification above.
+- Dependabot (`.github/dependabot.yml`) opens update PRs for workflow actions and dependencies.

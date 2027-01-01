@@ -5,25 +5,14 @@ statistics can mislead.
 
 ## Effective-N fallback formula
 
-`n_trials_effective_simple` uses \(N_{\text{eff}} \approx \bar\rho + (1-\bar\rho)N\), from
-Bailey and López de Prado (2014), Appendix A.3, equations (8) and (9), where \(\bar\rho\) is the
-mean off-diagonal correlation. The implementation matches the paper; the only difference is that
-honestsweep clips the result to \([1, N]\). It is reported alongside the clustering estimate and no
-DSR, flag or verdict uses it. Both are estimates; say so when you quote them.
-
-The clustering estimate itself is an ONC-style approximation (k-means with mean-silhouette
-selection), not the published algorithm of López de Prado and Lewis (2019): it uses the mean
-silhouette rather than the silhouette t-value, fewer restarts, a capped range of k, and no
-recursive refinement. See [Effective number of trials](statistics.md#effective-number-of-trials)
-for the full list. It has not been validated against their Monte Carlo results.
+`n_trials_effective_simple` is the simple fallback estimate and the clustering estimate is a
+simplified ONC-style approximation, not the published algorithm. Both are estimates, and
+no DSR, flag or verdict uses the fallback. The formula, the clipping and the list of differences
+from the paper are in [Effective number of trials](statistics.md#effective-number-of-trials).
 
 ## Ray backend
 
-The Ray backend is tested against an in-process fake of Ray's API and, where Ray is installed,
-a real single-machine Ray (verified with Ray 2.61.0 on Python 3.13, macOS). It has **not been run
-against a multi-node cluster**, so behaviour there (serialization of large data, worker loss,
-autoscaling) is unverified. Timeouts
-are not supported with Ray.
+See the [Ray status note](guide.md#backends) in the user guide.
 
 ## Deflation caveats
 
@@ -31,7 +20,7 @@ are not supported with Ray.
   probability computed under assumptions: trial Sharpes behave roughly like draws from one
   distribution, the returns are roughly stationary, and the best trial's skewness and kurtosis
   describe its sampling error. With few trials or short samples the numbers are rough, and
-  `honest()` says so when fewer than 20 trials were run.
+  `honest()` says so when fewer than 20 trials succeeded.
 - **The variance \(V\) is estimated from the trials you ran.** If your grid is narrow, \(V\) is
   small and \(SR_0\) is optimistic; if it contains many obviously bad configurations, \(V\) is
   large and \(SR_0\) is harsh. The result depends on the shape of the search space, which is
@@ -61,11 +50,10 @@ are not supported with Ray.
 ## FAQ
 
 **`RuntimeError: A worker process died before returning a result`, what do I do?** Almost always
-a script that calls `study.run(...)` at top level. On macOS and Windows the worker processes
-re-import the script, so wrap the call in `if __name__ == "__main__":`. Notebooks and `n_jobs=1`
-do not need this. If the guard is already there, the strategy is killing its process (segfault,
-`os._exit`, out of memory); run with `n_jobs=1` to see why. The original `BrokenProcessPool` is
-attached as the exception's cause.
+a script that calls `study.run(...)` at top level without the
+[`__main__` guard](troubleshooting.md#missing-if-__name__-__main__-guard). If the guard is already
+there, the strategy is killing its process (segfault, `os._exit`, out of memory); run with
+`n_jobs=1` to see why.
 
 **Does editing a comment add trials?** No. Comments, docstrings, whitespace, decorators and the
 function name are normalized away. Changing a constant or any logic does.

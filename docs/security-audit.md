@@ -1,4 +1,8 @@
-# Security audit (0.1.0 code on `main`)
+# Security audit (0.1.0 snapshot)
+
+!!! note "Archived"
+    This is a dated snapshot of the 0.1.0 code. Findings marked fixed were fixed in 0.1.x; the
+    regression tests in `tests/test_security.py` are the lasting record. It is not re-run per release.
 
 Scope: `src/honestsweep` at commit `1c44e88`. Method was a read of every module plus executable proofs
 with hostile inputs (plotly 7.3.0, pandas 3.1.2, pyarrow 27.0.0, Python 3.13). The regression tests are in

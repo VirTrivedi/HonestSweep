@@ -32,7 +32,7 @@ python -m pytest -q -p no:cacheprovider
 
 To see test coverage locally, run `python -m pytest -q --cov --cov-report=term-missing`.
 
-The full suite takes a couple of minutes: it includes concurrency tests (several writer
+The full suite takes several minutes (about 8 locally, 6 to 14 per CI cell): it includes concurrency tests (several writer
 processes on one ledger) and a kill-mid-sweep resume test, which is skipped on Windows.
 On pull requests CI runs both commands on Linux for Python 3.11 to 3.14 and on macOS and Windows for 3.11 and 3.14. A weekly run covers every OS and Python.
 
@@ -64,7 +64,7 @@ dependency) and run `pre-commit install` to run the same `ruff check` before eac
 `honestsweep.stats` is checked in three ways:
 
 - Known values and edge cases (constant, empty, NaN-containing and tiny series).
-- Property tests with `hypothesis` (see `tests/strategies.py`), e.g. invariance to
+- Property tests with `hypothesis` (see `tests/test_properties.py`), e.g. invariance to
   scaling and monotonicity of the deflated Sharpe in the number of trials.
 - Simulation: a planted real signal should give low PBO and a significant DSR, while
   pure noise swept over many configs should fail deflation
@@ -74,8 +74,4 @@ If you change a statistic, add a test of each kind where it makes sense.
 
 ## Releasing
 
-Bump `version` in `pyproject.toml`, move the Unreleased notes in `CHANGELOG.md` under the new
-version, and push a tag `vX.Y.Z`. The release workflow builds and publishes to PyPI via
-trusted publishing (configure a `pypi` environment and a trusted publisher on PyPI first).
-
-The full step-by-step procedure, including verification and recovery, is in [RELEASING.md](RELEASING.md).
+Pushing a `vX.Y.Z` tag publishes to PyPI via trusted publishing. The full step-by-step procedure, including verification and recovery, is in [RELEASING.md](RELEASING.md).
