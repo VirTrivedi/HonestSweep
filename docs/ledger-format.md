@@ -179,7 +179,7 @@ are the environment keys. They say which software created the study:
 | Key | Example | Meaning |
 | --- | --- | --- |
 | `env_python` | `3.12` | Python major.minor. |
-| `env_honestsweep` | `0.2.1` | honestsweep version. |
+| `env_honestsweep` | `0.3.0` | honestsweep version. |
 | `env_pandas` | `2` | pandas major version. |
 | `env_numpy` | `2` | numpy major version. |
 

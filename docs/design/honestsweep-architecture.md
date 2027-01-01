@@ -43,7 +43,7 @@ with a recommended default (section 10), and the maintainer accepted the default
 | #94 | merged | `report/` package: `string.Template` templates and package data, capped cluster heatmap, paginated trials table, reads the analysis layer |
 | #97 | merged | `backends/` (`Backend` protocol, `TrialOutcome`, local and Ray), `recording.py`, `ppy.py`, `progress.py`; `Study` slimmed to an orchestrator; `Study.run(sampler=, n_trials=)` removed; failure kinds `strategy`, `timeout`, `infra` |
 | #98 | merged | Optuna adapter `honestsweep.adapters.optuna.run` over the public `Study.run_proposed` seam (`run_optuna` kept as a deprecated alias); CLI on public APIs only; `honestsweep verify` |
-| PR 8 (this PR) | draft | Close-out: mypy `ignore_errors` overrides removed and the errors fixed; import rules are hard (empty allowlists); `__version__` in the leaf module `_version.py`; this status update |
+| #99 | merged | Close-out: mypy `ignore_errors` overrides removed and the errors fixed; import rules are hard (empty allowlists); `__version__` in the leaf module `_version.py`; this status update |
 
 Smaller fixes and test, CI and docs hygiene PRs also landed (for example #85 `n_jobs` semantics and
 grid dedupe by cache key, #84 docs deduplication); they are not part of the layering work.
@@ -61,7 +61,7 @@ Each step left `main` green. The order followed the layering: lower layers first
 | 5 | L4 | Analysis: `Snapshot`, `Evidence`, verdict `Policy` (v1 policy, `SharpeSE` interface) | merged (#93) |
 | 6 | L5, L7 | Optuna adapter and CLI on public APIs; `verify` command | merged (#98) |
 | 7 | L6 | Report package with templates and capped heatmap | merged (#94) |
-| 8 | all | mypy overrides removed, import rules hard, `_version.py` | this PR |
+| 8 | all | mypy overrides removed, import rules hard, `_version.py` | merged (#99) |
 
 ### As built versus the target in sections 5 and 6
 
