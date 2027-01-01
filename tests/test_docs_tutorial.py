@@ -136,7 +136,7 @@ def test_rerun_hits_cache_and_cli_works(tmp_path):
 
     cli = [sys.executable, "-m", "honestsweep.cli"]
     ls = subprocess.run([*cli, "ls"], cwd=work, env=env, capture_output=True, text=True)
-    assert ls.returncode == 0 and ls.stdout.strip() == "tutorial\t100 trials"
+    assert ls.returncode == 0 and ls.stdout.strip() == "tutorial\t100 distinct trials, 100 ledger rows"
     show = subprocess.run([*cli, "show", "tutorial"], cwd=work, env=env, capture_output=True, text=True)
     assert show.stdout.splitlines()[0] == \
         "tutorial: 100 ledger rows, 100 distinct trials, 0 failed, 1 code version(s)"

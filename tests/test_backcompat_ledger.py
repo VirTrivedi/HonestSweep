@@ -94,7 +94,7 @@ def test_returns_load(home):
 
 def test_cli(home, capsys, tmp_path):
     assert cli.main(["ls"]) == 0
-    assert f"legacy\t{EXP['n_rows']} trials" in capsys.readouterr().out
+    assert f"legacy\t{EXP['n_rows']} distinct trials, {EXP['n_rows']} ledger rows" in capsys.readouterr().out
     assert cli.main(["show", "legacy"]) == 0
     out = capsys.readouterr().out
     assert f"{EXP['n_rows']} ledger rows" in out and "15 distinct trials" in out

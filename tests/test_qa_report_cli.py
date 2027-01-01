@@ -310,7 +310,7 @@ def test_cli_populated(tmp_path):
     p = populate(home)
     assert p.returncode == 0, p.stderr[-800:]
     ls = cli(["ls"], home)
-    assert ls.stdout.strip() == "demo\t4 trials"
+    assert ls.stdout.strip() == "demo\t4 distinct trials, 4 ledger rows"
     sh = cli(["show", "demo"], home)
     assert sh.returncode == 0 and "4 distinct trials" in sh.stdout and "0 failed" in sh.stdout
     out = tmp_path / "cli.html"
@@ -401,7 +401,7 @@ def test_cli_ls_multiple_and_ignores_stray_dirs(tmp_path):
     (home / "stray").mkdir()
     (home / "file.txt").write_text("x")
     out = cli(["ls"], home).stdout.split("\n")
-    assert out[:2] == ["a1\t4 trials", "b1\t4 trials"]
+    assert out[:2] == ["a1\t4 distinct trials, 4 ledger rows", "b1\t4 distinct trials, 4 ledger rows"]
 
 
 def test_cli_report_uses_last_ok_trial_data_hash(tmp_path):

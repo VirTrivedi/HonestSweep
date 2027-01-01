@@ -155,3 +155,12 @@ def test_honest_to_dict_is_a_deep_copy(tmp_path):
     assert r.honest() is h and "mutated" not in r.honest().flags
 
 
+# -- (7) ls wording ------------------------------------------------------------------------
+def test_ls_reports_distinct_trials_and_ledger_rows(tmp_path):
+    home = tmp_path / "h"
+    s = hs.Study("w", data=_data(), root=home / "w")
+    s.strategy(lambda data, a: data["ret"] * (1 + a) + 1e-4)
+    s.run({"a": [1, 2, 3]}, n_jobs=1, progress=False)
+    s.run({"a": [1, 2, 3]}, n_jobs=1, progress=False, force=True)  # 3 more rows, same 3 trials
+    p = _cli(["ls"], home)
+    assert p.returncode == 0 and p.stdout.strip() == "w\t3 distinct trials, 6 ledger rows"
