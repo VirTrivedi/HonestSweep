@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 import sklearn
-from honestsweep.store import Ledger
 
 from honestsweep import stats as st
 from honestsweep.analysis import (
@@ -23,6 +22,7 @@ from honestsweep.analysis import (
     build_honest,
     n_trials,
 )
+from honestsweep.store import Ledger
 from tests import golden_honest as g
 
 GOLDEN = json.loads((Path(__file__).parent / "fixtures" / "honest_golden.json").read_text())
