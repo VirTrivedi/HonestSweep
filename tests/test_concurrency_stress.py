@@ -155,7 +155,8 @@ class Proc:
 
 
 def _spawn(home: Path, barrier: Path, name: str, role: str, **kw) -> Proc:
-    from tests.helpers.subprocess import child_env  # parent side only: the worker re-runs this file as a script
+    # parent side only: the worker re-runs this file as a script
+    from tests.helpers.subprocess import child_env
     env = dict(child_env(), HONESTSWEEP_HOME=str(home), PYTHONUNBUFFERED="1")
     cmd = [sys.executable, str(HERE), role, "--name", name, "--barrier", str(barrier)]
     for k, v in kw.items():
