@@ -1,4 +1,5 @@
 """Report assembly: one small function per section, and the two page writers."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,8 +17,18 @@ from .panels import effective_n_summary, mintrl_summary, panel_html, summary_row
 from .render import esc, kv_table, load_text, render
 from .tables import paged_table, trial_rows
 
-TRIAL_COLUMNS = ["trial_id", "params", "status", "n_obs", "sharpe_annualized", "skew", "kurtosis",
-                 "code_hash", "duration", "error"]
+TRIAL_COLUMNS = [
+    "trial_id",
+    "params",
+    "status",
+    "n_obs",
+    "sharpe_annualized",
+    "skew",
+    "kurtosis",
+    "code_hash",
+    "duration",
+    "error",
+]
 FAILURE_COLUMNS = ["trial_id", "params", "status", "code_hash", "error"]
 
 
@@ -26,8 +37,10 @@ def _section(title: str, body: str) -> str:
 
 
 def subtitle(version: str, trials: pd.DataFrame) -> str:
-    return (f"honestsweep {version} · {trials['code_hash'].nunique()} code version(s) seen · "
-            f"{len(trials)} trials on current data")
+    return (
+        f"honestsweep {version} · {trials['code_hash'].nunique()} code version(s) seen · "
+        f"{len(trials)} trials on current data"
+    )
 
 
 def verdict_section(v: VerdictView) -> str:
@@ -50,17 +63,23 @@ def diagnostics_section(v: VerdictView, notes: list[str]) -> str:
     return "".join(f'<p class="muted">• {esc(x)}</p>' for x in [*v.notes, *notes])
 
 
-def evidence_sections(head: HeadlineView, data: ReportData, figs: charts.Figures) -> list[tuple[str, str]]:
+def evidence_sections(
+    head: HeadlineView, data: ReportData, figs: charts.Figures
+) -> list[tuple[str, str]]:
     """Search curve, Sharpe distribution and the CSCV pair as (title, figure html)."""
-    out = [("Search-aware curve", charts.search_curve(data, figs)),
-           ("Distribution of trial Sharpes", charts.sharpe_distribution(data, head, figs))]
+    out = [
+        ("Search-aware curve", charts.search_curve(data, figs)),
+        ("Distribution of trial Sharpes", charts.sharpe_distribution(data, head, figs)),
+    ]
     if data.cscv is not None:
         out.append(charts.cscv_logits(data, figs))
         out.append(("Performance degradation", charts.cscv_degradation(data, figs)))
     return out
 
 
-def heatmap_sections(data: ReportData, figs: charts.Figures) -> tuple[list[tuple[str, str]], list[str]]:
+def heatmap_sections(
+    data: ReportData, figs: charts.Figures
+) -> tuple[list[tuple[str, str]], list[str]]:
     """Cluster (k x k) and capped trial-level correlation, then the parameter heatmap.
     Returns the sections and the truncation notes."""
     out: list[tuple[str, str]] = []
@@ -86,13 +105,20 @@ def equity_section(data: ReportData, figs: charts.Figures) -> tuple[str, str]:
 def panel_sections(head: HeadlineView, data: ReportData, figs: charts.Figures) -> str:
     """Effective N and MinTRL panels."""
     en_rows, en_note = effective_n_summary(head)
-    en = panel_html("Effective N vs N", en_rows, en_note,
-                    "warn" if num(head.n_trials_effective) is None else "info",
-                    charts.effective_n_bars(head, figs))
+    en = panel_html(
+        "Effective N vs N",
+        en_rows,
+        en_note,
+        "warn" if num(head.n_trials_effective) is None else "info",
+        charts.effective_n_bars(head, figs),
+    )
     mt_rows, mt_note, mt_cls = mintrl_summary(head, data.best_n_obs, data.ppy)
     mt_v = num(head.mintrl_periods)
-    chart = (charts.mintrl_bars(data.best_n_obs, mt_v, figs)
-             if mt_v is not None and np.isfinite(mt_v) and data.best_n_obs is not None else "")
+    chart = (
+        charts.mintrl_bars(data.best_n_obs, mt_v, figs)
+        if mt_v is not None and np.isfinite(mt_v) and data.best_n_obs is not None
+        else ""
+    )
     return en + panel_html("MinTRL vs observed sample length", mt_rows, mt_note, mt_cls, chart)
 
 
@@ -111,38 +137,61 @@ def write_report(res, path: str, *, version: str, page_size: int = DEFAULT_PAGE_
     sections = [*evidence_sections(head, data, figs), *heat, equity_section(data, figs)]
     body = "".join(_section(t, g) for t, g in sections) + panel_sections(head, data, figs)
     page = render(
-        "page.tmpl", title=esc(data.name), css=load_text("report.css"),
-        subtitle=esc(subtitle(version, data.trials)), verdict=verdict_section(verdict),
-        caution=caution_section(verdict, head), summary=summary_section(head, data),
-        notes=diagnostics_section(verdict, notes), sections=body, table_heading="All trials",
-        table=trial_table_section(data, page_size), script=load_text("table.js"))
+        "page.tmpl",
+        title=esc(data.name),
+        css=load_text("report.css"),
+        subtitle=esc(subtitle(version, data.trials)),
+        verdict=verdict_section(verdict),
+        caution=caution_section(verdict, head),
+        summary=summary_section(head, data),
+        notes=diagnostics_section(verdict, notes),
+        sections=body,
+        table_heading="All trials",
+        table=trial_table_section(data, page_size),
+        script=load_text("table.js"),
+    )
     Path(path).write_text(page, encoding="utf-8")
     return str(Path(path).resolve())
 
 
-def write_failure_report(res, path: str, *, version: str, page_size: int = DEFAULT_PAGE_SIZE) -> str:
+def write_failure_report(
+    res, path: str, *, version: str, page_size: int = DEFAULT_PAGE_SIZE
+) -> str:
     """Report for a study in which no trial succeeded. honest() stays undefined (and raises);
     this page says so, shows N, and lists the failures. A study with no trials at all raises."""
     trials = res.trials
     if trials.empty:
         raise AnalysisError("no trials recorded for the current data; nothing to report")
-    all_t = res.all_trials
-    n_raw = int(all_t.drop_duplicates(["code_hash", "params"]).shape[0]) + res.study.ledger.external_total()
+    n_raw = res.n_trials()
     failed = trials[trials["status"] != "ok"]
     shown = failed.head(MAX_FAIL_ROWS)
     rows = trial_rows(shown, FAILURE_COLUMNS)
-    more = (f"<p class='muted'>Showing the first {len(shown)} of {len(failed)} failed trials.</p>"
-            if len(failed) > len(shown) else "")
-    kv = [("Trials N (raw, ever run)", n_raw), ("Trials on current data", len(trials)),
-          ("Failed", len(failed)), ("Successful", 0),
-          ("Code versions seen", trials["code_hash"].nunique()), ("Periods per year", res.ppy)]
+    more = (
+        f"<p class='muted'>Showing the first {len(shown)} of {len(failed)} failed trials.</p>"
+        if len(failed) > len(shown)
+        else ""
+    )
+    kv = [
+        ("Trials N (raw, ever run)", n_raw),
+        ("Trials on current data", len(trials)),
+        ("Failed", len(failed)),
+        ("Successful", 0),
+        ("Code versions seen", trials["code_hash"].nunique()),
+        ("Periods per year", res.ppy),
+    ]
     page = render(
-        "failure.tmpl", title=esc(res.study.name), css=load_text("report.css"),
+        "failure.tmpl",
+        title=esc(res.study.name),
+        css=load_text("report.css"),
         subtitle=esc(subtitle(version, trials)),
-        verdict=esc(f"No trial succeeded: all {len(failed)} trials failed, so no Sharpe, deflated "
-                    "Sharpe or overfitting statistics can be computed. "
-                    f"N = {n_raw} still counts every failed trial."),
+        verdict=esc(
+            f"No trial succeeded: all {len(failed)} trials failed, so no Sharpe, deflated "
+            "Sharpe or overfitting statistics can be computed. "
+            f"N = {n_raw} still counts every failed trial."
+        ),
         summary=kv_table(kv),
-        table=paged_table(rows, FAILURE_COLUMNS, page_size) + more, script=load_text("table.js"))
+        table=paged_table(rows, FAILURE_COLUMNS, page_size) + more,
+        script=load_text("table.js"),
+    )
     Path(path).write_text(page, encoding="utf-8")
     return str(Path(path).resolve())

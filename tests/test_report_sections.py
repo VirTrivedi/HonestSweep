@@ -12,10 +12,8 @@ import pytest
 from honestsweep.report import adapter, build, render, write_report
 from honestsweep.report.analysis import cluster_heatmap_data, collect, trial_sample
 from honestsweep.report.constants import (
-    DSR_THRESHOLD,
     MAX_HEATMAP_CLUSTERS,
     MAX_TRIAL_COLUMNS,
-    PBO_THRESHOLD,
 )
 from honestsweep.report.tables import paged_table
 from honestsweep.results import Honest
@@ -45,57 +43,39 @@ def H(**kw):
     return Honest(**base)
 
 
-# ---------------------------------------------------------------- adapter: style from numbers
+# ---------------------------------------------------------------- adapter: style from status
+def _verdict(status, text="whatever"):
+    from honestsweep.analysis.verdict import Verdict, VerdictStatus
+
+    return Verdict(VerdictStatus(status), (), "p", 1), text
+
+
 @pytest.mark.parametrize(
-    "dsr,pbo,want",
-    [
-        (0.99, 0.2, "good"),
-        (DSR_THRESHOLD, PBO_THRESHOLD, "good"),
-        (0.94, 0.2, "bad"),
-        (0.99, 0.51, "bad"),
-        (0.5, 0.9, "bad"),
-        (0.99, None, "good"),
-        (0.5, None, "bad"),
-        (float("nan"), 0.2, "warn"),
-        (float("inf"), 0.2, "warn"),
-        (0.99, float("nan"), "warn"),
-    ],
+    "status,want", [("survives", "good"), ("likely_overfit", "bad"), ("undefined", "warn")]
 )
-def test_verdict_style_from_numbers(dsr, pbo, want):
-    assert adapter.verdict_style(dsr, pbo) == want
+def test_verdict_style_from_status(status, want):
+    v, _ = _verdict(status)
+    # the text is deliberately misleading: style must follow the status
+    text = "survives deflation" if status == "likely_overfit" else "likely overfit"
+    assert adapter.verdict_view(H(verdict=text, verdict_result=v)).style == want
 
 
-def test_verdict_style_ignores_verdict_text():
-    # the text says "overfit" (and there are flags); the numbers say it survives
-    h = H(verdict="likely overfit", dsr_raw_n=0.99, pbo=0.1)
-    assert adapter.verdict_view(h).style == "good"
-    assert adapter.verdict_view(H(verdict="survives deflation", dsr_raw_n=0.2)).style == "bad"
+def test_no_structured_verdict_is_warn():
+    assert adapter.verdict_view(H(verdict="survives deflation")).style == "warn"
 
 
 def test_survives_with_flags_is_not_styled_bad():
     # a 'survives' verdict carrying a few-trials / external-trials flag must not be red
     # ("backtest overfitting" contains "overfit"); undefined is warn, overfit is bad
-    flags = ["only 5 trials: DSR has little to deflate", "3 external trials counted"]
     from honestsweep.diagnostics import Diagnostic
 
+    flags = ["only 5 trials: DSR has little to deflate", "3 external trials counted"]
     diags = [Diagnostic("few_trials", "caution", f) for f in flags]
-    ok = H(
-        verdict="survives deflation (not evidence of backtest overfitting)",
-        diagnostics=diags,
-        dsr_raw_n=0.99,
-        pbo=0.2,
-    )
-    assert adapter.verdict_view(ok).style == "good"
-    assert (
-        adapter.verdict_view(
-            H(verdict="undefined", diagnostics=diags, dsr_raw_n=float("nan"))
-        ).style
-        == "warn"
-    )
-    assert (
-        adapter.verdict_view(H(verdict="likely overfit", diagnostics=diags, dsr_raw_n=0.5)).style
-        == "bad"
-    )
+    text = "survives deflation (not evidence of backtest overfitting)"
+    for status, want in [("survives", "good"), ("undefined", "warn"), ("likely_overfit", "bad")]:
+        v, _ = _verdict(status)
+        h = H(verdict=text, diagnostics=diags, verdict_result=v)
+        assert adapter.verdict_view(h).style == want
 
 
 def test_headline_view_reads_honest_fields():
@@ -230,11 +210,13 @@ def test_param_heatmap_cell_cap_noted(tmp_path, monkeypatch):
     assert "Parameter heatmap omitted" in raw and "Parameter heatmap (annualized" not in raw
 
 
-def test_verdict_banner_class_follows_numbers(tmp_path):
+def test_verdict_banner_class_follows_status(tmp_path):
     r = _many(tmp_path, 12)
     h = r.honest()
     raw = Path(r.report(str(tmp_path / "v.html"))).read_text(encoding="utf-8")
-    want = adapter.verdict_style(h.dsr_raw_n, h.pbo)
+    want = {"survives": "good", "likely_overfit": "bad", "undefined": "warn"}[
+        h.verdict_result.status.value
+    ]
     assert f'<div class="verdict {want}">' in raw
 
 
