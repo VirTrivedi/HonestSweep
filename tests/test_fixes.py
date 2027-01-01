@@ -1,19 +1,15 @@
-import sqlite3
 
-import numpy as np
-import pandas as pd
 import pytest
 
 import honestsweep as hs
 from honestsweep.hashing import code_hash
 from tests import strategies as S
+from tests.helpers import store
 
 
 @pytest.fixture
-def data():
-    rng = np.random.default_rng(0)
-    idx = pd.bdate_range("2018-01-01", periods=400)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 400)}, index=idx)
+def data(make_data):
+    return make_data(400)
 
 
 GRID = {"lookback": [5, 10, 20, 40], "hold": [1, 5, 10]}
@@ -78,10 +74,7 @@ def test_invalid_study_names(bad, tmp_path, monkeypatch):
 def test_old_ledger_without_run_columns_is_migrated(tmp_path):
     root = tmp_path / "old"
     (root / "returns").mkdir(parents=True)
-    con = sqlite3.connect(root / "ledger.sqlite")
-    con.executescript("CREATE TABLE trials (trial_id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT,"
-                      " params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT, status TEXT);")
-    con.commit()
-    con.close()
+    store.script(root, "CREATE TABLE trials (trial_id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT,"
+                       " params TEXT, code_hash TEXT, data_hash TEXT, cache_key TEXT, status TEXT);")
     s = hs.Study.open("old", root=root)
     assert {"run_id", "grid_pos"} <= set(s.trials().columns)

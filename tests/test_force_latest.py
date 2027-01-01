@@ -4,12 +4,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
 import pytest
 
 import honestsweep as hs
 from honestsweep.cli import main
+from tests.helpers import store
 
 CALLS = {"n": 0}
 
@@ -20,9 +19,8 @@ def drifting(data, k):
 
 
 @pytest.fixture
-def data():
-    rng = np.random.default_rng(0)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 300)}, index=pd.bdate_range("2018-01-01", periods=300))
+def data(make_data):
+    return make_data(300)
 
 
 @pytest.fixture
@@ -49,7 +47,7 @@ def test_forced_rerun_replaces_results_and_keeps_history(study):
     # stored returns match the latest row, not the first
     best = r2.best()
     assert not r2.best_returns().equals(old_ret) or best["params"] != r1.best()["params"]
-    stored = study.ledger.load_returns(best["cache_key"])
+    stored = store.returns(study, best["cache_key"])
     assert float(stored.mean() / stored.std(ddof=1)) == pytest.approx(best["sharpe"])
     assert r2.returns_matrix().shape[1] == 3
     # results() from a fresh Study sees the same
@@ -61,7 +59,7 @@ def test_forced_rerun_replaces_results_and_keeps_history(study):
 def test_forced_failure_keeps_latest_ok(study):
     study.run({"k": [5]}, n_jobs=1, progress=False)
     sh = study.results().best()["sharpe"]
-    study.ledger.add({"study": "f", "params": json.dumps({"k": 5}), "code_hash": study._code_hash,
+    store.add_row(study, {"study": "f", "params": json.dumps({"k": 5}), "code_hash": study._code_hash,
                       "data_hash": study._data_hash,
                       "cache_key": hs.hashing.cache_key(study._code_hash, study._data_hash, {"k": 5}),
                       "status": "failed", "error": "boom"})

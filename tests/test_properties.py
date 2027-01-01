@@ -19,6 +19,7 @@ from hypothesis import strategies as st
 import honestsweep as hs
 from honestsweep.grid import expand_grid
 from honestsweep.hashing import cache_key, canonical_params, code_hash, data_hash
+from tests.helpers import store
 
 FAST = settings(max_examples=40, deadline=None)
 SLOW = settings(max_examples=25, deadline=None,
@@ -282,7 +283,7 @@ def test_ledger_append_only_and_n_is_distinct(tmp_path, batches):
         prev_ids, prev_rows, prev_n = ids, len(t), _distinct(t)
     if last is not None and any(a % 5 != 4 for a in seen):  # honest() needs an ok trial
         assert last.honest().n_trials_raw == len(seen)
-    s.ledger.close()
+    store.close(s)
 
 
 @SLOW
@@ -297,7 +298,7 @@ def test_rerun_only_adds_failed_retries(tmp_path, vals):
     assert len(after) == len(before) + n_failed     # ok trials cached, failed retried
     assert _distinct(after) == _distinct(before) == len(vals)
     assert after.iloc[:len(before)].drop(columns=[]).equals(before)
-    s.ledger.close()
+    store.close(s)
 
 
 @SLOW
@@ -325,10 +326,10 @@ def test_resume_after_partial_run_matches_full_run(tmp_path, vals, data):
     ok_t = ok_t[ok_t.status == "ok"]
     assert len(ok_t) == len(ok_set(part))           # no duplicate ok rows
     for ck in ok_t.cache_key:
-        pd.testing.assert_series_equal(part.ledger.load_returns(ck), full.ledger.load_returns(ck))
+        pd.testing.assert_series_equal(store.returns(part, ck), store.returns(full, ck))
     assert part.trials().drop_duplicates(["code_hash", "params"]).shape[0] == len(vals)
-    full.ledger.close()
-    part.ledger.close()
+    store.close(full)
+    store.close(part)
 
 
 @SLOW
@@ -342,5 +343,5 @@ def test_force_rerun_does_not_inflate_n(tmp_path, vals):
     assert int((t.status == "ok").sum()) == 2 * n_ok
     assert n_ok == 0 or len(s.results().ok()) == n_ok
     assert _distinct(t) == len(vals)
-    s.ledger.close()
+    store.close(s)
 

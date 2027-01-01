@@ -1,25 +1,11 @@
 import numpy as np
-import pandas as pd
 import pytest
 
 import honestsweep as hs
 from tests import strategies as S
-
-
-@pytest.fixture
-def data():
-    rng = np.random.default_rng(0)
-    idx = pd.bdate_range("2018-01-01", periods=500)
-    return pd.DataFrame({"ret": rng.normal(0, 0.01, 500)}, index=idx)
-
+from tests.helpers.study import mk
 
 GRID = {"lookback": [5, 10, 20, 40], "hold": [1, 5, 10]}
-
-
-def mk(tmp_path, data, fn):
-    s = hs.Study("t", data=data, root=tmp_path / "t")
-    s.strategy(fn)
-    return s
 
 
 def test_rerun_is_cache_hit_logic_edit_adds_trials(tmp_path, data):
