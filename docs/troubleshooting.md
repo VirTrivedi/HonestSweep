@@ -313,6 +313,29 @@ honestsweep: error: argument cmd: invalid choice: 'bogus' (choose from ls, show,
 honestsweep report: error: the following arguments are required: study
 ```
 
+### `honestsweep` exits with SIGABRT: `terminate called without an active exception`
+
+At the oldest supported dependency versions (for example pyarrow 14 with numpy 1.23), a Python
+process that has used pyarrow can abort while exiting, with `terminate called without an active
+exception` and exit status 134 (SIGABRT). It is intermittent (a few percent of runs under load in
+our tests) and happens after the work is done. The cause is the teardown of Arrow's CPU thread
+pool at interpreter exit. Raising the versions of our dependencies did not remove it.
+
+The CLI now calls `pyarrow.set_cpu_count(1)` at start, which avoided the abort in every test run.
+If you see this in your own process, for example a script or notebook that uses the library,
+do the same before using the library, or set the environment variable:
+
+```python
+import pyarrow
+pyarrow.set_cpu_count(1)
+```
+
+```text
+$ OMP_NUM_THREADS=1 python my_sweep.py
+```
+
+The library and your strategy code run in your own process and are not changed by this.
+
 ## Identity errors
 
 ### `UnstableParamError`: a parameter value has no stable form
