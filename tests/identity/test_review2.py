@@ -16,6 +16,7 @@ from honestsweep import identity
 from honestsweep.errors import StrategySourceError, UnstableCaptureError
 from honestsweep.identity import code_id, data_id, strategy_identity
 from honestsweep.identity._library import is_library_path
+from tests.helpers.study import run_opt
 from tests.identity import corpus
 
 
@@ -317,7 +318,7 @@ def test_optuna_computes_the_identity_once_per_call_not_per_trial(tmp_path, data
         s.strategy(lambda d, a: d["ret"] * a)
         calls.clear()
         opt = optuna.create_study(direction="maximize", sampler=optuna.samplers.RandomSampler(seed=0))
-        s.run(lambda tr: {"a": tr.suggest_int("a", 1, 50)}, sampler=opt, n_trials=n_trials, progress=False)
+        run_opt(s, lambda tr: {"a": tr.suggest_int("a", 1, 50)}, sampler=opt, n_trials=n_trials, progress=False)
         return len(calls)
 
     assert go(3, "o3") == go(25, "o25") <= 3

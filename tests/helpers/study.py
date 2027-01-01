@@ -13,3 +13,9 @@ def run(s, grid, **kw):
     kw.setdefault("n_jobs", 1)
     kw.setdefault("progress", False)
     return s.run(grid, **kw)
+
+
+def run_opt(study, space, *, sampler, n_trials=None, **kw):
+    """Adaptive search through the Optuna adapter: ``run_optuna(study, sampler, space, n_trials, ...)``."""
+    from honestsweep.adapters.optuna import run_optuna
+    return run_optuna(study, sampler, space, n_trials, **kw)

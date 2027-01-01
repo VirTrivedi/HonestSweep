@@ -67,4 +67,4 @@ version or the OS, so upgrading either does not re-run or re-count trials; see
 
 Optional Ray backend: `backend="ray"` tested on a real single-machine Ray, not yet on a multi-node cluster. Per-trial
 `timeout=` is local-backend only. Optuna adapter:
-`study.run(space, sampler=optuna_study, n_trials=N)`.
+`run_optuna(study, optuna_study, space, n_trials=N)` from `honestsweep.adapters.optuna`.

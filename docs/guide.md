@@ -167,13 +167,14 @@ runs, caches and logs each one, so the trial count and the deflation statistics 
 ```python
 import optuna
 import honestsweep as hs
+from honestsweep.adapters.optuna import run_optuna
 
 def space(trial):
     return {"lookback": trial.suggest_int("lookback", 5, 120),
             "hold": trial.suggest_categorical("hold", [1, 5, 10, 20])}
 
 ostudy = optuna.create_study(direction="maximize")       # the objective is per-period Sharpe
-res = study.run(space, sampler=ostudy, n_trials=100)
+res = run_optuna(study, ostudy, space, n_trials=100)
 ```
 
 (`pip install "honestsweep[optuna]"`.) Each proposed configuration goes through the normal path:
@@ -182,7 +183,7 @@ hit and its stored Sharpe is told to Optuna again. Failed trials are told to Opt
 Optuna's trial number is stored in the ledger's `optuna_trial` column.
 
 By default trials run one at a time, so each proposal sees every earlier result. Two options
-work with `sampler=` on the local backend:
+work with `run_optuna` (it always uses the local backend):
 
 - `n_jobs=N` asks Optuna for N trials at once, runs them in parallel on the local process pool,
   then tells all N results before the next batch (batch ask-and-tell). The sampler is less
@@ -194,7 +195,7 @@ work with `sampler=` on the local backend:
   trial (it still counts) and told to Optuna as failed. Each trial then runs in a fresh worker
   process, which costs process start-up per batch.
 
-`backend="ray"` is not supported with `sampler=` and raises `ValueError`. If a run is
+`run_optuna` has no `backend=`, so Ray cannot be combined with it. (`Study.run(..., sampler=...)` was removed; it raises `TypeError`.) If a run is
 interrupted, trials that finished are kept in the ledger and told to Optuna; the rest are told
 to Optuna as failed so none stays in the running state (they have no ledger row).
 

@@ -83,8 +83,8 @@ def _tasks(grid):
 def test_same_results_as_local(fake_ray, data):
     from honestsweep.backends.ray import run_ray
     tasks = _tasks([{"lookback": lb, "hold": 5} for lb in (5, 10, 20)])
-    loc = {i: r for i, r, e, d in run_local(S.momentum, data, tasks, n_jobs=1)}
-    got = {i: r for i, r, e, d in run_ray(S.momentum, data, tasks)}
+    loc = {o.idx: o.returns for o in run_local(S.momentum, data, tasks, n_jobs=1)}
+    got = {o.idx: o.returns for o in run_ray(S.momentum, data, tasks)}
     assert loc.keys() == got.keys()
     for i, series in loc.items():
         pd.testing.assert_series_equal(series, got[i])
@@ -94,7 +94,7 @@ def test_same_results_as_local(fake_ray, data):
 
 def test_failures_captured_and_validated(fake_ray, data):
     from honestsweep.backends.ray import run_ray
-    out = {i: (r, e) for i, r, e, d in run_ray(S.flaky, data, _tasks([{"a": 1}, {"a": 3}]))}
+    out = {o.idx: (o.returns, o.error) for o in run_ray(S.flaky, data, _tasks([{"a": 1}, {"a": 3}]))}
     assert out[0][1] is None and out[1][0] is None
     assert "RuntimeError: boom" in out[1][1]
 
@@ -103,7 +103,8 @@ def test_worker_crash_becomes_failed_trial(fake_ray, data, monkeypatch):
     from honestsweep.backends import ray as rb
     monkeypatch.setattr(rb, "_task", lambda *a: (_ for _ in ()).throw(OSError("worker died")))
     res = list(rb.run_ray(S.flaky, data, _tasks([{"a": 1}])))
-    assert res[0][0] == 0 and res[0][1] is None and "worker died" in res[0][2]
+    assert res[0].idx == 0 and res[0].returns is None and "worker died" in res[0].error
+    assert res[0].kind == "infra"  # a lost worker, not a strategy error
 
 
 def test_address_passed_and_existing_cluster_kept(fake_ray, data):
@@ -119,7 +120,7 @@ def test_empty_tasks_and_n_jobs_cap(fake_ray, data):
     from honestsweep.backends.ray import run_ray
     assert list(run_ray(S.flaky, data, [])) == []
     res = list(run_ray(S.flaky, data, _tasks([{"a": i} for i in (1, 2, 4, 5)]), n_jobs=2))
-    assert sorted(r[0] for r in res) == [0, 1, 2, 3]
+    assert sorted(o.idx for o in res) == [0, 1, 2, 3]
 
 
 def test_missing_ray_message(monkeypatch, data):

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 import honestsweep as hs
-from honestsweep.backends import local
+from honestsweep.backends import pool as local
 from tests.helpers import store
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
@@ -63,7 +63,7 @@ def _ok_trials(s):
 def test_timeout_mode_uses_spawn_context():
     # run_local's timeout path must keep requesting spawn explicitly, not the platform default.
     import inspect
-    assert 'get_context("spawn")' in inspect.getsource(local._run_with_timeout)
+    assert 'get_context("spawn")' in inspect.getsource(local.run_with_timeout)
 
 
 # -- cloudpickle across spawn ------------------------------------------------------------------

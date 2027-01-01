@@ -38,22 +38,40 @@ returns the `TrialKey` of one configuration, whose `.cache_key` names its ledger
 file; it raises `StrategyNotRegisteredError` or `MissingDataError` when either is missing, and
 `UnstableParamError` for a parameter value without a stable form.
 
-### `Study.run(grid, backend="local", n_jobs=None, periods_per_year=None, force=False, progress=True, timeout=None, ray_address=None, sampler=None, n_trials=None) -> Results`
+### `Study.run(grid, backend="local", n_jobs=None, periods_per_year=None, force=False, progress=True, timeout=None, ray_address=None) -> Results`
 
 | Argument | Meaning |
 |---|---|
-| `grid` | dict of parameter name to values (Cartesian product), or a list of parameter dicts. With `sampler=`, a function `space(trial) -> dict` |
+| `grid` | dict of parameter name to values (Cartesian product), or a list of parameter dicts |
 | `backend` | `"local"` or `"ray"` |
-| `n_jobs` | worker processes: `None` or `-1` = all CPUs, a positive `N` = N workers, `1` = in-process. `0`, `-2` and other values raise `ValueError`. For Ray, a positive `N` caps in-flight trials and `None`/`-1` mean no cap. With `sampler=`, the batch size of parallel ask-and-tell, and `None` means 1 (sequential) |
+| `n_jobs` | worker processes: `None` or `-1` = all CPUs, a positive `N` = N workers, `1` = in-process. `0`, `-2` and other values raise `ValueError`. For Ray, a positive `N` caps in-flight trials and `None`/`-1` mean no cap |
 | `periods_per_year` | annualization factor, a finite number > 0 (`ValueError` otherwise); inferred from the index frequency if `None` |
 | `force` | rerun cached configurations (never adds to N; the latest result replaces the stored one) |
 | `progress` | `None` (default): show the tqdm bar only when stderr is a TTY or notebook; `True`/`False` force it. `HONESTSWEEP_PROGRESS=0/1` applies when `None`. The bar goes to stderr |
-| `timeout` | per-trial limit in seconds; local backend only (also with `sampler=`) |
+| `timeout` | per-trial limit in seconds; local backend only |
 | `ray_address` | address of an existing Ray cluster |
-| `sampler`, `n_trials` | an Optuna study (direction `maximize`) and the number of ask/tell rounds |
 
 Raises `RuntimeError` if no strategy is registered or the study has no data, and `ValueError` for
-an unknown backend or an unsupported option combination (`sampler=` with `backend="ray"`).
+an unknown backend or an unsupported option combination (`timeout=` with `backend="ray"`).
+`sampler=` and `n_trials=` were removed: they raise `TypeError` naming `run_optuna`, below.
+
+### `honestsweep.adapters.optuna.run_optuna(study, optuna_study, space, n_trials, *, periods_per_year=None, force=False, progress=None, n_jobs=None, timeout=None) -> Results`
+
+Adaptive search (`pip install "honestsweep[optuna]"`): Optuna proposes configurations and the
+study runs, caches and logs each one, so the trial count and the deflation statistics stay correct.
+This replaces `Study.run(space, sampler=optuna_study, n_trials=N)`.
+
+| Argument | Meaning |
+|---|---|
+| `study` | the `Study`, with a strategy registered and data |
+| `optuna_study` | an Optuna study with `direction="maximize"` (the objective is per-period Sharpe) |
+| `space` | a function `space(trial) -> dict` that calls `trial.suggest_*` and returns the strategy parameters |
+| `n_trials` | the number of ask/tell rounds, a positive int |
+| `n_jobs` | the batch size of parallel ask-and-tell; `None` means 1 (sequential), `-1` all CPUs |
+| `timeout` | per-trial limit in seconds |
+
+`periods_per_year`, `force` and `progress` mean the same as in `Study.run`. There is no `backend=`:
+the adapter always uses the local backend.
 
 ### `Study.trials() -> pd.DataFrame`
 The full ledger, one row per recorded run, in recorded order: failed trials and trials of earlier

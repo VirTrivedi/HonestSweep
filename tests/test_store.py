@@ -237,13 +237,6 @@ def test_study_records_failure_kind(tmp_path):
     assert pd.isna(kinds['{"n":1}'])
 
 
-def test_failure_kind_from_backend_text():
-    from honestsweep.study import _failure_kind
-    assert _failure_kind("timeout after 3s") == "timeout"
-    assert _failure_kind("worker process died unexpectedly") == "infra"
-    assert _failure_kind("ValueError: x") == "strategy" and _failure_kind(None) == "strategy"
-
-
 # -- close -----------------------------------------------------------------------------------
 def test_close_is_idempotent_and_final(tmp_path):
     lg = Ledger(tmp_path)

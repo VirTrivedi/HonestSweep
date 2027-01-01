@@ -51,7 +51,7 @@ Each PR is small and must leave `main` green. The order follows the layering: lo
 | 1 | L0 | Errors and diagnostics | done (#86) |
 | 2 | L1 | Identity, hash scheme v1 | in review (#91) |
 | 3 | L2 | Storage split (`schema`, `catalog`, `returns_store`, `integrity`, `layout`), `Store` protocol, manifest and `user_version`, append-only trigger on `trials`, delete the migration shims and the old-ledger back-compat test | planned |
-| 4 | L3, L5 | Execution: `Backend` protocol, `TrialOutcome.kind`, `recording.py`; `Study` slimmed to an orchestrator, `sampler=` removed | planned |
+| 4 | L3, L5 | Execution: `Backend` protocol, `TrialOutcome.kind`, `recording.py`; `Study` slimmed to an orchestrator, `sampler=` removed | in review (`ppy`, `progress` modules too) |
 | 5 | L4 | Analysis: `Snapshot`, `Results` from a snapshot, `Evidence`, verdict `Policy` (v1 policy, `SharpeSE` interface) | planned |
 | 6 | L5, L7 | Optuna adapter and CLI de-coupled onto public APIs; `verify` command | planned |
 | 7 | L6 | Report package with templates and capped heatmap, consuming `Evidence` | planned |

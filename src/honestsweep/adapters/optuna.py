@@ -2,10 +2,12 @@
 
 Usage::
 
-    study.run(space, sampler=optuna_study, n_trials=50)   # or run_optuna(...) directly
+    from honestsweep.adapters.optuna import run_optuna
+    run_optuna(study, optuna_study, space, n_trials=50)
 
 ``space(trial) -> dict`` calls ``trial.suggest_*`` and returns the strategy parameters.
-Each proposed config goes through the normal ``Study.run`` path (cache, ledger, failure
+Each proposed config goes through the normal ``Study.run`` path (it used to be reachable as
+``Study.run(space, sampler=..., n_trials=...)``; that keyword is gone) (cache, ledger, failure
 isolation). A config already in the ledger is a cache hit: no new trial is recorded, its stored
 per-period Sharpe is told to Optuna again. A failed trial (strategy error or undefined
 volatility) is told to Optuna as FAIL. Optuna's trial number is stored in the ledger's
@@ -21,8 +23,10 @@ import contextlib
 from collections.abc import Callable
 from typing import Any
 
+from ..backends.base import check_timeout
 from ..backends.njobs import resolve_n_jobs
 from ..errors import BackendUnavailableError, UsageError, UsageTypeError
+from ..ppy import check_periods_per_year
 
 
 def _import_optuna():
@@ -47,15 +51,16 @@ def run_optuna(study, optuna_study, space: Callable, n_trials: int | None, *,
     process pool, then tells them all (batch ask-and-tell); the default of 1 is fully sequential.
     ``timeout`` is a per-trial limit in seconds; a trial past it is recorded as failed.
     """
+    batch = _resolve_batch(n_jobs)
+    if periods_per_year is not None:
+        periods_per_year = check_periods_per_year(periods_per_year)  # before any trial is asked
     optuna = _import_optuna()
     if not callable(space):
-        raise UsageTypeError("with sampler=..., the first argument must be space(trial) -> dict")
+        raise UsageTypeError("space must be a function space(trial) -> dict")
     if n_trials is None or n_trials < 1:
         raise UsageError("n_trials must be a positive integer when using an Optuna sampler")
     if optuna_study.direction != optuna.study.StudyDirection.MAXIMIZE:
         raise UsageError("optuna study must use direction='maximize' (objective is Sharpe)")
-    batch = _resolve_batch(n_jobs)
-    from ..backends.local import check_timeout
     check_timeout(timeout)
     fail = optuna.trial.TrialState.FAIL
     res = None

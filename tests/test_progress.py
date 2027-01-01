@@ -3,7 +3,8 @@ import sys
 import pytest
 
 import honestsweep as hs
-from honestsweep.study import _resolve_progress
+from honestsweep.progress import resolve_progress as _resolve_progress
+from tests.helpers.study import run_opt
 
 
 @pytest.fixture
@@ -128,13 +129,13 @@ def test_optuna_path(tmp_path, data, capfd, monkeypatch):
         return optuna.create_study(direction="maximize", sampler=optuna.samplers.RandomSampler(seed=0))
 
     _tty(monkeypatch, False)
-    mk(tmp_path, data, name="o1").run(space, sampler=opt(), n_trials=3)
+    run_opt(mk(tmp_path, data, name="o1"), space, sampler=opt(), n_trials=3)
     assert capfd.readouterr() == ("", "")
-    mk(tmp_path, data, name="o2").run(space, sampler=opt(), n_trials=3, progress=True)
+    run_opt(mk(tmp_path, data, name="o2"), space, sampler=opt(), n_trials=3, progress=True)
     out, err = capfd.readouterr()
     assert out == "" and "o2:" in err
     monkeypatch.setenv("HONESTSWEEP_PROGRESS", "1")
-    mk(tmp_path, data, name="o3").run(space, sampler=opt(), n_trials=2)
+    run_opt(mk(tmp_path, data, name="o3"), space, sampler=opt(), n_trials=2)
     assert "o3:" in capfd.readouterr().err
 
 

@@ -6,7 +6,8 @@ import pandas as pd
 import pytest
 
 from honestsweep import study as study_mod
-from honestsweep.study import _infer_freq_str, _infer_ppy
+from honestsweep.ppy import infer_freq_str as _infer_freq_str
+from honestsweep.ppy import infer_ppy as _infer_ppy
 
 CASES = [
     ("D", 365), ("B", 252), ("W", 52), ("W-FRI", 52), ("MS", 12), ("QS", 4), ("YS", 1),

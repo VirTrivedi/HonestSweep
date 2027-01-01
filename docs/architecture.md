@@ -42,10 +42,17 @@ repository root.
 | `src/honestsweep/analysis/evidence.py` | `Evidence` (frozen measured numbers and measurement diagnostics) and `compute_evidence`. No thresholds. |
 | `src/honestsweep/analysis/verdict.py` | `Policy`, `ThresholdPolicyV1` (the 0.95 and 0.5 thresholds, defined once), `Verdict` and `render_verdict` (the only verdict text). |
 | `src/honestsweep/analysis/honest.py` | `Honest`, the flat backward-compatible view of an `Evidence` and a `Verdict`. |
-| `src/honestsweep/backends/local.py` | `run_local`: serial, process pool, or killable timeout workers. Also `evaluate`, the per-trial function every backend shares. |
+| `src/honestsweep/backends/base.py` | The `Backend` protocol, `Capabilities`, `TrialOutcome` (index, returns, error, duration, `kind`) and `check_timeout`. |
+| `src/honestsweep/backends/worker.py` | `evaluate`: the per-trial function every backend shares. |
+| `src/honestsweep/backends/serial.py` | `SerialBackend` / `run_serial`: one trial after another in the calling process. |
+| `src/honestsweep/backends/pool.py` | `run_pool` (a `ProcessPoolExecutor`) and `run_with_timeout` (killable `spawn`ed workers). |
+| `src/honestsweep/backends/local.py` | `LocalBackend` / `run_local`: picks serial, pool or timeout workers from `n_jobs` and `timeout`. |
 | `src/honestsweep/backends/njobs.py` | `resolve_n_jobs`: the one meaning of `n_jobs` for the local, Ray and Optuna paths. |
-| `src/honestsweep/backends/ray.py` | `run_ray`: optional Ray backend with the same yield contract. |
-| `src/honestsweep/backends/__init__.py` | Re-exports `run_local` only. |
+| `src/honestsweep/backends/ray.py` | `RayBackend` / `run_ray`: optional Ray backend with the same yield contract. |
+| `src/honestsweep/backends/__init__.py` | `get_backend(name)`, the registry of `"local"` and `"ray"`, and the re-exports. |
+| `src/honestsweep/recording.py` | `Recorder`: turns each backend `TrialOutcome` into the ledger row (metrics, `failed` status, `failure_kind`) that `Study.run` writes. |
+| `src/honestsweep/ppy.py` | Periods per year: validation, inference from the data index, and the one resolver used by the API and the CLI. |
+| `src/honestsweep/progress.py` | The stderr progress bar: when it shows (`resolve_progress`) and what it counts (`SweepProgress`). |
 | `src/honestsweep/adapters/optuna.py` | `run_optuna`: ask/tell loop that routes each Optuna proposal through `Study.run`. |
 | `src/honestsweep/adapters/__init__.py` | Docstring only. |
 | `src/honestsweep/stats/core.py` | `sharpe`, `moments`, `psr`, `expected_max_sharpe`, `dsr`, `mintrl`, `running_curve`. |
@@ -64,9 +71,9 @@ repository root.
 | `src/honestsweep/cli.py` | The `honestsweep` console script (`ls`, `show`, `report`). |
 
 Dependencies point one way: `stats` imports nothing from the rest of the package; `results` and
-`report` use `stats`; `study` uses everything else; `backends`, `adapters` and `cli` sit on top.
-(`results.py` and `report` import `stats`, and `study.py` imports `results`, `backends`,
-`grid`, `identity` and `store`. `errors` and `diagnostics` are the bottom layer: they import
+`report` use `stats`; `study` uses everything else; `adapters` and `cli` sit on top.
+(`results.py` and `report` import `stats`, and `study.py` imports `results`, `backends`, `recording`,
+`grid`, `identity`, `ppy`, `progress` and `store`. `errors` and `diagnostics` are the bottom layer: they import
 nothing from the package.) `tests/test_import_rules.py` checks the layer order statically; its
 `KNOWN_VIOLATIONS` list names the import edges that still break it.
 
@@ -84,10 +91,11 @@ study.run(grid, ...)
         ledger.has_ok(key) and not force?   -> cached (skipped)
         otherwise                           -> todo [(i, params), ...]
   4. run_id = ledger.next_run_id()
-  5. backend yields (idx, returns, error, duration) as trials finish
+  5. backend yields a TrialOutcome as each trial finishes
         (parent process only; workers never touch the ledger)
-  6. parent turns each result into a ledger row (ok or failed), writes it
-  7. ledger.set_meta("periods_per_year", ppy)  -> returns Results(study, ppy)
+  6. Recorder.record(outcome) builds the ledger row (ok or failed); Study writes it
+  7. ledger.set_meta("periods_per_year", ppy) happens before 5, so an interrupted
+     sweep still records it; run() returns Results(study, ppy)
         |
 Results.honest()  -> statistics computed from the ledger, cached by ledger signature
 ```
@@ -119,11 +127,11 @@ Step by step, with the code that does it:
    `last_run_id` counter in `meta` (floored at the highest `run_id` in `trials`), so two
    processes never get the same one. It is reserved even if every config was cached (no rows are
    then written under it), which leaves a gap.
-5. **Backend dispatch.** `backend="local"` calls `run_local(fn, data, todo, n_jobs, timeout)`;
-   `"ray"` calls `run_ray`. Both are generators of `(index, returns | None, error | None,
-   duration)` in completion order. See [Backends](#backends). Passing `sampler=` diverts to the
-   Optuna adapter instead (see [Optuna adapter](#optuna-adapter)).
-6. **Result recording.** The parent loop in `study.py` builds the row: provenance columns
+5. **Backend dispatch.** `get_backend(backend)` returns a `Backend`: `LocalBackend` for
+   `"local"`, `RayBackend` for `"ray"`. Its `run(fn, data, todo, n_jobs=, timeout=)` is a generator
+   of `TrialOutcome` in completion order. See [Backends](#backends). (`Study.run(sampler=...)` no
+   longer exists; adaptive search is `run_optuna`, see [Optuna adapter](#optuna-adapter).)
+6. **Result recording.** `recording.Recorder` builds the row for each outcome and `Study.run` writes it: provenance columns
    (`honestsweep_version`, `python_version`, `hostname`), `run_id`, `grid_pos`, and either
    `status="ok"` with `n_obs, mean, std, sharpe, skew, kurtosis` (std uses `ddof=1`, kurtosis is
    non-excess) or `status="failed"` with `error`. A trial that returns finite data but has zero
@@ -132,7 +140,7 @@ Step by step, with the code that does it:
    `finished_at` are both the time the parent recorded the result, not the time the trial ran;
    use `duration` for run time.
 7. **Results and `honest()`.** `run()` stores `periods_per_year` (given, or inferred from the
-   index frequency, default 252) in the `meta` table and returns `Results`. Nothing statistical
+   index frequency by `ppy.infer_ppy`, default 252) in the `meta` table and returns `Results`. Nothing statistical
    is computed until `honest()` or `report()` is called.
 
 `Results.honest(S=16, seed=0)` does the following, in order:
@@ -218,34 +226,38 @@ documented in `docs/ledger-format.md` (a test compares the page with the real sc
 
 ## Backends
 
-All backends share one contract: take `(fn, data, tasks)` where `tasks` is `[(index, params)]`
-and yield `(index, returns_or_None, error_or_None, duration)` as trials finish. Every backend
-calls `backends.local.evaluate` for the per-trial work, which converts array-likes to a float
+All backends share one contract (`backends.base.Backend`): `run(fn, data, tasks, n_jobs=, timeout=)`
+takes `tasks` as `[(index, params)]` and yields a `TrialOutcome(idx, returns, error, duration, kind)`
+as each trial finishes. `kind` says how it ended: `ok`, `strategy` (the function raised or
+returned something unusable), `timeout`, or `infra` (the worker was lost); `recording` maps it to
+the ledger's `failure_kind` without reading the error text. A backend also declares `Capabilities`
+(`supports_timeout`, `needs_pickling`) and `max_in_flight`. Every backend calls
+`backends.worker.evaluate` for the per-trial work, which converts array-likes to a float
 `Series` and turns an exception, an empty result, NaN or inf into a failed trial with a message.
 
 - **Local, serial.** With `n_jobs <= 1` or a single task, trials run in the calling process.
 - **Local, process pool.** Otherwise a `ProcessPoolExecutor` of `min(n_jobs, len(tasks))`
   workers, initialised once with the cloudpickled strategy and data. `n_jobs=-1` (or `None`) means
   `os.cpu_count()`; `0` and values below -1 raise `ValueError` (one shared `resolve_n_jobs`). Pending futures are cancelled when the generator is closed.
-- **Local, timeout workers.** With `timeout=` set, `_run_with_timeout` uses its own `spawn`ed
+- **Local, timeout workers.** With `timeout=` set, `run_with_timeout` uses its own `spawn`ed
   processes connected by pipes, because a stuck pool worker cannot be killed. A worker sends
   `"ready"` after loading the strategy and data; a trial's deadline starts when it is dispatched
   to a ready worker. On timeout the worker is killed and replaced and the trial is reported as
-  failed with `timeout after Ns`. A worker that dies mid-trial is reported as
-  `worker process died unexpectedly`. `check_timeout` validates the value (positive finite
+  failed with `timeout after Ns` (kind `timeout`). A worker that dies mid-trial is reported as
+  `worker process died unexpectedly` (kind `infra`). `check_timeout` validates the value (positive finite
   number, not a bool).
 - **Ray.** `run_ray` imports Ray lazily (error message points at `honestsweep[ray]`), reuses an
   already-initialised Ray or starts and shuts down its own, `ray.put`s the data once, and keeps at
   most `n_jobs` tasks in flight (`None` and `-1` mean no cap). A task that raises at the Ray level
-  is reported as a failed trial. `timeout=` with Ray raises `ValueError`. It has not been run on a
+  (a lost worker) is reported as a failed trial of kind `infra`. `timeout=` with Ray raises `ValueError`. It has not been run on a
   multi-node cluster (see the [FAQ](faq.md)).
 
 Strategies and data must be picklable with cloudpickle for any parallel path.
 
 ## Optuna adapter
 
-`Study.run(space, sampler=optuna_study, n_trials=N)` calls `run_optuna`. `space(trial)` returns
-a params dict. For each of the `n_trials` rounds the adapter calls `ask()`, builds the params,
+`run_optuna(study, optuna_study, space, n_trials)` (in `honestsweep.adapters.optuna`) replaces the removed
+`Study.run(space, sampler=..., n_trials=...)`. `space(trial)` returns a params dict. For each of the `n_trials` rounds the adapter calls `ask()`, builds the params,
 runs that one config through the normal `Study.run` (so caching, failure isolation, hashing and
 ledger writes are shared), passes the Optuna trial numbers into the inserted rows, and `tell`s Optuna
 the stored per-period Sharpe (or FAIL). Limits: the Optuna study must maximize; only the local
@@ -308,12 +320,14 @@ behaves on NaN or tiny input. To surface it in results, add a field to the `Hone
 compute it in `analysis/evidence.py` (`compute_evidence`; keep it `None` when its minimum data requirements are not met),
 then show it in the `kv` list in `report`. Add known-value tests and a hypothesis property test.
 
-**A new backend.** Write a generator in `src/honestsweep/backends/` with the signature
-`(fn, data, tasks, ...) -> Iterator[(index, returns | None, error | None, duration)]`. Call
-`evaluate` for the per-trial work so failure handling is identical, never touch the ledger, and
+**A new backend.** Write a class in `src/honestsweep/backends/` that satisfies the `Backend`
+protocol: `name`, `capabilities`, `max_in_flight` and a generator `run(fn, data, tasks, *, n_jobs,
+timeout) -> Iterator[TrialOutcome]`. Call `evaluate` for the per-trial work so failure handling is
+identical, give each outcome the right `kind`, never touch the ledger, and
 clean up in a `finally` (the caller calls `.close()` on the generator when a run is interrupted).
-Import heavy optional dependencies lazily with a helpful error. Add the name to the backend
-check and dispatch in `Study.run`, reject options it does not support there, and add it as an
+Import heavy optional dependencies lazily with a helpful error. Register the name in
+`get_backend` (and `BACKEND_NAMES`); `Study.run` rejects a `timeout` for a backend whose
+`capabilities.supports_timeout` is false. Add it as an
 optional extra in `pyproject.toml` (new dependencies need maintainer agreement). Test against a
 fake of the library as `tests/test_ray_backend.py` does, and mark real-library tests so they skip
 when it is absent.
@@ -324,6 +338,6 @@ it directly and capturing output (see `tests/test_qa_report_cli.py`). Document i
 
 **A new ledger column.** See [Changing the ledger format](#changing-the-ledger-format).
 
-**A new search adapter.** Follow `adapters/optuna.py`: drive `Study.run([params], n_jobs=1)` per
-proposal so you inherit caching and hashing, import the library lazily, and add the hook in
-`Study.run` next to `sampler=`.
+**A new search adapter.** Follow `adapters/optuna.py`: a function that takes the `Study` and drives
+`Study.run([params], n_jobs=1)` per proposal so you inherit caching and hashing, and import the
+library lazily. `Study.run` has no adapter hook.
