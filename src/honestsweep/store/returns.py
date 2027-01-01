@@ -1,8 +1,9 @@
 """The Parquet returns files: atomic write, cheap validation, checksummed read.
 
-One file per ok trial, ``returns/<cache_key>.parquet``, one float64 column ``returns``. A file is
-published atomically (temp file in the same folder, fsync, ``os.replace``), so a reader or a crash
-never sees half of one. The SHA-256 of the bytes is stored on the trial row; reads check it.
+One file per ok trial row, ``returns/<cache_key>.<sha256[:32]>.parquet``, one float64 column
+``returns``. A file is published atomically (temp file in the same folder, fsync, ``os.replace``) before
+its row is inserted, and is never overwritten with different bytes. The SHA-256 of the bytes is stored on
+the trial row; reads check it.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import contextlib
 import hashlib
 import io
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -24,12 +26,21 @@ from .layout import is_safe_key
 _IS_WINDOWS = os.name == "nt"
 
 
-def path_for(root: Path, cache_key: str) -> Path:
-    """``<root>/returns/<cache_key>.parquet``. A cache_key comes from a SQLite row, which may belong to
-    a shared or merged ledger; it may never escape the returns folder."""
+def path_for(root: Path, cache_key: str, sha256: str | None = None) -> Path:
+    """Where a trial's returns live: ``<root>/returns/<cache_key>.<sha256[:32]>.parquet``.
+
+    The file name carries the content hash, so a file is never overwritten with different bytes:
+    a forced rerun or a lost race writes a new file and the trial row says which one is its own.
+    A row without a hash (one merged in from elsewhere) uses ``<cache_key>.parquet``. A cache_key comes
+    from a SQLite row, which may belong to a shared or merged ledger; it may never escape the
+    returns folder.
+    """
     if not is_safe_key(cache_key):
         raise LedgerCorruptError(f"invalid cache_key {cache_key!r}: expected a short [A-Za-z0-9_-] token")
-    return Path(root) / "returns" / f"{cache_key}.parquet"
+    if sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise LedgerCorruptError(f"invalid returns_sha256 {sha256!r} for {cache_key}")
+    name = f"{cache_key}.parquet" if sha256 is None else f"{cache_key}.{sha256[:32]}.parquet"
+    return Path(root) / "returns" / name
 
 
 def sha256_of(path: Path) -> str:
@@ -40,17 +51,33 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def write_atomic(final: Path, returns: pd.Series) -> str:
-    """Write the file atomically and return its SHA-256.
+def _fsync_dir(folder: Path) -> None:
+    """Make a rename durable (POSIX). A failure only risks losing the file on power loss; the row
+    is inserted afterwards and a missing file is a cache miss that a rerun heals."""
+    if _IS_WINDOWS:
+        return
+    with contextlib.suppress(OSError):
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def write_atomic(root: Path, cache_key: str, returns: pd.Series) -> str:
+    """Write the returns file atomically under its content-addressed name; return the SHA-256.
 
     The temp name ends in ``.tmp``, so the ``*.parquet`` globs ignore it; it is removed on any error.
     """
-    tmp = final.with_name(f".{final.stem}.{os.getpid()}-{uuid.uuid4().hex}.tmp")
+    folder = Path(root) / "returns"
+    path_for(root, cache_key)  # validates the key
+    tmp = folder / f".{cache_key}.{os.getpid()}-{uuid.uuid4().hex}.tmp"
     try:
         returns.rename("returns").to_frame().to_parquet(tmp)
         with open(tmp, "rb+") as f:  # flush the data to disk before the rename publishes it
             os.fsync(f.fileno())
         digest = sha256_of(tmp)
+        final = path_for(root, cache_key, digest)
         for attempt in range(20):
             try:
                 os.replace(tmp, final)
@@ -60,6 +87,7 @@ def write_atomic(final: Path, returns: pd.Series) -> str:
                 if not _IS_WINDOWS or attempt == 19:
                     raise
                 time.sleep(0.01 * (attempt + 1))
+        _fsync_dir(folder)
         return digest
     finally:
         with contextlib.suppress(OSError):

@@ -163,13 +163,13 @@ def test_rows_carry_writer_id_and_increasing_seq(led):
 def test_checksum_is_stored_and_read_back(led):
     led.add(_row(), _ret())
     sha = led.trials()["returns_sha256"][0]
-    assert sha == __import__("hashlib").sha256((led.root / "returns" / f"{KEY}.parquet").read_bytes()).hexdigest()
+    assert sha == __import__("hashlib").sha256(store.returns_file(led, KEY).read_bytes()).hexdigest()
     assert led.load_returns(KEY).tolist() == _ret().tolist()
 
 
 def test_modified_returns_file_is_refused_on_read_and_reported_by_verify(led):
     led.add(_row(), _ret())
-    path = led.root / "returns" / f"{KEY}.parquet"
+    path = store.returns_file(led, KEY)
     pd.Series([9.0, 9.0, 9.0], name="returns").to_frame().to_parquet(path)  # valid file, same length
     with pytest.raises(LedgerCorruptError, match="checksum"):
         led.load_returns(KEY)
@@ -181,8 +181,8 @@ def test_verify_reports_missing_wrong_length_and_orphans(led):
     led.add(_row(key="a1"), _ret())
     led.add(_row(key="a2"), _ret())
     led.add(_row(key="a3"), _ret())
-    (led.root / "returns" / "a1.parquet").unlink()
-    pd.Series([1.0, 2.0], name="returns").to_frame().to_parquet(led.root / "returns" / "a2.parquet")
+    store.returns_file(led, "a1").unlink()
+    pd.Series([1.0, 2.0], name="returns").to_frame().to_parquet(store.returns_file(led, "a2"))
     pd.Series([1.0], name="returns").to_frame().to_parquet(led.root / "returns" / "orphan.parquet")
     rep = led.verify()
     assert {(p.cache_key, p.kind) for p in rep.problems} == {("a1", "missing_file"), ("a2", "wrong_length")}
@@ -205,7 +205,7 @@ def test_has_ok_many_matches_has_ok_and_skips_bad_files_and_keys(led):
     for k in ("k1", "k2", "k3"):
         led.add(_row(key=k), _ret())
     led.add(_row(key="kf", status="failed", n_obs=None))
-    (led.root / "returns" / "k2.parquet").unlink()
+    store.returns_file(led, "k2").unlink()
     keys = ["k1", "k2", "k3", "kf", "nope", "../evil", "k1"]
     assert led.has_ok_many(keys) == {"k1", "k3"} == {k for k in keys if led.has_ok(k)}
     assert led.has_ok_many([]) == set()
@@ -346,3 +346,318 @@ def test_study_warns_once_on_a_network_filesystem(tmp_path, monkeypatch):
 
 def test_local_filesystem_has_no_diagnostic(led):
     assert led.diagnostics == []
+
+
+# -- first-open race: a brand-new study opened by many processes at once ---------------------------
+def _open_fresh(root):
+    from honestsweep.store import Ledger as L
+    with L(root) as lg:
+        return lg.count_rows()
+
+
+def test_many_processes_open_a_brand_new_study_at_once(tmp_path):
+    """Regression: an opener must never see a half-created ledger as a pre-0.3.0 one."""
+    import multiprocessing as mp
+    ctx = mp.get_context("spawn")
+    with ctx.Pool(6) as pool:
+        for i in range(20):
+            root = tmp_path / f"s{i}"
+            assert pool.map(_open_fresh, [root] * 6) == [0] * 6
+            assert json.loads((root / "manifest.json").read_text())["schema_version"] == 1
+
+
+def test_empty_sqlite_file_being_initialised_by_another_thread_is_waited_for(tmp_path):
+    """An empty (0-table) file is a fresh ledger in the making, not an old one; a file with tables
+    and no version is old."""
+    import sqlite3
+    import threading
+    import time as _time
+    root = tmp_path / "s"
+    (root / "returns").mkdir(parents=True)
+    db = root / "ledger.sqlite"
+    sqlite3.connect(db).close()  # a 0-byte database
+
+    hold = sqlite3.connect(db, timeout=5, isolation_level=None, check_same_thread=False)
+    hold.execute("BEGIN IMMEDIATE")  # the "other process": mid-way through creating the ledger
+    from honestsweep.store.schema import DDL
+    for stmt in DDL:
+        hold.execute(stmt)
+
+    def finish():
+        _time.sleep(0.5)
+        hold.execute("PRAGMA user_version=1")
+        from honestsweep.store import manifest
+        manifest.write(root)
+        hold.execute("COMMIT")
+        hold.close()
+
+    t = threading.Thread(target=finish)
+    t.start()
+    with Ledger(root) as lg:  # must wait for the commit, then validate, not raise LedgerVersionError
+        assert lg.count_rows() == 0
+    t.join()
+
+
+def test_tables_without_a_version_in_one_snapshot_is_still_refused(tmp_path):
+    (tmp_path / "returns").mkdir()
+    store.sql(tmp_path, "CREATE TABLE trials (trial_id INTEGER PRIMARY KEY)")
+    with pytest.raises(LedgerVersionError, match="before 0.3.0"):
+        Ledger(tmp_path)
+
+
+# -- B1: first-open race, stronger probe ------------------------------------------------------------
+def _create_many(args):
+    base, n = args
+    for i in range(n):
+        Ledger(Path(base) / f"s{i}").close()
+    return n
+
+
+def test_many_processes_each_create_many_fresh_studies_at_once(tmp_path):
+    """Probe that failed in about 1 of 200 opens before the version and tables were read in one snapshot."""
+    import multiprocessing as mp
+    ctx = mp.get_context("spawn")
+    with ctx.Pool(6) as pool:
+        for run in range(3):
+            base = tmp_path / f"run{run}"
+            assert pool.map(_create_many, [(str(base), 30)] * 6) == [30] * 6
+            assert all((base / f"s{i}" / "manifest.json").exists() for i in range(30))
+
+
+# -- S1: content-addressed returns files --------------------------------------------------------------
+def test_race_loser_never_overwrites_the_winners_file(led, monkeypatch):
+    from honestsweep.store import returns as rmod
+    other = Ledger(led.root)
+    real = rmod.write_atomic
+    raced = []
+
+    def write_then_lose_race(root, key, series):
+        sha = real(root, key, series)
+        if not raced:
+            raced.append(1)
+            other.add(_row(), pd.Series([0.5, 0.6, 0.7]))  # the winner: different bytes, same key
+        return sha
+    monkeypatch.setattr(rmod, "write_atomic", write_then_lose_race)
+    rid = led.add(_row(), _ret())
+    assert rid == other.trials().trial_id[0] and len(led.trials()) == 1
+    assert led.load_returns(KEY).tolist() == [0.5, 0.6, 0.7]
+    rep = led.verify()
+    assert rep.ok and len(rep.orphans) == 1  # the loser's file is an unreferenced orphan
+    assert led.has_ok(KEY)
+    other.close()
+
+
+def test_interrupted_forced_rerun_leaves_the_old_row_valid(led, monkeypatch):
+    from honestsweep.errors import LedgerBusyError
+    from honestsweep.store import returns as rmod
+    led.add(_row(), _ret())
+    rmod.write_atomic(led.root, KEY, pd.Series([9.0, 9.0, 9.0]))  # a crash right after the file, before the row
+    assert led.verify().ok and led.load_returns(KEY).tolist() == _ret().tolist()
+
+    def busy(*a, **k):
+        raise LedgerBusyError("locked")
+    monkeypatch.setattr(sp, "write_txn", busy)
+    with pytest.raises(LedgerBusyError):
+        led.add(_row(), pd.Series([7.0, 7.0, 7.0]), replace=True)
+    monkeypatch.undo()
+    rep = led.verify()
+    assert rep.ok and len(rep.orphans) == 2 and led.has_ok(KEY)
+    assert led.load_returns(KEY).tolist() == _ret().tolist()
+
+
+def test_reader_during_forced_sweep_never_sees_corruption(tmp_path):
+    import threading
+    writer = Ledger(tmp_path / "s")
+    writer.add(_row(), _ret())
+    stop, errors, reads = threading.Event(), [], [0]
+
+    def read_loop():
+        reader = Ledger(tmp_path / "s")  # a connection belongs to the thread that made it
+        while not stop.is_set():
+            try:
+                reader.load_returns(KEY)
+                reads[0] += 1
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+                break
+        reader.close()
+
+    t = threading.Thread(target=read_loop)
+    t.start()
+    for i in range(40):
+        writer.add(_row(), pd.Series([float(i), 0.1, 0.2]), replace=True)
+    stop.set()
+    t.join()
+    assert errors == [] and reads[0] > 0 and writer.verify().ok
+    writer.close()
+
+
+def test_forced_rerun_keeps_the_superseded_file(led):
+    led.add(_row(), pd.Series([0.1, 0.2, 0.3]))
+    first = store.returns_file(led, KEY)
+    led.add(_row(), pd.Series([0.5, 0.6, 0.7]), replace=True)
+    assert first.exists() and store.returns_file(led, KEY) != first
+    assert led.verify().ok and led.verify().orphans == []  # the old one is history (an older row's), not an orphan
+
+
+# -- S2: a kill during the first trial does not lock the study -----------------------------------------
+_KILL_CHILD = """
+import os, signal, sys
+import pandas as pd
+from honestsweep.store import Ledger, returns
+led = Ledger(sys.argv[1])
+key = "v1-" + "a" * 64
+ser = pd.Series([0.01, 0.02, -0.01])
+returns.write_atomic(led.root, key, ser)
+if sys.argv[2] == "mid_txn":
+    led.con.execute("BEGIN IMMEDIATE")
+    led.con.execute("INSERT INTO trials (cache_key, status, writer_id, seq) VALUES (?, 'ok', 'w', 1)", (key,))
+os.kill(os.getpid(), signal.SIGKILL)
+"""
+
+
+@pytest.mark.skipif(not hasattr(__import__("signal"), "SIGKILL"), reason="needs SIGKILL")
+@pytest.mark.parametrize("mode", ["after_file", "mid_txn"])
+def test_kill_during_the_first_trial_leaves_a_study_that_opens(tmp_path, mode):
+    import subprocess
+    import sys
+    import time as _time
+    root = tmp_path / "s"
+    p = subprocess.run([sys.executable, "-c", _KILL_CHILD, str(root), mode], capture_output=True, text=True)
+    assert p.returncode == -9, p.stderr
+    t0 = _time.perf_counter()
+    with Ledger(root) as lg:
+        assert _time.perf_counter() - t0 < 2  # no 3 s stall, no LostHistoryError
+        assert lg.count_rows() == 0 and len(lg.verify().orphans) == 1
+        assert json.loads((root / "manifest.json").read_text())["first_write_done"] is False
+        lg.add(_row(), _ret())
+        assert json.loads((root / "manifest.json").read_text())["first_write_done"] is True
+
+
+def test_history_lost_after_the_first_trial_is_still_detected(tmp_path):
+    from honestsweep.errors import LedgerLostHistoryError
+    root = tmp_path / "s"
+    with Ledger(root) as lg:
+        lg.add(_row(), _ret())
+    (root / "ledger.sqlite").write_bytes(b"")
+    with pytest.raises(LedgerLostHistoryError):
+        Ledger(root)
+
+
+# -- S3: a handle opened before a reset is refused ----------------------------------------------------
+def test_write_through_a_stale_handle_after_reset_is_refused(tmp_path):
+    a = Ledger(tmp_path / "s")
+    a.add(_row(), _ret())
+    b = Ledger(tmp_path / "s")
+    aside = b.reset()
+    for attempt in (lambda: a.add(_row(key="k2"), _ret()), lambda: a.set_meta("x", 1), a.next_run_id):
+        with pytest.raises(LedgerError, match="reset or moved while this handle was open"):
+            attempt()
+    assert list((tmp_path / "s" / "returns").iterdir()) == []  # nothing leaked into the new folder
+    assert Ledger(aside).count_rows() == 1
+    a.close()
+    b.close()
+
+
+# -- S4 / N-items ---------------------------------------------------------------------------------------
+def test_ls_hides_folders_reset_moved_aside(tmp_path, monkeypatch, capsys):
+    from honestsweep.cli import main
+    monkeypatch.setenv("HONESTSWEEP_HOME", str(tmp_path))
+    s = hs.Study("demo")
+    s.add_external_trials(1, "x")
+    aside = s.reset(confirm=True)
+    s.close()
+    assert main(["ls"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("demo\t") and ".reset-" not in out
+    assert main(["ls", "--all"]) == 0
+    assert aside.name in capsys.readouterr().out
+
+
+def test_is_reset_folder():
+    from honestsweep.store import is_reset_folder
+    assert is_reset_folder("demo.reset-20270101T000000Z") and is_reset_folder("demo.reset-20270101T000000Z-3")
+    assert not is_reset_folder("demo") and not is_reset_folder("my.reset-study")
+
+
+def test_failed_rename_leaves_no_false_event_and_a_usable_ledger(tmp_path, monkeypatch):
+    lg = Ledger(tmp_path / "s")
+    lg.add_external(2, "r")
+
+    def no(a, b):
+        raise PermissionError("read-only parent")
+    monkeypatch.setattr(sp.os, "rename", no)
+    with pytest.raises(LedgerError, match="cannot move"):
+        lg.reset()
+    monkeypatch.undo()
+    assert store.live(lg, "SELECT COUNT(*) FROM events") == [(0,)]
+    assert lg.external_total() == 2
+    lg.close()
+
+
+def test_reset_of_a_dot_root(tmp_path, monkeypatch):
+    (tmp_path / "study").mkdir()
+    monkeypatch.chdir(tmp_path / "study")
+    lg = Ledger(".")
+    lg.add_external(2, "r")
+    aside = lg.reset()
+    assert aside.parent == (tmp_path).resolve() and aside.is_dir()
+    assert lg.root == (tmp_path / "study").resolve() and lg.external_total() == 2
+    lg.add(_row(), _ret())
+    lg.close()
+
+
+def test_refused_open_creates_nothing(tmp_path):
+    root = tmp_path / "junk"
+    root.mkdir()
+    (root / "ledger.sqlite").write_bytes(b"this is not a database" * 100)
+    with pytest.raises(LedgerCorruptError):
+        Ledger(root)
+    assert sorted(p.name for p in root.iterdir()) == ["ledger.sqlite"]
+
+
+def test_proc_mounts_octal_escapes_and_more_network_types(tmp_path, monkeypatch):
+    table = fs.parse_proc_mounts("srv:/x /mnt/my\\040share\\011tab nfs4 rw 0 0\n/dev/sda1 / ext4 rw 0 0\n")
+    assert table == [("/mnt/my share\ttab", "nfs4"), ("/", "ext4")]
+    monkeypatch.setattr(fs, "_table", lambda: (("/", "virtiofs"),))
+    assert fs.network_fs(tmp_path) == "virtiofs"
+    monkeypatch.setattr(fs, "_table", lambda: (("/", "ext4"),))
+    assert fs.network_fs(tmp_path) is None
+
+
+def test_windows_extended_unc_path_is_remote():
+    assert fs._windows_remote(Path("\\\\?\\UNC\\server\\share\\study")) == "unc"
+    assert fs._windows_remote(Path("\\\\server\\share\\study")) == "unc"
+
+
+def test_network_fs_diagnostic_says_when_wal_could_not_be_left(tmp_path, monkeypatch):
+    first = Ledger(tmp_path)  # a local open: WAL, and still open
+    monkeypatch.setattr(sp, "network_fs", lambda p: "nfs4")
+    second = Ledger(tmp_path)
+    (d,) = second.diagnostics
+    mode = store.live(second, "PRAGMA journal_mode")[0][0]
+    assert d.code == "store.network_fs" and d.details["wal_kept"] == (mode == "wal")
+    assert ("could not be switched" in d.message) == (mode == "wal")
+    first.close()
+    second.close()
+
+
+# -- N8: reading never changes a ledger -----------------------------------------------------------------
+def test_opening_and_reporting_does_not_modify_the_ledger(tmp_path):
+    import hashlib
+
+    def snapshot(root):
+        return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(root.rglob("*")) if p.is_file() and not p.name.endswith(("-wal", "-shm"))}
+    s = _study(tmp_path)
+    s.run({"n": [1, 2, 3]}, n_jobs=1, progress=False)
+    s.close()
+    before = snapshot(tmp_path / "t")
+    with hs.Study.open("t", data=s.data, root=tmp_path / "t") as again:
+        again.strategy(_strat)
+        res = again.results()
+        res.honest()
+        res.report(str(tmp_path / "r.html"))
+        again.trials()
+        again.ledger.verify()
+    assert snapshot(tmp_path / "t") == before

@@ -37,24 +37,29 @@ def _files(led):
     return sorted(p.name for p in (led.root / "returns").iterdir())
 
 
+def _name(led, key=KEY):
+    """File name of the key's newest ok row's returns."""
+    return store.returns_file(led, key).name
+
+
 def test_write_leaves_only_final_file(led):
     led.add(_row(), _ret())
-    assert _files(led) == [f"{KEY}.parquet"]
+    assert _files(led) == [_name(led)]
     assert list(led.load_returns(KEY)) == list(_ret())
 
 
 def test_failed_write_cleans_temp_and_keeps_old_file(led, monkeypatch):
     led.add(_row(), _ret())
-    old = (led.root / "returns" / f"{KEY}.parquet").read_bytes()
+    old = store.returns_file(led, KEY).read_bytes()
 
     def boom(self, path, *a, **k):
         Path(path).write_bytes(b"half")  # a partial file exists in the temp name when it fails
         raise RuntimeError("disk full")
     monkeypatch.setattr(pd.DataFrame, "to_parquet", boom)
     with pytest.raises(RuntimeError, match="disk full"):
-        rmod.write_atomic(rmod.path_for(led.root, KEY), _ret(5))
-    assert _files(led) == [f"{KEY}.parquet"]
-    assert (led.root / "returns" / f"{KEY}.parquet").read_bytes() == old
+        rmod.write_atomic(led.root, KEY, _ret(5))
+    assert _files(led) == [_name(led)]
+    assert store.returns_file(led, KEY).read_bytes() == old
 
 
 def test_leftover_temp_files_are_ignored_by_readers(led):
@@ -62,7 +67,7 @@ def test_leftover_temp_files_are_ignored_by_readers(led):
     (led.root / "returns" / f".{KEY}.999-deadbeef.tmp").write_bytes(b"garbage")
     assert led.has_ok(KEY)
     assert list(led.load_returns(KEY)) == list(_ret())
-    assert [p.name for p in (led.root / "returns").glob("*.parquet")] == [f"{KEY}.parquet"]
+    assert [p.name for p in (led.root / "returns").glob("*.parquet")] == [_name(led)]
 
 
 def test_replace_permission_error_retried_only_on_windows(led, monkeypatch):
@@ -77,14 +82,14 @@ def test_replace_permission_error_retried_only_on_windows(led, monkeypatch):
     monkeypatch.setattr(rmod.os, "replace", flaky)
     monkeypatch.setattr(rmod, "_IS_WINDOWS", True)
     monkeypatch.setattr(rmod.time, "sleep", lambda s: None)
-    rmod.write_atomic(rmod.path_for(led.root, KEY), _ret())
-    assert len(calls) == 3 and _files(led) == [f"{KEY}.parquet"]
+    rmod.write_atomic(led.root, KEY, _ret())
+    assert len(calls) == 3 and len(_files(led)) == 1 and _files(led)[0].startswith(KEY)
 
     calls.clear()
     monkeypatch.setattr(rmod, "_IS_WINDOWS", False)
     with pytest.raises(PermissionError):
-        rmod.write_atomic(rmod.path_for(led.root, "b" * 64), _ret())
-    assert len(calls) == 1 and _files(led) == [f"{KEY}.parquet"]  # no retry, temp cleaned
+        rmod.write_atomic(led.root, "b" * 64, _ret(4))
+    assert len(calls) == 1 and len(_files(led)) == 1 and _files(led)[0].startswith(KEY)  # no retry, temp cleaned
 
 
 def test_second_ok_row_for_same_key_is_not_inserted(led):
@@ -111,8 +116,8 @@ def test_guard_inside_transaction_blocks_stale_precheck(led, monkeypatch):
 
     raced = []
 
-    def write_then_lose_race(final, returns):
-        sha = real(final, returns)
+    def write_then_lose_race(root, key, returns):
+        sha = real(root, key, returns)
         if not raced:
             raced.append(1)
             other.add(_row(), _ret())
@@ -168,7 +173,7 @@ def test_duplicate_ok_rows_are_readable_and_counted_once(tmp_path):
 
 def test_ok_row_whose_parquet_vanished_is_re_added(led):
     led.add(_row(), _ret())
-    (led.root / "returns" / f"{KEY}.parquet").unlink()
+    store.returns_file(led, KEY).unlink()
     led.add(_row(), _ret())
     assert len(led.trials()) == 2 and led.has_ok(KEY)
 
@@ -192,19 +197,15 @@ def test_row_inserted_between_seen_read_and_has_ok_is_not_duplicated(led, monkey
     assert len(led.trials()) == 1
 
 
-def test_fresh_returns_file_waits_for_its_first_row(tmp_path):
-    """A second process opening a new study while the first is between Parquet write and row insert."""
+def test_returns_file_before_the_first_row_is_harmless(tmp_path):
+    """A process killed after writing its first returns file, before its first row, must not lock the study."""
     Ledger(tmp_path).close()
-    (tmp_path / "returns").mkdir(exist_ok=True)
     _ret().rename("returns").to_frame().to_parquet(tmp_path / "returns" / f"{KEY}.parquet")
-
-    def insert_later():
-        import time
-        time.sleep(0.4)
-        store.insert_row(tmp_path, {c: v for c, v in _row().items() if c in store.COLUMNS}, timeout=30)
-
-    t = threading.Thread(target=insert_later)
-    t.start()
-    lg = Ledger(tmp_path)  # must not raise LedgerError
-    t.join()
+    import time
+    t0 = time.perf_counter()
+    lg = Ledger(tmp_path)  # opens at once: nothing was ever recorded, nothing is lost
+    assert time.perf_counter() - t0 < 2 and lg.count_rows() == 0
+    assert lg.verify().orphans == [KEY]
+    lg.add(_row(), _ret())  # and the study carries on
+    assert lg.has_ok(KEY)
     lg.close()

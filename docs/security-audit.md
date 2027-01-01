@@ -95,7 +95,7 @@ Behaviour change: the CLI no longer accepts an absolute path as the study name; 
 * `HONESTSWEEP_HOME` and `root=` are trusted configuration; the study name is validated against `/`, `\`,
   NUL, `.`, `..` and empty.
 * `ls` globs `*/ledger.sqlite` and follows symlinks inside the home folder; same trust as the home folder.
-* Parquet file names are `cache_key`s (see F2); `Study.reset` only unlinks `returns/*.parquet`.
+* Parquet file names are `cache_key`s (see F2); `Study.reset` moves the whole study folder aside and deletes nothing.
 
 ## 4. Pickle / cloudpickle
 

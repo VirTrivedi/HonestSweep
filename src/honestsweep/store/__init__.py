@@ -6,7 +6,7 @@ version), ``connection`` (bounded-wait open, write transaction), ``returns`` (Pa
 environment), ``sqlite_parquet`` (the store), ``protocol`` (the ``Store`` protocol).
 """
 from .integrity import IntegrityReport, Problem
-from .layout import DB_NAME, MANIFEST_NAME, home, is_safe_key
+from .layout import DB_NAME, MANIFEST_NAME, home, is_reset_folder, is_safe_key
 from .manifest import FORMAT, SCHEMA_VERSION
 from .protocol import Store
 from .sqlite_parquet import SqliteParquetStore
@@ -14,4 +14,4 @@ from .sqlite_parquet import SqliteParquetStore
 Ledger = SqliteParquetStore
 
 __all__ = ["DB_NAME", "FORMAT", "MANIFEST_NAME", "SCHEMA_VERSION", "IntegrityReport", "Ledger", "Problem",
-           "SqliteParquetStore", "Store", "home", "is_safe_key"]
+           "SqliteParquetStore", "Store", "home", "is_reset_folder", "is_safe_key"]

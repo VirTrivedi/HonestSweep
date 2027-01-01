@@ -146,3 +146,12 @@ def unguarded(where, stmt, params=()) -> None:
     merged ledger). The ledger is not usable as a normal one afterwards."""
     sql(where, "DROP TRIGGER IF EXISTS trials_no_update", "DROP TRIGGER IF EXISTS trials_no_delete")
     sql(where, stmt, params=params)
+
+
+def returns_file(where, cache_key) -> Path:
+    """The returns file of a trial's newest ok row (its name carries the SHA-256 the row stores)."""
+    from honestsweep.store.returns import path_for
+    rows = sql(where, "SELECT returns_sha256 FROM trials WHERE cache_key=? AND status='ok' "
+                      "ORDER BY trial_id DESC LIMIT 1", params=(cache_key,))
+    return path_for(Path(getattr(getattr(where, "ledger", where), "root", None) or
+                         db_path(where).parent), cache_key, rows[0][0] if rows else None)

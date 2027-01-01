@@ -172,13 +172,18 @@ def invalid_keys(n_rows: int, keys: Iterable[str]) -> Diagnostic:
                  rows=n_rows, keys=keys)
 
 
-def network_fs(fs_type: str, path: str) -> Diagnostic:
+def network_fs(fs_type: str, path: str, wal_kept: bool = False) -> Diagnostic:
+    if wal_kept:
+        what = ("SQLite's WAL mode is not safe there and the ledger could not be switched to a rollback "
+                "journal (another process has it open); close every process using the study once so the "
+                "next open can switch it")
+    else:
+        what = "SQLite's WAL mode is not safe there, so the ledger uses a rollback journal instead"
     return _make("store.network_fs",
-                 f"the study folder {path} is on a network filesystem ({fs_type}). SQLite's WAL mode is "
-                 "not safe there, so the ledger uses a rollback journal instead. That is fine for one "
-                 "machine using the study at a time; do not run sweeps from several machines on the "
-                 "same study folder, because locking over the network is not guaranteed",
-                 fs_type=fs_type, path=path)
+                 f"the study folder {path} is on a network filesystem ({fs_type}). {what}. That is fine "
+                 "for one machine using the study at a time; do not run sweeps from several machines on "
+                 "the same study folder, because locking over the network is not guaranteed",
+                 fs_type=fs_type, path=path, wal_kept=wal_kept)
 
 
 def data_windows(n_windows: int, n_pairs: int) -> Diagnostic | None:

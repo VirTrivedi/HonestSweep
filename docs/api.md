@@ -77,7 +77,7 @@ Record that `n` more trials were run elsewhere; they count toward N in `honest()
 Attach a note and optional tags to an existing trial, by `cache_key` or params dict. Stored separately; trial rows are never changed. `Study.annotations()` lists them.
 
 ### `Study.reset(confirm=False) -> Path`
-Starts the study over without deleting anything: moves the whole study folder to `<study>.reset-<timestamp>` (next to it) and starts a new, empty one; returns the path of the old folder. Declared external trials, annotations and the event log are carried over; a `study reset` event is logged. Requires `confirm=True`. Do not reset while another process has the study open.
+Starts the study over without deleting anything: moves the whole study folder to `<study>.reset-<timestamp>` (next to it) and starts a new, empty one; returns the path of the old folder. Declared external trials, annotations and the event log are carried over; a `study reset` event is logged. Requires `confirm=True`. A handle that was open on the old folder is refused at its next write (`LedgerError`: reset or moved while open); do not reset while other processes use the study.
 
 ### `Study.close()`
 Closes the ledger's database connection (safe to call twice). `Study` is also a context manager: `with Study("x", data=data) as study:` closes it on exit. A closed study cannot be used; reopen it with `Study.open`.
@@ -156,12 +156,12 @@ protocol (no SQL, no file paths); `Study.ledger` is the open store. One implemen
 | `Ledger.diagnostics` | `Diagnostic`s found at open; today `store.network_fs` |
 | `Ledger.add(row, returns=None, replace=False)` | records one trial (the Parquet file first, then the row); keeps one `ok` row per `cache_key` unless `replace=True` (used by `force=True`; the latest `ok` row wins). Rows are never updated or deleted |
 | `Ledger.has_ok(cache_key)`, `Ledger.has_ok_many(cache_keys)` | cache hits: an `ok` row whose returns file passes `returns_file_ok`; the second does one query for many keys |
-| `Ledger.returns_file_ok(cache_key, n_obs)` | `True` if the Parquet file for `cache_key` exists, has a `returns` column and as many rows as the ledger records; a failing file is re-run by `Study.run` rather than treated as a hit |
+| `Ledger.returns_file_ok(cache_key, n_obs, sha256=None)` | `True` if the Parquet file for `cache_key` exists, has a `returns` column and as many rows as the ledger records; a failing file is re-run by `Study.run` rather than treated as a hit |
 | `Ledger.load_returns(cache_key)` | the returns of a trial, checked against the SHA-256 and row count its row recorded (`LedgerCorruptError` if the file changed) |
 | `Ledger.verify()` | an `IntegrityReport` (`.ok`, `.checked`, `.problems`, `.orphans`): every trial's newest `ok` row against its returns file |
 | `Ledger.count_trials(external=False)`, `Ledger.count_rows()` | N (distinct `(code_hash, params)`, plus external trials if asked) and the number of rows |
 | `Ledger.add_code_version(code_hash, source)`, `Ledger.code_versions()` | record (once per `code_hash`) and list the normalized strategy source kept in the `code_versions` table |
-| `Ledger.reset()` | what `Study.reset(confirm=True)` calls: moves the study folder aside, returns the new path |
+| `Ledger.reset()` | what `Study.reset(confirm=True)` calls: moves the study folder aside; returns the folder the old history was moved to (`<study>.reset-<timestamp>`) |
 
 ## `honestsweep.errors`
 
@@ -185,7 +185,7 @@ working; catch the honestsweep class, the builtin base will be dropped.
 | `UnstableParamError` | `IdentityError` | a param value with no stable canonical form (an arbitrary object, a function, a DataFrame), named by path and type | 1 |
 | `UnstableCaptureError` | `IdentityError` | a closure variable or default argument of the strategy that has no stable hash | 1 |
 | `LedgerError` | `RuntimeError` | base of the ledger errors | 1 |
-| `LedgerLostHistoryError` | `LedgerError` | `returns/*.parquet` files exist but the ledger has no rows | 1 |
+| `LedgerLostHistoryError` | `LedgerError` | the ledger has no rows although `manifest.json` says the study recorded trials | 1 |
 | `LedgerVersionError` | `LedgerError` | the ledger is a newer format than this honestsweep reads, or a pre-0.3.0 ledger (`PRAGMA user_version` 0), which is refused, not migrated | 1 |
 | `LedgerBusyError` | `LedgerError` | another process held the ledger's write lock for longer than 30 s (60 s when opening) | 1 |
 | `LedgerReadOnlyError` | `LedgerError`, `PermissionError` | writing to read-only storage, or a read-only open with an unmerged `-wal` file | 1 |

@@ -227,7 +227,7 @@ def _corrupt(path: Path, how: str) -> None:
 @pytest.mark.parametrize("how", ["truncated", "zero", "non_returns"])
 def test_unreadable_returns_file_is_loud_in_statistics(root, how):
     """Without a rerun, stats never return a number computed from a broken file."""
-    _corrupt(root / "returns" / f"{first_ok_key(root)}.parquet", how)
+    _corrupt(store.returns_file(root, first_ok_key(root)), how)
     with pytest.raises((OSError, ValueError, KeyError)):
         Results(open_study(root), 252).honest()
 
@@ -237,7 +237,7 @@ def test_unusable_returns_file_is_recomputed_on_rerun(root, how):
     """has_ok() checks the file exists, parses, has a 'returns' column and n_obs rows."""
     key = first_ok_key(root)
     before = open_study(root).run(GRID, n_jobs=1, progress=False).honest()
-    _corrupt(root / "returns" / f"{key}.parquet", how)
+    _corrupt(store.returns_file(root, key), how)
     s = rerun_and_check(root)
     assert not problems(s)
     after = s.run(GRID, n_jobs=1, progress=False).honest()
@@ -249,7 +249,7 @@ def test_unusable_returns_file_is_recomputed_on_rerun(root, how):
 def test_valid_but_wrong_length_returns_file_silently_changes_statistics_without_rerun(root):
     key = first_ok_key(root)
     before = Results(open_study(root), 252).honest()
-    _corrupt(root / "returns" / f"{key}.parquet", "other_length")
+    _corrupt(store.returns_file(root, key), "other_length")
     try:
         after = Results(open_study(root), 252).honest()
     except (OSError, ValueError, KeyError):
@@ -259,10 +259,10 @@ def test_valid_but_wrong_length_returns_file_silently_changes_statistics_without
 
 def test_deleted_returns_file_for_ok_row_is_recomputed(root):
     key = first_ok_key(root)
-    (root / "returns" / f"{key}.parquet").unlink()
+    store.returns_file(root, key).unlink()
     s = open_study(root)
     s.run(GRID, n_jobs=1, progress=False)
-    assert (root / "returns" / f"{key}.parquet").exists()
+    assert store.returns_file(root, key).exists()
     assert not problems(s)
     t = s.trials()
     assert t["cache_key"].nunique() == N_CFG
@@ -272,7 +272,7 @@ def test_deleted_returns_file_for_ok_row_is_recomputed(root):
 
 
 def test_deleted_returns_file_fails_loudly_without_rerun(root):
-    (root / "returns" / f"{first_ok_key(root)}.parquet").unlink()
+    store.returns_file(root, first_ok_key(root)).unlink()
     s = open_study(root)
     with pytest.raises(OSError):  # FileNotFoundError from pyarrow, names the path
         Results(s, 252).honest()

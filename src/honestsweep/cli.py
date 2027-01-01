@@ -13,7 +13,7 @@ from . import __version__
 from .diagnostics import data_windows, render_cli
 from .errors import HonestSweepError, LedgerError, exit_code_for
 from .results import Results, autocorr_diagnostic, data_window_stats
-from .store import DB_NAME, home
+from .store import DB_NAME, home, is_reset_folder
 from .study import Study, resolve_ppy
 
 
@@ -85,7 +85,9 @@ def _main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="honestsweep")
     ap.add_argument("--version", action="version", version=f"honestsweep {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("ls", help="list studies under the honestsweep home")
+    ls = sub.add_parser("ls", help="list studies under the honestsweep home")
+    ls.add_argument("--all", action="store_true",
+                    help="also list the folders Study.reset moved aside (<study>.reset-<timestamp>)")
     sh = sub.add_parser("show", help="summarize a study's ledger (or --json for the honest() statistics)"); sh.add_argument("study")
     sh.add_argument("--json", action="store_true", help="print the honest() statistics as JSON")
     ex = sub.add_parser("export", help="dump every ledger row (failed trials included) as CSV or JSON")
@@ -97,6 +99,8 @@ def _main(argv=None) -> int:
     if a.cmd == "ls":
         root = home()
         found = sorted(root.glob(f"*/{DB_NAME}")) if root.exists() else []
+        if not a.all:  # the folders Study.reset moved aside are history, not studies
+            found = [p for p in found if not is_reset_folder(p.parent.name)]
         rc = 0
         for p in found:
             try:

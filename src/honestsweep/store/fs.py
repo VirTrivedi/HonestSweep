@@ -8,6 +8,7 @@ failure to find out, says "local".
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from functools import lru_cache
@@ -16,16 +17,26 @@ from pathlib import Path
 NETWORK_TYPES = {"nfs", "nfs3", "nfs4", "cifs", "smb", "smb2", "smb3", "smbfs", "afpfs", "afp", "9p",
                  "ceph", "glusterfs", "lustre", "beegfs", "gpfs", "webdav", "davfs", "sshfs",
                  "fuse.sshfs", "fuse.glusterfs", "fuse.cephfs", "fuse.rclone", "fuse.s3fs",
-                 "fuse.gcsfuse", "fuse.davfs", "ncpfs", "vboxsf"}
+                 "fuse.gcsfuse", "fuse.davfs", "ncpfs", "vboxsf", "virtiofs", "prl_fs", "vmhgfs",
+                 "vmhgfs-fuse", "fuse.vmhgfs-fuse", "fuse.gvfsd-fuse", "afs"}
+
+
+def _unescape(field: str) -> str:
+    """/proc/mounts writes space, tab, newline and backslash as octal escapes (\\040 ...)."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def parse_proc_mounts(text: str) -> list[tuple[str, str]]:
+    out = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 3:
+            out.append((_unescape(parts[1]), parts[2]))
+    return out
 
 
 def _mount_table_linux() -> list[tuple[str, str]]:
-    out = []
-    for line in Path("/proc/mounts").read_text(encoding="utf-8", errors="replace").splitlines():
-        parts = line.split()
-        if len(parts) >= 3:
-            out.append((parts[1].replace("\\040", " "), parts[2]))
-    return out
+    return parse_proc_mounts(Path("/proc/mounts").read_text(encoding="utf-8", errors="replace"))
 
 
 def _mount_table_darwin() -> list[tuple[str, str]]:
@@ -65,7 +76,7 @@ def _table() -> tuple[tuple[str, str], ...]:
 def _windows_remote(path: Path) -> str | None:
     import ctypes
     s = str(path)
-    if s.startswith("\\\\") and not s.startswith("\\\\?\\"):
+    if s.startswith("\\\\?\\UNC\\") or (s.startswith("\\\\") and not s.startswith("\\\\?\\")):
         return "unc"
     drive = os.path.splitdrive(s)[0]
     if drive:

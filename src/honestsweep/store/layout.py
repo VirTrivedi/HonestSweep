@@ -20,3 +20,11 @@ def is_safe_key(key: object) -> bool:
 def home() -> Path:
     """The folder that holds the studies: ``$HONESTSWEEP_HOME``, else ``.honestsweep``."""
     return Path(os.environ.get("HONESTSWEEP_HOME", ".honestsweep"))
+
+
+_RESET_FOLDER = re.compile(r".+\.reset-\d{8}T\d{6}Z(-\d+)?")
+
+
+def is_reset_folder(name: str) -> bool:
+    """True for ``<study>.reset-<timestamp>``, the name ``Study.reset`` gives the history it moves aside."""
+    return _RESET_FOLDER.fullmatch(name) is not None

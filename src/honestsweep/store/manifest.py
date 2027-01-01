@@ -1,8 +1,9 @@
 """``manifest.json``: what a study folder is, readable without honestsweep.
 
 It records the format name and version, the hash scheme ids the identity strings use, the
-honestsweep version that created the folder and when. It is written once, atomically, inside the
-transaction that creates the database, and never changed.
+honestsweep version that created the folder and when. It is written atomically inside the
+transaction that creates the database and rewritten (atomically) exactly once more, to set
+``first_write_done`` after the study's first trial row is committed.
 """
 from __future__ import annotations
 
@@ -26,14 +27,8 @@ def _library_version() -> str:
     return __version__
 
 
-def write(root: Path) -> None:
-    """Create ``manifest.json`` unless it exists (temp file, fsync, rename: never half-written)."""
-    final = Path(root) / MANIFEST_NAME
-    if final.exists():
-        return
-    body = {"format": FORMAT, "schema_version": SCHEMA_VERSION, "hash_schemes": [HASH_SCHEME],
-            "created_by": f"honestsweep {_library_version()}",
-            "created_at": datetime.now(UTC).isoformat()}
+def _dump(final: Path, body: dict) -> None:
+    """Write the manifest atomically: temp file, fsync, rename (never half-written)."""
     tmp = final.with_name(f".{MANIFEST_NAME}.{os.getpid()}-{uuid.uuid4().hex}.tmp")
     try:
         with open(tmp, "w", encoding="utf-8") as f:
@@ -45,6 +40,25 @@ def write(root: Path) -> None:
     finally:
         with contextlib.suppress(OSError):
             tmp.unlink()
+
+
+def write(root: Path) -> None:
+    """Create ``manifest.json`` unless it exists."""
+    final = Path(root) / MANIFEST_NAME
+    if final.exists():
+        return
+    _dump(final, {"format": FORMAT, "schema_version": SCHEMA_VERSION, "hash_schemes": [HASH_SCHEME],
+                  "created_by": f"honestsweep {_library_version()}",
+                  "created_at": datetime.now(UTC).isoformat(), "first_write_done": False})
+
+
+def mark_first_write(root: Path) -> None:
+    """Record, once, that the study has a committed trial row. From then on a ledger with no rows is
+    lost history; before it, returns files without rows are harmless leftovers of a crash during
+    the first trial."""
+    body = read(root)
+    if not body.get("first_write_done"):
+        _dump(Path(root) / MANIFEST_NAME, {**body, "first_write_done": True})
 
 
 def read(root: Path) -> dict:

@@ -54,10 +54,22 @@ def _close_quietly(con: sqlite3.Connection) -> None:
 
 
 def _inspect(con: sqlite3.Connection, path: Path) -> tuple[int, set[str]]:
-    """(user_version, table names) of a database, or a clear error if it is not one."""
+    """(user_version, table names) of a database, read in ONE snapshot, or a clear error if it is not one.
+
+    Reading the two separately would race with a process that is creating the ledger (it commits the
+    schema and the version together): version 0 from before, tables from after, would look like an
+    unstamped pre-0.3.0 ledger. Only a database whose snapshot has tables but no version is old.
+    """
+    own_txn = not con.in_transaction
     try:
-        uv = con.execute("PRAGMA user_version").fetchone()[0]
-        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if own_txn:
+            con.execute("BEGIN")
+        try:
+            uv = con.execute("PRAGMA user_version").fetchone()[0]
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            if own_txn:
+                con.rollback()
     except sqlite3.OperationalError as e:
         if _is_busy(e):
             raise
@@ -84,22 +96,30 @@ class SqliteParquetStore:
     # -- opening ---------------------------------------------------------------
     def _open(self) -> None:
         self.diagnostics = []
+        self._first_done = False
         self.readonly = self.db_path.exists() and not _can_write(self.root)
         self._con = self._open_readonly() if self.readonly else self._open_writable()
         self._closed = False
         self._finalizer = weakref.finalize(self, _close_quietly, self._con)  # no ResourceWarning if never closed
+        self._file_id = self._stat_id()
         try:
-            check_not_emptied(self._con, self.root, self.db_path, self.readonly)
+            check_not_emptied(self._con, self.root, self.db_path)
+            self._first_done = bool(manifest.read(self.root).get("first_write_done"))
+            if not self._first_done and not self.readonly and self.count_rows():
+                self._mark_first_write()  # a crash between the first commit and the marker
         except BaseException:
             self.close()
             raise
 
     def _open_writable(self) -> sqlite3.Connection:
-        (self.root / "returns").mkdir(parents=True, exist_ok=True)
+        self.root.mkdir(parents=True, exist_ok=True)
         net = network_fs(self.root)
+        con = open_rw(self.db_path, lambda con: self._setup(con, "delete" if net else "wal"))
+        (self.root / "returns").mkdir(exist_ok=True)  # only once the folder is known to be a format-1 ledger
         if net is not None:
-            self.diagnostics.append(dg.network_fs(net, str(self.root)))
-        return open_rw(self.db_path, lambda con: self._setup(con, "delete" if net else "wal"))
+            mode = str(con.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+            self.diagnostics.append(dg.network_fs(net, str(self.root), wal_kept=mode == "wal"))
+        return con
 
     def _setup(self, con: sqlite3.Connection, journal: str) -> None:
         uv, tables = _inspect(con, self.db_path)
@@ -152,7 +172,7 @@ class SqliteParquetStore:
                                      f"{body['schema_version']}: the two files come from different ledgers")
         missing = [t for t in TABLES if t not in tables]
         if "trials" in missing:  # returns files without the trials table are lost history
-            check_not_emptied(con, self.root, self.db_path, self.readonly)
+            check_not_emptied(con, self.root, self.db_path)
         if missing:
             raise LedgerCorruptError(f"ledger {self.db_path} is missing table(s) {', '.join(missing)}; "
                                      "restore ledger.sqlite from a backup")
@@ -174,13 +194,31 @@ class SqliteParquetStore:
             uv, tables = _inspect(con, self.db_path)
             self._check_version(uv, tables)
             if uv == 0:  # an empty file on read-only storage: nothing to read
-                check_not_emptied(con, self.root, self.db_path, True)
+                check_not_emptied(con, self.root, self.db_path)
                 raise LedgerCorruptError(f"ledger {self.db_path} is empty")
             self._validate(con, uv, tables)
         except BaseException:
             con.close()
             raise
         return con
+
+    def _stat_id(self) -> tuple[int, int] | None:
+        """(device, inode) of ledger.sqlite, or None where the platform gives no usable inode."""
+        try:
+            st = os.stat(self.db_path)
+        except OSError:
+            return None
+        return (st.st_dev, st.st_ino) if st.st_ino else None
+
+    def _check_same_file(self) -> None:
+        """The folder this store opened is still where it was (not reset or moved by another handle)."""
+        if self._file_id is not None and self._stat_id() != self._file_id:
+            raise LedgerError(f"the study at {self.root} was reset or moved while this handle was open; "
+                              "close it and reopen the study (its history is in the moved folder)")
+
+    def _mark_first_write(self) -> None:
+        manifest.mark_first_write(self.root)
+        self._first_done = True
 
     # -- connection and lifecycle -----------------------------------------------
     @property
@@ -214,6 +252,7 @@ class SqliteParquetStore:
     @contextmanager
     def _txn(self) -> Iterator[sqlite3.Connection]:
         self._writable()
+        self._check_same_file()
         with write_txn(self.con, self.db_path) as con:
             yield con
 
@@ -234,12 +273,17 @@ class SqliteParquetStore:
     def add(self, row: dict, returns: pd.Series | None = None, replace: bool = False) -> int:
         """Write returns first, then the ledger row, so an ok row always has its Parquet.
 
+        The returns file is content-addressed (its name carries its SHA-256) and is never overwritten
+        with different bytes, so losing a race, a crash or a busy lock leaves at most an unreferenced
+        file, never a row whose checksum is wrong.
+
         At most one ``ok`` row is kept per cache_key: if another process already recorded one
         (two sweeps of the same grid raced), nothing is inserted and that row's id is returned.
-        ``replace=True`` (a forced rerun) skips that guard: a new ok row is appended and the
-        Parquet is replaced atomically, and the latest ok row wins on read.
+        ``replace=True`` (a forced rerun) skips that guard: a new ok row is appended pointing at the
+        new file, and the latest ok row wins on read; the older file stays.
         """
         self._writable()
+        self._check_same_file()
         key = row["cache_key"]
         is_ok = row.get("status") == "ok" and not replace
         seen = 0  # newest ok row for this key at the time we looked
@@ -252,7 +296,7 @@ class SqliteParquetStore:
             # else: an ok row whose Parquet is gone or unusable (or none at all): add a new one
         sha = None
         if returns is not None:
-            sha = rfiles.write_atomic(rfiles.path_for(self.root, key), returns)
+            sha = rfiles.write_atomic(self.root, key, returns)
         cols = ",".join(INSERT_COLUMNS)
         qs = ",".join("?" * len(INSERT_COLUMNS))
         with self._txn() as con:
@@ -264,6 +308,8 @@ class SqliteParquetStore:
             self._seq += 1
             cur = con.execute(f"INSERT INTO trials ({cols}) VALUES ({qs})",
                               [*(row.get(c) for c in ROW_COLUMNS), self.writer_id, self._seq, sha])
+        if not self._first_done:
+            self._mark_first_write()
         return cur.lastrowid  # type: ignore[return-value]
 
     def _ok_trial_id(self, cache_key: str, newest: bool = False) -> int | None:
@@ -325,19 +371,20 @@ class SqliteParquetStore:
         return cache_key in self.has_ok_many([cache_key])
 
     def has_ok_many(self, cache_keys: Iterable[str]) -> set[str]:
-        """The keys that are cache hits: an ok row whose returns file passes ``returns_file_ok``.
+        """The keys that are cache hits: the newest ok row's returns file passes ``returns_file_ok``.
 
         One indexed query per 500 keys, then one Parquet footer read per hit.
         """
         keys = [k for k in dict.fromkeys(cache_keys) if is_safe_key(k)]
-        n_obs: dict[str, set] = {}
+        newest: dict[str, tuple] = {}
         for i in range(0, len(keys), _IN_CHUNK):
             chunk = keys[i:i + _IN_CHUNK]
             marks = ",".join("?" * len(chunk))
-            for key, n in self.con.execute(
-                    f"SELECT cache_key, n_obs FROM trials WHERE status='ok' AND cache_key IN ({marks})", chunk):
-                n_obs.setdefault(key, set()).add(n)
-        return {k for k, ns in n_obs.items() if self.returns_file_ok(k, ns)}
+            for key, n, sha in self.con.execute(
+                    f"SELECT cache_key, n_obs, returns_sha256 FROM trials WHERE status='ok' "
+                    f"AND cache_key IN ({marks}) ORDER BY trial_id", chunk):
+                newest[key] = (n, sha)
+        return {k for k, (n, sha) in newest.items() if self.returns_file_ok(k, {n}, sha)}
 
     def latest_ok_sharpe(self, cache_key: str) -> float | None:
         """The per-period Sharpe of the newest ok row of this key, or None if it has none."""
@@ -346,27 +393,26 @@ class SqliteParquetStore:
         return None if r is None else float(r[0])
 
     # -- returns files -----------------------------------------------------------
-    def returns_file_ok(self, cache_key: str, n_obs: set) -> bool:
+    def returns_file_ok(self, cache_key: str, n_obs: set, sha256: str | None = None) -> bool:
         """The Parquet file exists, parses, has a 'returns' column and as many rows as the ledger says.
 
         Only the Parquet footer is read, so this is cheap. A file that fails is treated as a cache
         miss by ``Study.run``, which recomputes it.
         """
-        return rfiles.footer_ok(rfiles.path_for(self.root, cache_key), n_obs)
+        try:
+            path = rfiles.path_for(self.root, cache_key, sha256)
+        except LedgerCorruptError:
+            return False
+        return rfiles.footer_ok(path, n_obs)
 
     def load_returns(self, cache_key: str) -> pd.Series:
         """The returns of a trial, checked against the row count and SHA-256 its newest ok row recorded
         (``LedgerCorruptError`` if the file was changed since)."""
-        path = rfiles.path_for(self.root, cache_key)
-        for attempt in (0, 1):
-            row = self.con.execute("SELECT n_obs, returns_sha256 FROM trials WHERE cache_key=? AND status='ok' "
-                                   "ORDER BY trial_id DESC LIMIT 1", (cache_key,)).fetchone()
-            try:
-                return rfiles.read_checked(path, *(row or (None, None)))
-            except LedgerCorruptError:
-                if attempt:  # a forced rerun of another process may have replaced the file just now: look once more
-                    raise
-        raise AssertionError("unreachable")  # pragma: no cover
+        rfiles.path_for(self.root, cache_key)  # rejects an unsafe key before any query
+        row = self.con.execute("SELECT n_obs, returns_sha256 FROM trials WHERE cache_key=? AND status='ok' "
+                               "ORDER BY trial_id DESC LIMIT 1", (cache_key,)).fetchone()
+        n_obs, sha = row or (None, None)
+        return rfiles.read_checked(rfiles.path_for(self.root, cache_key, sha), n_obs, sha)
 
     def verify(self) -> IntegrityReport:
         """Check every ok trial's returns file against its row (existence, length, SHA-256)."""
@@ -443,32 +489,37 @@ class SqliteParquetStore:
         """Move the whole study folder aside to ``<study>.reset-<timestamp>`` and start a new, empty one.
 
         Nothing is deleted. The external-trial declarations, annotations and event log are carried
-        over to the new ledger (declared trials are permanent), and a ``study reset`` event is logged
-        in both. Other processes with the study open keep writing into the moved folder. Returns the
-        folder the old history now lives in.
+        over to the new ledger, which logs a ``study reset`` event. Other handles or processes that
+        have the study open are refused at their next write ("reset or moved while open"). Returns
+        the folder the old history now lives in.
         """
         self._writable()
+        root = self.root.resolve()
+        if not root.name:
+            raise LedgerError(f"cannot reset the study at {self.root}: it has no folder name")
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        aside = self.root.with_name(f"{self.root.name}.reset-{stamp}")
+        aside = root.with_name(f"{root.name}.reset-{stamp}")
         n = 1
         while aside.exists():
             n += 1
-            aside = self.root.with_name(f"{self.root.name}.reset-{stamp}-{n}")
-        self.log_event(f"study reset: history moved to {aside.name}")
+            aside = root.with_name(f"{root.name}.reset-{stamp}-{n}")
         carry = {t: self.con.execute(q).fetchall() for t, q in (
             ("external_trials", "SELECT ts, n, reason FROM external_trials ORDER BY id"),
             ("annotations", "SELECT ts, cache_key, note, tags FROM annotations ORDER BY id"),
             ("events", "SELECT ts, message FROM events ORDER BY rowid"))}
         self.close()
         try:
-            os.rename(self.root, aside)
+            os.rename(root, aside)
         except OSError as e:
             self._open()
-            raise LedgerError(f"cannot move {self.root} aside to {aside}: {e}") from e
+            raise LedgerError(f"cannot move {root} aside to {aside}: {e}") from e
+        self.root, self.db_path = root, root / DB_NAME  # a relative root ("." ...) must not follow the move
         self._open()
         with self._txn() as con:
             con.executemany("INSERT INTO external_trials (ts, n, reason) VALUES (?, ?, ?)", carry["external_trials"])
             con.executemany("INSERT INTO annotations (ts, cache_key, note, tags) VALUES (?, ?, ?, ?)",
                             carry["annotations"])
             con.executemany("INSERT INTO events (ts, message) VALUES (?, ?)", carry["events"])
+            con.execute("INSERT INTO events (message) VALUES (?)",
+                        (f"study reset: history moved to {aside.name}",))
         return aside

@@ -244,13 +244,15 @@ def _check_core(res: dict, expected_n: int) -> list[dict]:
         f"expected {expected_n} distinct trials, ledger has {len({_pair(r) for r in rows})}")
     # every ok row has a readable Parquet with the right length
     import pandas as pd
+
+    from honestsweep.store.returns import path_for
     for r in rows:
-        p = home / STUDY / "returns" / f"{r['cache_key']}.parquet"
+        p = path_for(home / STUDY, r["cache_key"], r["returns_sha256"])
         assert p.exists(), f"missing parquet for {r['cache_key']}"
         assert len(pd.read_parquet(p)) == r["n_obs"], f"truncated/mismatched parquet {p}"
     # no orphan parquet either
-    files = {p.stem for p in (home / STUDY / "returns").glob("*.parquet")}
-    assert files == {r["cache_key"] for r in rows}
+    files = {p.name for p in (home / STUDY / "returns").glob("*.parquet")}
+    assert files == {path_for(home / STUDY, r["cache_key"], r["returns_sha256"]).name for r in rows}
     # honest() works and agrees on N
     from honestsweep import Study
     from honestsweep.results import Results

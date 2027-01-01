@@ -32,7 +32,7 @@ repository root.
 | `src/honestsweep/store/connection.py` | Bounded-wait connect, the `BEGIN IMMEDIATE` write transaction, the read-only (`immutable=1`) open. |
 | `src/honestsweep/store/returns.py` | The Parquet returns files: atomic write, footer check, checksummed read. |
 | `src/honestsweep/store/integrity.py` | Lost-history detection at open, and `verify` (rows against returns files and SHA-256). |
-| `src/honestsweep/store/manifest.py` | `manifest.json`: written once, read and validated on open. |
+| `src/honestsweep/store/manifest.py` | `manifest.json`: written at creation, updated once (`first_write_done`), read and validated on open. |
 | `src/honestsweep/store/layout.py` | File names, `home()`, `is_safe_key`. |
 | `src/honestsweep/store/fs.py` | Network-filesystem detection (decides WAL versus rollback journal). |
 | `src/honestsweep/store/env.py` | The recorded environment (Python, pandas, numpy, honestsweep versions) and its comparison. |
@@ -144,7 +144,7 @@ Each study lives in `$HONESTSWEEP_HOME/<name>/` (default `.honestsweep/<name>/`)
 ```text
 manifest.json          format name and version, hash scheme ids, creator, creation time
 ledger.sqlite          trials, events and meta tables (WAL mode; PRAGMA user_version = 1)
-returns/<cache_key>.parquet   one column, "returns", per ok trial
+returns/<cache_key>.<sha256[:32]>.parquet   one column, "returns", per ok trial row (content-addressed)
 ```
 
 The format is stamped twice (`user_version` and the manifest); a folder of another format is

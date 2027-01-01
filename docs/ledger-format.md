@@ -20,7 +20,7 @@ $HONESTSWEEP_HOME/
     ledger.sqlite-wal       <- SQLite write-ahead log (exists while a connection is open)
     ledger.sqlite-shm       <- SQLite shared-memory index for the WAL
     returns/
-      <cache_key>.parquet   <- one file per successful trial
+      <cache_key>.<sha256[:32]>.parquet   <- one file per successful trial row
 ```
 
 `Study(name, root=...)` can put a study at any path; the layout inside that folder is the same.
@@ -30,13 +30,16 @@ If you copy a ledger while a process is writing, copy the `-wal` and `-shm` file
 database, or use `sqlite3 ledger.sqlite ".backup copy.sqlite"`. A copy of `ledger.sqlite` alone
 can miss recent rows.
 
-**Lost history is detected.** If `ledger.sqlite` has no trial rows but `returns/` holds Parquet
-files, opening the study raises `LedgerLostHistoryError` (a `LedgerError`) instead of starting an empty study with N = 0. The
+**Lost history is detected.** `manifest.json` records (`first_write_done`) that the study has committed
+at least one trial. If `ledger.sqlite` then has no trial rows, opening the study raises `LedgerLostHistoryError` (a `LedgerError`) instead of starting an empty study with N = 0. The
 usual causes are a zero-byte or replaced `ledger.sqlite`, a dropped `trials` table, or a `-wal`
 file deleted after a crash (the newest rows lived only in the WAL). Restore the database (with its
-`-wal`) from a backup, or delete `returns/*.parquet` to start over on purpose. `Study.reset()`
-leaves a state that opens fine. One exception avoids a false alarm: `Ledger.add` writes the Parquet before the row, so a second process opening a brand-new study in that gap would see a returns file and no rows. If the newest returns file is under 3 seconds old, the check waits up to 3 seconds for the first row to appear before raising; a file that old with no row is treated as lost history. The check cannot see a *partial* loss: if some rows survive,
-orphan Parquet files are indistinguishable from the harmless ones left by a crash.
+`-wal`) from a backup, or delete `manifest.json` and `returns/*.parquet` to start over on purpose. `Study.reset()`
+leaves a state that opens fine. A process killed during the study's *first* trial, after its returns file
+was written but before its row was committed, leaves a file and no row, and `first_write_done` still false:
+that study opens normally and the file is a harmless orphan (`Ledger.verify()` lists it). The check cannot
+see a *partial* loss: if some rows survive, orphan Parquet files are indistinguishable from the harmless
+ones left by a crash.
 
 **Rows with an unsafe `cache_key` are skipped, not fatal.** A row whose `cache_key` is not a
 short `[A-Za-z0-9_-]` token (possible in a merged or shared ledger) cannot name a returns file.
@@ -150,7 +153,7 @@ A free-text log. `ts` defaults to `CURRENT_TIMESTAMP` (UTC, `YYYY-MM-DD HH:MM:SS
 | `ts` | TEXT | When the event was logged. |
 | `message` | TEXT | Event text. |
 
-Events written today: `study reset: history moved to <folder>`, logged by `Study.reset(confirm=True)` (and carried into the new study's log); `run N: this ledger was written under a different environment ...`, logged by a run under a changed Python or pandas (see `meta`); and
+Events written today: `study reset: history moved to <folder>`, logged by `Study.reset(confirm=True)` in the new study's log; `run N: this ledger was written under a different environment ...`, logged by a run under a changed Python or pandas (see `meta`); and
 `external trials added: N (reason)`, logged by `Study.add_external_trials`. A ledger that was never reset and had no external trials added has an empty `events` table. Because
 `reset()` carries `events` over to the new study folder, this table is how you can tell that a history was
 moved aside.
@@ -305,8 +308,12 @@ is in `data_hash`, so a CSV round trip that drops it changes the hash.
 
 ## Parquet returns files
 
-Each `ok` trial has one file, `returns/<cache_key>.parquet`, where `<cache_key>` is the full
-67-character `cache_key` from the `trials` row (`v1-` and 64 hex digits). It is written with
+Each `ok` trial row has one file, `returns/<cache_key>.<sha256[:32]>.parquet`, where `<cache_key>` is the full
+67-character `cache_key` from the `trials` row (`v1-` and 64 hex digits) and the second part is the first 32
+hex digits of the file's SHA-256, which the row stores in full in `returns_sha256`. The name carries the content, so a
+file is never overwritten with different bytes: a forced rerun, or the loser of a race between two processes,
+writes a new file, and only the row that was inserted points at it. (A row without a hash, such as one merged in
+from elsewhere, uses `<cache_key>.parquet`.) It is written with
 `returns.rename("returns").to_frame().to_parquet(path)`, so:
 
 * one data column, named `returns`, of type `double` (float64);
@@ -324,8 +331,9 @@ Returns are per period, not annualized and not cumulative.
 ## Format version and manifest
 
 `PRAGMA user_version` of `ledger.sqlite` is the format version: **1** in honestsweep 0.3. The same
-number, with the hash scheme ids, is in `manifest.json`, written once, atomically, in the
-transaction that creates the database:
+number, with the hash scheme ids, is in `manifest.json`, written atomically in the
+transaction that creates the database and rewritten atomically once more, when the first trial
+row is committed (`first_write_done`):
 
 ```json
 {
@@ -333,7 +341,8 @@ transaction that creates the database:
   "schema_version": 1,
   "hash_schemes": [1],
   "created_by": "honestsweep 0.3.0",
-  "created_at": "2027-01-01T12:00:00.000000+00:00"
+  "created_at": "2027-01-01T12:00:00.000000+00:00",
+  "first_write_done": true
 }
 ```
 
@@ -363,6 +372,7 @@ mount does not provide.
   WAL, and reports a `store.network_fs` diagnostic (a `UserWarning`). Do not sweep the same study
   from several machines: locking over a network is not reliable, and there are no cross-machine
   leases in 0.3. Detection is best effort; if it misses a mount, nothing changes.
+* `Study.reset` moves the folder; a handle that was open on the old folder is refused at its next write (`LedgerError`: reset or moved while open) instead of writing into the wrong place. Do not reset while other processes use the study.
 * Several drivers on one host do not coordinate which configurations to run: two sweeps of the same
   grid can both compute a configuration. The ledger keeps one `ok` row per `cache_key` anyway.
 
@@ -393,14 +403,16 @@ Not guaranteed:
   as the people and processes using the ledger.
 * **No duplicate `ok` rows per `cache_key`.** Two processes sweeping the same configuration at
   the same moment can both run it and both insert an `ok` row. A missing Parquet file also
-  causes a second `ok` row. Counting rules below ignore these duplicates; the Parquet file is
-  the same name and is overwritten.
-* **Orphan Parquet files.** A Parquet file can exist without a row (if the process died between
-  the two writes). Orphans do not affect N. The Parquet write itself is atomic (temp file in the
-  same folder, `fsync`, then `os.replace`), so a crash leaves no partial `<cache_key>.parquet`.
+  causes a second `ok` row. Counting rules below ignore these duplicates; each row's file has its
+  own content-addressed name, so neither overwrites the other's.
+* **Orphan Parquet files.** A Parquet file can exist without a row (the process died between
+  the two writes, or lost a race). Orphans do not affect N and never make a row's checksum wrong,
+  because no file is overwritten. The Parquet write itself is atomic (temp file in the same folder,
+  `fsync`, `os.replace`, then `fsync` of the folder), so a crash leaves no partial file.
 * **Forced reruns append.** `run(..., force=True)` on a configuration that already has an `ok`
-  row inserts a new `ok` row and overwrites the Parquet file; readers take the latest `ok` row
-  per `cache_key`. Older rows keep their metrics but their returns are gone.
+  row inserts a new `ok` row pointing at a new Parquet file; readers take the latest `ok` row
+  per `cache_key`. Older rows keep their metrics and, since files are never overwritten, their
+  returns (the older files are history; they are not deleted).
 * **Real start times.** `started_at` equals `finished_at`; use `duration`.
 * **Stable text formats.** `error` is whatever Python produced, and `params` for objects with no
   JSON form falls back to `repr`.
@@ -513,7 +525,7 @@ ok = trials[trials.status == "ok"].drop_duplicates("cache_key")
 best = ok.loc[ok.sharpe.idxmax()]
 print(json.loads(best.params), round(best.sharpe, 4))
 
-path = f"{root}/returns/{best.cache_key}.parquet"
+path = f"{root}/returns/{best.cache_key}.{best.returns_sha256[:32]}.parquet"
 print(pq.read_schema(path))
 r = pd.read_parquet(path)["returns"]
 print(r.dtype, r.index.dtype, len(r))
@@ -521,8 +533,8 @@ print(r.head(3))
 print(round(r.mean() / r.std(ddof=1), 4))   # equals the stored per-period Sharpe
 
 # T x N matrix of every successful trial, aligned on the common dates
-wide = pd.concat({k: pd.read_parquet(f"{root}/returns/{k}.parquet")["returns"]
-                  for k in ok.cache_key}, axis=1, join="inner").dropna()
+wide = pd.concat({r.cache_key: pd.read_parquet(f"{root}/returns/{r.cache_key}.{r.returns_sha256[:32]}.parquet")["returns"]
+                  for r in ok.itertuples()}, axis=1, join="inner").dropna()
 print(wide.shape)
 ```
 

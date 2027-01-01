@@ -161,7 +161,7 @@ def test_parquet_file_names_are_windows_safe(tmp_path, data):
     assert len(files) == 3
     for f in files:
         # only hex + extension: no reserved characters (<>:"/\|?*), no trailing dot or space
-        assert re.fullmatch(r"v1-[0-9a-f]+\.parquet", f.name), f.name
+        assert re.fullmatch(r"v1-[0-9a-f]+\.[0-9a-f]{32}\.parquet", f.name), f.name
         assert len(f.name) < 100
     store.close(s)
 
