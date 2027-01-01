@@ -523,3 +523,95 @@ def test_object_chain_depth_counts_one_per_object():
         n = Node(n)
     with pytest.raises(Exception, match="objects captured by"):
         code_id(lambda d, n=n: n)
+
+
+# ---- fifth review: the import check must never raise on an unedited file
+
+_SETS_MOD = '''
+def s1(x):
+    return x in {"a"}
+
+
+def s3(x):
+    return x in {"a", "b", "c"}
+
+
+def s8(x):
+    return x in {"buy", "sell", "hold", "flat", "long", "short", "both", "none"}
+
+
+def fz(x):
+    return x in frozenset({"p", "q", "r", "s", "t"})
+
+
+def tup(x):
+    return x in (("a", "b"), frozenset({1, 2, 3, 4}))
+
+
+class K:
+    def m(self, x):
+        return x in {"u", "v", "w", "y", "z"}
+
+    def n(self, x):
+        return x in {"k", "l", "m", "o", "p"}
+'''
+
+_CHECK = '''
+import importlib, sys
+from honestsweep.identity import strategy_identity
+m = importlib.import_module("setsmod")
+fns = [m.s1, m.s3, m.s8, m.fz, m.tup, m.K.m, m.K.n]
+for f in fns:
+    strategy_identity(f, source_cache={})
+print("ok")
+'''
+
+
+@pytest.mark.parametrize("seed", list(range(24)))
+def test_set_literals_never_raise_on_unedited_files(tmp_path, seed):
+    (tmp_path / "setsmod.py").write_text(_SETS_MOD)
+    (tmp_path / "check.py").write_text(_CHECK)
+    for _ in range(2):  # the first import writes the pyc, the second loads it
+        r = run_py(tmp_path / "check.py", cwd=tmp_path, PYTHONHASHSEED=seed, PYTHONPATH=str(tmp_path))
+        assert r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 5, 9])
+def test_main_script_with_a_set_literal_never_raises(tmp_path, seed):
+    script = ("from honestsweep.identity import strategy_identity\n" + _SETS_MOD +
+              "\nfor f in [s1, s3, s8, fz, tup, K.m, K.n]:\n    strategy_identity(f, source_cache={})\nprint('ok')\n")
+    (tmp_path / "script.py").write_text(script)
+    r = run_py(tmp_path / "script.py", cwd=tmp_path, PYTHONHASHSEED=seed)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("seed", [0, 2, 7])
+def test_pytest_run_with_set_literals_never_raises(tmp_path, seed):
+    (tmp_path / "setsmod.py").write_text(_SETS_MOD)
+    (tmp_path / "test_sets.py").write_text(
+        "from honestsweep.identity import strategy_identity\nimport setsmod as m\n\n\n"
+        "def test_all():\n    for f in [m.s1, m.s3, m.s8, m.fz, m.tup, m.K.m, m.K.n]:\n"
+        "        strategy_identity(f, source_cache={})\n")
+    r = run_py("-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", tmp_path, tmp_path / "test_sets.py",
+               cwd=tmp_path, PYTHONHASHSEED=seed, PYTHONPATH=str(tmp_path))
+    assert r.returncode == 0 and "1 passed" in r.stdout, r.stdout + r.stderr
+
+
+def test_a_syntax_warning_in_the_source_is_not_an_edit(tmp_path):
+    (tmp_path / "warnmod.py").write_text('import re\n\n\ndef rx(s):\n    return re.match("\\d+", s)\n')
+    (tmp_path / "check.py").write_text(
+        "import warnings, importlib\nwith warnings.catch_warnings():\n    warnings.simplefilter('ignore')\n"
+        "    m = importlib.import_module('warnmod')\n"
+        "from honestsweep.identity import strategy_identity\nwarnings.simplefilter('error')\n"
+        "strategy_identity(m.rx, source_cache={})\nprint('ok')\n")
+    r = run_py("-W", "error", tmp_path / "check.py", cwd=tmp_path, PYTHONPATH=str(tmp_path))
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr
+
+
+def test_every_method_of_a_class_is_checked(tmp_path):
+    src = ("class C:\n    def first(self, x):\n        return x + 1\n\n    def second(self, x):\n"
+           "        return x + 2\n\n\nobj = C()\n")
+    mod = load(tmp_path, "cls_members", src)
+    Path(mod.__file__).write_text(src.replace("x + 2", "x + 3"))  # only the second method changes
+    with pytest.raises(StrategySourceError, match="edited after import"):
+        strategy_identity(lambda d, o=mod.obj: o.first(d))

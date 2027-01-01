@@ -48,6 +48,7 @@ import marshal
 import os
 import sys
 import types
+import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -463,6 +464,8 @@ class _Walk:
         try:
             try:
                 norm, readable = self._source(cls, klass=True)
+            except _SourceEditedError:
+                raise
             except StrategySourceError as e:
                 if issubclass(cls, tuple) and hasattr(cls, "_fields"):  # collections.namedtuple("T", "a b")
                     try:
@@ -712,43 +715,50 @@ def _check_against_import(obj, path: str, klass: bool, cache: dict) -> None:
     the pyc holds the running code, the edit is real. With no module, no usable pyc, or a pyc that
     is not what was loaded (``-B``, exec, notebooks, zip, frozen, sourceless) nothing is checked."""
     try:
-        fn = obj if not klass else next(
-            (f for m in vars(obj).values() for f in _member_functions(m) if isinstance(f, types.FunctionType)), None)
-        if not isinstance(fn, types.FunctionType):
-            return
-        mod = sys.modules.get(getattr(fn, "__module__", None) or "")
-        mfile = getattr(mod, "__file__", None)
-        if not mfile or os.path.realpath(mfile) != os.path.realpath(path):
-            return
-        loader = getattr(getattr(mod, "__spec__", None), "loader", None) or getattr(mod, "__loader__", None)
-        if type(loader) is importlib.machinery.SourceFileLoader:
-            fresh = cache.get(("fresh", path))  # one compile per file (a later edit is caught by the digest)
-            if fresh is None:
-                try:
-                    fresh = cache[("fresh", path)] = compile(Path(path).read_bytes(), path, "exec", dont_inherit=True)
-                except SyntaxError:
-                    raise _edited_error(path) from None
-            if not _contains_code(fresh, fn.__code__):
-                raise _edited_error(path)
-            return
-        cached = getattr(getattr(mod, "__spec__", None), "cached", None) or getattr(mod, "__cached__", None)
-        if not cached:
-            return
-        with open(cached, "rb") as fh:
-            head = fh.read(16)
-            body = fh.read()
-        if len(head) < 16 or head[:4] != importlib.util.MAGIC_NUMBER or int.from_bytes(head[4:8], "little") != 0:
-            return  # hash-based pycs validate themselves at import
-        st = os.stat(path)
-        if (int.from_bytes(head[8:12], "little") == (int(st.st_mtime) & 0xFFFFFFFF)
-                and int.from_bytes(head[12:16], "little") == (st.st_size & 0xFFFFFFFF)):
-            return
-        if _contains_code(marshal.loads(body), fn.__code__):
-            raise _edited_error(path)
+        fns = [obj] if not klass else [
+            f for m in vars(obj).values() for f in _member_functions(m) if isinstance(f, types.FunctionType)]
+        for fn in fns:
+            if isinstance(fn, types.FunctionType):
+                _check_function(fn, path, cache)
     except StrategySourceError:
         raise
     except Exception:  # noqa: BLE001 - a check that cannot run is not an alarm
         return
+
+
+def _check_function(fn: types.FunctionType, path: str, cache: dict) -> None:
+    mod = sys.modules.get(getattr(fn, "__module__", None) or "")
+    mfile = getattr(mod, "__file__", None)
+    if not mfile or os.path.realpath(mfile) != os.path.realpath(path):
+        return
+    loader = getattr(getattr(mod, "__spec__", None), "loader", None) or getattr(mod, "__loader__", None)
+    if type(loader) is importlib.machinery.SourceFileLoader:
+        fresh = cache.get(("fresh", path))  # one compile per file (a later edit is caught by the digest)
+        if fresh is None:
+            try:
+                with warnings.catch_warnings():  # -W error must not turn a SyntaxWarning into "edited"
+                    warnings.simplefilter("ignore")
+                    fresh = cache[("fresh", path)] = compile(Path(path).read_bytes(), path, "exec",
+                                                             dont_inherit=True)
+            except SyntaxError:
+                raise _edited_error(path) from None
+        if not _contains_code(fresh, fn.__code__):
+            raise _edited_error(path)
+        return
+    cached = getattr(getattr(mod, "__spec__", None), "cached", None) or getattr(mod, "__cached__", None)
+    if not cached:
+        return
+    with open(cached, "rb") as fh:
+        head = fh.read(16)
+        body = fh.read()
+    if len(head) < 16 or head[:4] != importlib.util.MAGIC_NUMBER or int.from_bytes(head[4:8], "little") != 0:
+        return  # hash-based pycs validate themselves at import
+    st = os.stat(path)
+    if (int.from_bytes(head[8:12], "little") == (int(st.st_mtime) & 0xFFFFFFFF)
+            and int.from_bytes(head[12:16], "little") == (st.st_size & 0xFFFFFFFF)):
+        return
+    if _contains_code(marshal.loads(body), fn.__code__):
+        raise _edited_error(path)
 
 
 # CPython 3.12.0-3.12.2 compiles some nested f-strings with a stray empty-string constant that
@@ -761,8 +771,19 @@ def _code_key(c: types.CodeType) -> tuple:
     except on the builds above, the bytecode. Code objects are not compared directly: their
     equality also covers line tables, which differ between two compiles of one text."""
     return (c.co_name, c.co_firstlineno, b"" if _LOOSE_BYTECODE else c.co_code, c.co_names,
-            tuple(_code_key(k) if isinstance(k, types.CodeType) else (type(k).__name__, repr(k))
-                  for k in c.co_consts if k is not None and k != ""))
+            tuple(_value_key(k) for k in c.co_consts if k is not None and k != ""))
+
+
+def _value_key(k) -> tuple:
+    """A constant by value, independent of iteration order: a frozenset (``x in {"a", "b"}``) lists
+    its elements in an order that changes with the hash seed and with a pyc round trip."""
+    if isinstance(k, types.CodeType):
+        return ("code", _code_key(k))
+    if isinstance(k, tuple):
+        return ("t", tuple(_value_key(x) for x in k))
+    if isinstance(k, frozenset):
+        return ("f", tuple(sorted(repr(_value_key(x)) for x in k)))
+    return (type(k).__name__, repr(k))
 
 
 def _contains_code(code: types.CodeType, target: types.CodeType) -> bool:
@@ -776,8 +797,12 @@ def _contains_code(code: types.CodeType, target: types.CodeType) -> bool:
     return False
 
 
+class _SourceEditedError(StrategySourceError):
+    """A source file changed since import (not 'the source cannot be read': never converted)."""
+
+
 def _edited_error(path: str) -> StrategySourceError:
-    return StrategySourceError(
+    return _SourceEditedError(
         f"source file {path} was edited after import; restart your session. honestsweep reads each "
         "function's source once and will not record the code that is running under the text of an "
         "edited file.")
