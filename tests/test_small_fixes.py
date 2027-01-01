@@ -11,6 +11,8 @@ import pytest
 import honestsweep as hs
 from honestsweep.adapters.optuna import _resolve_batch
 from honestsweep.backends.njobs import resolve_n_jobs
+from honestsweep.grid import expand_grid
+from honestsweep.hashing import cache_key
 
 ENV = {**os.environ, "LOKY_MAX_CPU_COUNT": "2"}
 
@@ -58,5 +60,19 @@ def test_run_local_and_ray_reject_bad_n_jobs_directly():
     from honestsweep.backends.local import run_local
     with pytest.raises(ValueError, match="n_jobs must be"):
         list(run_local(lambda d, a: d["ret"], _data(), [(0, {"a": 1})], n_jobs=-2))
+
+
+# -- (2) grid dedupe ------------------------------------------------------------------------
+def test_grid_dedupes_nested_numpy_scalars():
+    g = expand_grid([{"a": [np.int64(1)], "b": {"c": np.float64(0.5)}}, {"a": [1], "b": {"c": 0.5}}])
+    assert len(g) == 1
+    assert len({cache_key("c", "d", p) for p in g}) == 1
+
+
+def test_grid_dedupe_keeps_distinct_and_run_once(tmp_path):
+    s = hs.Study("g", data=_data(), root=tmp_path / "g")
+    s.strategy(lambda data, a: data["ret"] * (1 + a[0]) + 1e-4)
+    s.run([{"a": [np.int64(1)]}, {"a": [1]}, {"a": [2]}], n_jobs=1, progress=False)
+    assert len(s.trials()) == 2
 
 
