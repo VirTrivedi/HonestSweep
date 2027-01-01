@@ -257,9 +257,8 @@ def _check_core(res: dict, expected_n: int) -> list[dict]:
     assert h.n_trials_raw == expected_n
     s.ledger.close()
     # the CLI reads it too
-    r = subprocess.run([sys.executable, "-m", "honestsweep.cli", "show", STUDY],
-                       env=dict(os.environ, HONESTSWEEP_HOME=str(home)),
-                       capture_output=True, text=True, timeout=60)
+    from tests.cli_diag import run_cli
+    r = run_cli(["show", STUDY], dict(os.environ, HONESTSWEEP_HOME=str(home)), timeout=60)
     assert r.returncode == 0, r.stderr
     assert f"{expected_n} distinct trials" in r.stdout
     return rows
