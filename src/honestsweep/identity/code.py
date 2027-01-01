@@ -80,8 +80,8 @@ class StrategyIdentity:
     source: str
     uncaptured: tuple[str, ...] = ()  # globals the function reads that are NOT part of code_id
     # digest of each captured value ("fn.group.name" -> sha): lets a run say WHICH capture changed
-    capture_digests: dict = field(default_factory=dict, compare=False, repr=False)
-    capture_specs: dict = field(default_factory=dict, compare=False, repr=False)  # key -> ignore_captures string
+    capture_digests: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    capture_specs: dict[str, str] = field(default_factory=dict, compare=False, repr=False)  # key -> ignore_captures string
 
 
 # -- normalized tree -----------------------------------------------------------------------

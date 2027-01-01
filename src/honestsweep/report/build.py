@@ -7,8 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..analysis import autocorr_message
 from ..errors import AnalysisError
-from ..results import autocorr_message
 from . import charts
 from .adapter import HeadlineView, VerdictView, headline_view, num, verdict_view
 from .analysis import ReportData, collect

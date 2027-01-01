@@ -27,6 +27,12 @@ def autocorr_diagnostic(ac1, vif) -> Diagnostic | None:
     return dg.autocorr_high(ac1, vif, AUTOCORR_VIF_FLAG) if vif is not None and vif > AUTOCORR_VIF_FLAG else None
 
 
+def autocorr_message(ac1, vif) -> str:
+    """Caution text shown in flags, the report and `honestsweep show` when the best trial's returns
+    are serially correlated. Does not change any statistic or the verdict."""
+    return dg.autocorr_high(ac1, vif, AUTOCORR_VIF_FLAG).message
+
+
 def autocorr_measure(returns) -> tuple[float | None, float | None]:
     """(lag-1 autocorrelation, 20-lag VIF) of a returns series; None where undefined."""
     r = np.asarray(returns, dtype=float)

@@ -16,7 +16,7 @@ def versions(root: Path) -> dict[str, str]:
     found = {}
     data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     found["pyproject.toml version"] = data["project"]["version"]
-    init = (root / "src" / "honestsweep" / "__init__.py").read_text(encoding="utf-8")
+    init = (root / "src" / "honestsweep" / "_version.py").read_text(encoding="utf-8")
     m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', init, re.MULTILINE)
     found["honestsweep.__version__"] = m.group(1) if m else "<not found>"
     index = (root / "docs" / "index.md").read_text(encoding="utf-8")
