@@ -2,7 +2,15 @@
 
 Nothing here touches a Study, a connection or a file; ``Results`` builds the Snapshot.
 """
-from .evidence import FEW_TRIALS, Evidence, autocorr_diagnostic, autocorr_measure, compute_evidence
+from .evidence import (
+    FEW_TRIALS,
+    Evidence,
+    autocorr_diagnostic,
+    autocorr_measure,
+    compute_evidence,
+    freeze,
+    thaw,
+)
 from .honest import Honest, build_honest
 from .snapshot import Snapshot, best_trial, data_window_stats, n_trials
 from .verdict import (
@@ -34,6 +42,8 @@ __all__ = [
     "build_honest",
     "compute_evidence",
     "data_window_stats",
+    "freeze",
     "n_trials",
     "render_verdict",
+    "thaw",
 ]

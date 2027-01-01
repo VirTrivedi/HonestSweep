@@ -181,3 +181,52 @@ def test_snapshot_refreshes_when_ledger_changes(tmp_path):
     h = r.honest(S, seed)
     assert h.n_trials_raw == n0 + 7 and h.n_trials_external == 7
     assert copy.deepcopy(h.to_dict())["n_trials_external"] == 7
+
+
+def test_honest_cache_is_keyed_on_the_policy_object(tmp_path):
+    s, S, seed = g.build("signal_s0", tmp_path)
+    r = s.results()
+
+    class Always:
+        name, version = "threshold", 1   # same name and version as the default policy
+
+        def decide(self, evidence):
+            return dataclasses.replace(DEFAULT_POLICY.decide(evidence), status=VerdictStatus.LIKELY_OVERFIT)
+
+    first = r.honest(S, seed)
+    other = r.honest(S, seed, policy=Always())
+    assert first.survives and not other.survives
+    assert r.honest(S, seed) is first
+
+
+def test_evidence_is_deeply_immutable(tmp_path):
+    s, S, seed = g.build("small_grid", tmp_path)
+    r = s.results()
+    ev = r.evidence(S, seed)
+    with pytest.raises(TypeError):
+        ev.best_params["lookback"] = -1  # type: ignore[index]
+    h = r.honest(S, seed)
+    h.best_params["lookback"] = -1      # the Honest copy is mutable but cannot leak back
+    assert ev.best_params["lookback"] != -1
+    assert r.honest(S, seed).best_params["lookback"] == -1  # same cached Honest object, by design
+    assert r.evidence(S, seed).best_params == ev.best_params
+
+
+def test_snapshot_refreshes_when_ppy_changes(tmp_path):
+    s, S, seed = g.build("small_grid", tmp_path)
+    r = s.results()
+    h1 = r.honest(S, seed)
+    r.ppy = 12
+    h2 = r.honest(S, seed)
+    assert h2.best_sharpe == h1.best_sharpe
+    assert h2.best_sharpe_ann == pytest.approx(h1.best_sharpe * math.sqrt(12))
+    assert h2.mintrl_years == pytest.approx(h1.mintrl_periods / 12)
+
+
+def test_hand_built_honest_has_no_structured_verdict(tmp_path):
+    s, S, seed = g.build("small_grid", tmp_path)
+    h = s.results().honest(S, seed)
+    bare = dataclasses.replace(h, verdict_result=None, evidence=None)
+    assert bare.survives is False
+    d = bare.to_dict()
+    assert "verdict_status" not in d and "policy" not in d

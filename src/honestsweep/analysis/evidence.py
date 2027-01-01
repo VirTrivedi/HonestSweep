@@ -6,7 +6,9 @@ thresholds that turn the numbers into a verdict live in ``analysis.verdict``.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 import numpy as np
 
@@ -32,9 +34,27 @@ def autocorr_measure(returns) -> tuple[float | None, float | None]:
     return (None if np.isnan(ac1) else float(ac1)), (None if np.isnan(vif) else float(vif))
 
 
+def freeze(value):
+    """Read-only deep copy: dicts become mappingproxy, lists tuples."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({k: freeze(v) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(freeze(v) for v in value)
+    return value
+
+
+def thaw(value):
+    """Plain mutable deep copy of a frozen value (mappingproxy -> dict, tuple -> list)."""
+    if isinstance(value, Mapping):
+        return {k: thaw(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [thaw(v) for v in value]
+    return value
+
+
 @dataclass(frozen=True)
 class Evidence:
-    best_params: dict
+    best_params: Mapping  # read-only (frozen deep copy); ``thaw`` gives a mutable one
     best_cache_key: str
     best_sharpe: float            # per-period
     best_sharpe_ann: float
@@ -112,7 +132,7 @@ def compute_evidence(snap: Snapshot, S: int = 16, seed: int = 0) -> Evidence:
     if (d := dg.data_windows(n_win, n_multi)) is not None:
         diags.append(d)
     return Evidence(
-        best_params=best["params"], best_cache_key=best["cache_key"], best_sharpe=sr,
+        best_params=freeze(best["params"]), best_cache_key=best["cache_key"], best_sharpe=sr,
         best_sharpe_ann=best["sharpe_annualized"], n_obs=T, skew=skew, kurtosis=kurt,
         n_trials_raw=n_raw, n_trials_ok=len(ok), n_trials_external=n_ext,
         n_trials_effective=n_eff, n_trials_effective_simple=n_eff_simple, var_sharpe=var_all,

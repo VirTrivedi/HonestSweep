@@ -5,7 +5,7 @@ import copy
 from dataclasses import dataclass, field, fields
 
 from ..diagnostics import Diagnostic
-from .evidence import Evidence
+from .evidence import Evidence, thaw
 from .verdict import Verdict, render_verdict
 
 
@@ -65,7 +65,7 @@ def build_honest(evidence: Evidence, verdict: Verdict) -> Honest:
     order (the policy's first, then the measurement-side ones)."""
     e = evidence
     return Honest(
-        best_params=copy.deepcopy(e.best_params), best_sharpe=e.best_sharpe,
+        best_params=thaw(e.best_params), best_sharpe=e.best_sharpe,
         best_sharpe_ann=e.best_sharpe_ann, n_trials_raw=e.n_trials_raw, n_trials_ok=e.n_trials_ok,
         n_trials_effective=e.n_trials_effective, n_trials_effective_simple=e.n_trials_effective_simple,
         var_sharpe=e.var_sharpe, psr=e.psr, dsr_raw_n=e.dsr_raw_n, dsr_effective_n=e.dsr_effective_n,

@@ -74,13 +74,13 @@ class Results:
         self._snap: Snapshot | None = None
         self._snap_sig: tuple | None = None
         self._evidence: dict = {}    # (S, seed) -> Evidence, for the current snapshot
-        self._honest: dict = {}      # (S, seed, policy name, version) -> Honest
+        self._honest: dict = {}      # (S, seed, policy object) -> Honest
         self._skipped: set = set()   # unsafe cache_keys already warned about
 
     # -- the snapshot: the one place the ledger is read -----------------------------------------
     def snapshot(self) -> Snapshot:
-        """The current read of the ledger; rebuilt only when the ledger (or the data hash) changed."""
-        sig = (self.study.ledger.signature(), self.study._data_hash)
+        """The current read of the ledger; rebuilt only when the ledger, the data hash or ``ppy`` changed."""
+        sig = (self.study.ledger.signature(), self.study._data_hash, self.ppy)
         if self._snap is None or self._snap_sig != sig:
             self._snap = self._load_snapshot()
             self._snap_sig = sig
@@ -151,22 +151,25 @@ class Results:
         return autocorr_measure(snap.returns(cache_key).to_numpy(dtype=float))
 
     # -- statistics ------------------------------------------------------------
-    def evidence(self, S: int = 16, seed: int = 0) -> Evidence:
+    def evidence(self, S: int = 16, seed: int = 0, *, _depth: int = 0) -> Evidence:
         """The measured numbers (cached until the ledger changes). Warns about data windows once per study."""
         snap = self.snapshot()
         if (S, seed) not in self._evidence:
             ev = compute_evidence(snap, S=S, seed=seed)
             self._evidence[(S, seed)] = ev
-            # it is in ev.diagnostics; here it also becomes a Python warning, once per study
+            # it is in ev.diagnostics; here it also becomes a Python warning, once per study, that
+            # points at the caller of evidence()/honest() (``_depth`` counts wrappers in between)
             for d in ev.diagnostics:
                 if d.code == "windows.multi":
-                    Channel().emit(d, once=getattr(self.study, "_diag_seen", None))
+                    Channel().emit(d, once=getattr(self.study, "_diag_seen", None), stacklevel=2 + _depth)
         return self._evidence[(S, seed)]
 
-    def honest(self, S: int = 16, seed: int = 0, policy: Policy = DEFAULT_POLICY) -> Honest:
-        """Evidence plus the policy's verdict as the flat ``Honest`` view (cached until the ledger changes)."""
-        ev = self.evidence(S, seed)
-        key = (S, seed, policy.name, policy.version)
+    def honest(self, S: int = 16, seed: int = 0, policy: Policy = DEFAULT_POLICY, *, _depth: int = 0) -> Honest:
+        """Evidence plus the policy's verdict as the flat ``Honest`` view (cached until the ledger changes).
+
+        The cache is keyed on the policy object itself, so two different policies never share an entry."""
+        ev = self.evidence(S, seed, _depth=_depth + 1)
+        key = (S, seed, policy)
         if key not in self._honest:
             self._honest[key] = build_honest(ev, policy.decide(ev))
         return self._honest[key]

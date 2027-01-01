@@ -88,15 +88,6 @@ A dataclass, the flat compatible view of an `Evidence` and a `Verdict`; `str(h)`
 `h.survives` is the structured yes/no, `h.to_dict()` returns a deep-copied dict (plus `verdict_status` and
 `policy`).
 
-### `honestsweep.analysis`
-
-`Snapshot` (one read of the ledger) -> `Evidence` (frozen dataclass of raw N, effective N, Sharpe
-statistics, raw-N and effective-N DSR, PBO, MinTRL, autocorrelation measure, data-window info and the
-measurement diagnostics; `compute_evidence`) -> `Verdict` (`status`, `reasons`, `policy`, `policy_version`)
-decided by a `Policy`. `ThresholdPolicyV1` is the only policy and `DEFAULT_POLICY`; its two thresholds are
-`DSR_MIN = 0.95` and `PBO_MAX = 0.5`. `render_verdict` is the one place verdict text is written;
-`n_trials` is the one definition of N.
-
 | Field | Type | Meaning |
 |---|---|---|
 | `best_params` | dict | winning configuration |
@@ -120,6 +111,17 @@ decided by a `Policy`. `ThresholdPolicyV1` is the only policy and `DEFAULT_POLIC
 | `evidence` | `Evidence` or None | the frozen measurements this view was built from |
 | `diagnostics` | list[`Diagnostic`] | every caution and warning behind the verdict, each with a stable `code` (see [`honestsweep.diagnostics`](#honestsweepdiagnostics)); default `[]` |
 | `flags` | list[str] (property) | the `message` of each entry of `diagnostics`; derived, kept for one release |
+
+A hand-built `Honest` (constructed without `verdict_result`) has `survives == False`, and `to_dict()` omits `verdict_status` and `policy`.
+
+### `honestsweep.analysis`
+
+`Snapshot` (one read of the ledger) -> `Evidence` (frozen dataclass of raw N, effective N, Sharpe
+statistics, raw-N and effective-N DSR, PBO, MinTRL, autocorrelation measure, data-window info and the
+measurement diagnostics; `compute_evidence`) -> `Verdict` (`status`, `reasons`, `policy`, `policy_version`)
+decided by a `Policy`. `ThresholdPolicyV1` is the only policy and `DEFAULT_POLICY`; its two thresholds are
+`DSR_MIN = 0.95` and `PBO_MAX = 0.5`. `render_verdict` is the one place verdict text is written;
+`n_trials` is the one definition of N. `Evidence.best_params` is a read-only mapping (`thaw` gives a mutable copy); `Honest.best_params` is a plain dict. `Results.honest(S, seed, policy)` caches per policy object, so two different policies never share an entry; changing `Results.ppy` rebuilds the snapshot.
 
 ## `honestsweep.ledger`
 

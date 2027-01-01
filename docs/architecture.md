@@ -118,10 +118,13 @@ Step by step, with the code that does it:
   representative series, and the variance of the representatives' Sharpes. With at least 2 trials
   and 4 rows: `cscv` for PBO. Otherwise those fields are `None`.
 - `psr`, `dsr` at the raw N (variance of all ok Sharpes), `dsr` at the effective N, `mintrl`.
-- Flags and a verdict string. The verdict says "likely overfit" if DSR at raw N is below 0.95 or
-  PBO is above 0.5.
-- The result is cached on the `Results` object, keyed by `(ledger.signature(), S, seed)`, so it
-  recomputes only when rows are added.
+- Evidence (measurements) is computed once per snapshot; a `Policy` turns it into a `Verdict`. Policy
+  `threshold` v1 says "likely overfit" if DSR at raw N is below 0.95 or PBO is above 0.5, and
+  `undefined` (never survives) if either is NaN or infinite. Flags are the verdict's and the
+  evidence's diagnostics.
+- The `Snapshot` is cached on the `Results` object keyed by `(ledger.signature(), data hash, ppy)`;
+  `Evidence` by `(S, seed)` and `Honest` by `(S, seed, policy object)`. They recompute only when
+  rows are added, the data hash or `ppy` changes.
 
 ## Ledger design and invariants
 
