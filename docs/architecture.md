@@ -17,7 +17,12 @@ repository root.
 | `src/honestsweep/grid.py` | `expand_grid`: Cartesian product of a dict (keys sorted) or an explicit list of dicts, deduplicated. |
 | `src/honestsweep/hashing.py` | `code_hash`, `data_hash`, `canonical_params`, `cache_key`: what counts as "the same trial". |
 | `src/honestsweep/ledger.py` | `Ledger`: SQLite database plus one Parquet file of returns per trial; schema and migrations. |
-| `src/honestsweep/results.py` | `Results` (deduplicated, ordered view of the ledger) and the `Honest` dataclass returned by `honest()`. |
+| `src/honestsweep/results.py` | `Results`: reads the ledger once into a `Snapshot` (deduplicated, ordered view) and builds `Evidence`, the `Verdict` and the `Honest` view from it. |
+| `src/honestsweep/analysis/__init__.py` | The analysis layer: Snapshot, Evidence, Verdict, Policy, Honest. Pure: no Study, no connection. |
+| `src/honestsweep/analysis/snapshot.py` | `Snapshot` (one immutable read of the ledger; each returns file read once) and the one definition of N (`n_trials`). |
+| `src/honestsweep/analysis/evidence.py` | `Evidence` (frozen measured numbers and measurement diagnostics) and `compute_evidence`. No thresholds. |
+| `src/honestsweep/analysis/verdict.py` | `Policy`, `ThresholdPolicyV1` (the 0.95 and 0.5 thresholds, defined once), `Verdict` and `render_verdict` (the only verdict text). |
+| `src/honestsweep/analysis/honest.py` | `Honest`, the flat backward-compatible view of an `Evidence` and a `Verdict`. |
 | `src/honestsweep/backends/local.py` | `run_local`: serial, process pool, or killable timeout workers. Also `evaluate`, the per-trial function every backend shares. |
 | `src/honestsweep/backends/njobs.py` | `resolve_n_jobs`: the one meaning of `n_jobs` for the local, Ray and Optuna paths. |
 | `src/honestsweep/backends/ray.py` | `run_ray`: optional Ray backend with the same yield contract. |
@@ -271,7 +276,7 @@ makes sense, simulation tests (see `CONTRIBUTING.md`).
 one), export it from `stats/__init__.py` and its `__all__`, and document it in `docs/api.md` and
 `docs/statistics.md`. Follow the per-period, non-excess-kurtosis conventions and decide how it
 behaves on NaN or tiny input. To surface it in results, add a field to the `Honest` dataclass and
-compute it in `Results.honest()` (keep it `None` when its minimum data requirements are not met),
+compute it in `analysis/evidence.py` (`compute_evidence`; keep it `None` when its minimum data requirements are not met),
 then show it in the `kv` list in `report`. Add known-value tests and a hypothesis property test.
 
 **A new backend.** Write a generator in `src/honestsweep/backends/` with the signature

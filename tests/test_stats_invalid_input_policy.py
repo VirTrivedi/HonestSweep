@@ -238,11 +238,11 @@ def test_honest_runs_clean_on_policy_paths(tmp_path, request):
 
 
 def test_honest_nan_dsr_is_undefined_not_survives(tmp_path, request, monkeypatch):
-    import honestsweep.results as res
+    import honestsweep.stats as stats_mod
 
     s = _study(tmp_path, request)
     s.run({"k": [1, 2, 3, 4]}, progress=False, n_jobs=1)
-    monkeypatch.setattr(res.st, "dsr", lambda *a, **k: float("nan"))
+    monkeypatch.setattr(stats_mod, "dsr", lambda *a, **k: float("nan"))
     h = s.honest()
     assert "survives deflation" not in h.verdict
     assert "undefined" in h.verdict
