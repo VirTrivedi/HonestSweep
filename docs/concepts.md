@@ -222,6 +222,24 @@ Functions your strategy calls by name, at any depth, and module-level constants 
 of its hash: edit a helper and `code_id(strategy)` moves. Functions that live in the standard
 library or in site-packages are recorded by name only; their version is not part of the hash.
 
+The line between "library" and "yours" is the file's path. A helper under `site-packages` (a
+regular `pip install`) is recorded by name; the same file reached from a project path or an
+editable install (`pip install -e`) is project code and is hashed by its source. So one helper can
+give different ids in those two setups, and an edit to an installed copy under `site-packages` is
+invisible to the hash. Vendor it into your project, or list it in `depends_on`, if its logic is
+part of the strategy.
+
+A `functools.partial` (captured, a default, a global, or the strategy itself) is its function plus
+its bound arguments. A bound method is its function plus the object it is bound to. A numba
+dispatcher (`@njit`, `@jit`, `@vectorize`: anything with a `py_func`) is transparent: its Python
+source is hashed. A class-based decorator built with `functools.update_wrapper` is its class and
+its attributes, plus the function it wraps. An instance of a project class that is not a
+dataclass, enum or namedtuple is its class code plus its `vars()`, each value hashed as any
+other capture; an attribute with no stable form (a lock, a logger, a pool, a random generator) is
+an `UnstableCaptureError` that names it and prints the `ignore_captures=[...]` to use. Dicts, lists
+and tuples that hold arrays, Series or DataFrames (a `{symbol: df}` of assets) hash those by
+content at the speed of the bare array.
+
 <!-- runnable -->
 ```python
 def helper_a(x):
@@ -321,7 +339,7 @@ that is not possible you get an error that asks you to rename one.
 A global the strategy reads is hashed when it is a simple constant (a number, string, bytes,
 bool, `None`, or a tuple of those) or an array, Series or DataFrame (by content, as in a closure).
 Other globals are **not** captured: lists, dicts and sets (mutable state: a counter or cache inside
-one would otherwise re-key the strategy on every run), objects, `functools.partial`, enum members,
+one would otherwise re-key the strategy on every run), objects, enum members,
 paths, and attributes of a module (`import config; config.WINDOW` records only the module name).
 honestsweep lists the names it read but did not capture in an `identity.uncaptured_global`
 diagnostic (`Honest.diagnostics`, the report, `honestsweep show`), and in
@@ -369,10 +387,13 @@ life of the process (the `Study`), re-reading only the values the function captu
 `.py` file while a session is running therefore cannot record the old code's returns under the new
 code's hash: restart the process (or re-register the strategy in a new `Study`) to pick up an edit.
 `Study.code_hash` and `Study.trial_key` use the same rule as `run()`, so they agree with what is
-recorded. If the file on disk is not the code that is running when a function is first hashed (a
-helper defined below the strategy, and the file was edited after import), honestsweep refuses with
-`StrategySourceError` rather than store the edited text against the old code. The module and
-class text of classes is not verified this way.
+recorded. The bytes of every source file it read are remembered too, and checked again before a
+`run()` writes anything to the ledger. If any of those files changed since it was first read,
+honestsweep raises `StrategySourceError` ("source file ... was edited after import; restart your
+session") rather than store the edited text against code that is still the old one. This is a
+file-content check, not a comparison of compiled code, so it never raises for a file that did not
+change (pytest's assert rewriting, private names, multi-line strings and lambda defaults are all
+fine); it cannot see a file edited before the first registration.
 
 ### State the strategy changes while it runs
 
@@ -380,8 +401,11 @@ The identity is a **snapshot per `run()`**: taken when the run starts and reused
 `trial_key` and `results()` until the next explicit `run()`. A strategy that updates something it
 captures (a memoize cache, a counter, a list it appends to) would otherwise get a different id
 after its first run and rerun everything as new trials. The run therefore checks, when it ends,
-that the strategy did not change what it captures; if it did, it raises `UnstableCaptureError`
-naming the variable (the trials are already recorded under the snapshot). Exclude such state with
+that the strategy did not change what it captures; if it did, it returns the results as usual and
+reports an `identity.capture_drift` warning (a Python `UserWarning` and a diagnostic in
+`Honest.diagnostics`) that names the variable and the exact `ignore_captures=[...]` to use. The
+trials are recorded under the snapshot; an exception would hide results that were already paid for.
+Until the variable is excluded, the next `run()` sees a different id and reruns everything. Exclude such state with
 `ignore_captures`: a bare name for the strategy's own variable, `"function.name"` for a helper's
 (for example `ignore_captures=["memoized.cache"]`). Only in-process runs can notice this: a
 strategy run in worker processes updates the worker's copy.

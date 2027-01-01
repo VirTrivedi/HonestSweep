@@ -276,9 +276,10 @@ Limits that remain: a strategy whose source cannot be read cannot be hashed
 (`StrategySourceError`); a multi-line lambda is formatting-sensitive; library versions are not
 part of the code hash; data changed in place after the `Study` was built is not seen; a data
 window does not add trials (a diagnostic says so); the source of each function is read once per
-process and a mismatch with the running code is refused; state a strategy mutates while it runs
-(a memoize cache) raises `UnstableCaptureError` at the end of the run unless excluded with
-`ignore_captures`; globals that are lists, dicts, sets, objects or partials, class attributes that
+process, and an edited file is refused; state a strategy mutates while it runs
+(a memoize cache) is reported at the end of the run as an `identity.capture_drift` warning that names
+the variable, unless excluded with `ignore_captures`; source files that changed since they were first
+read raise `StrategySourceError` before any ledger row is written; globals that are lists, dicts, sets or objects, class attributes that
 are not constants, module attributes, `os.environ`, files and random state are not hashed (the
 first kinds are reported by the `identity.uncaptured_global` diagnostic); a date index's frequency
 is in `data_hash`, so a CSV round trip that drops it changes the hash.

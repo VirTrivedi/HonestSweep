@@ -100,9 +100,11 @@ def _memo_strat(d, k):
 def test_state_the_strategy_updates_is_an_error_with_a_fix_and_can_be_ignored(tmp_path, data):
     s = hs.Study("m", data=data, root=tmp_path / "m")
     s.strategy(_memo_strat)
-    with pytest.raises(UnstableCaptureError, match="changed something it captures.*_slow.cache"):
-        s.run({"k": [1, 2]}, n_jobs=1, progress=False)
+    with pytest.warns(UserWarning, match="changed something it captures.*_slow.cache") as rec:
+        res = s.run({"k": [1, 2]}, n_jobs=1, progress=False)
+    assert "ignore_captures=['_slow.cache']" in str(rec[0].message)  # the exact fix
     assert len(s.trials()) == 2  # the trials were recorded, under the id before the run
+    assert "identity.capture_drift" in [d.code for d in res.honest().diagnostics]  # and the results are returned
 
     ok = hs.Study("m2", data=data, root=tmp_path / "m2")
     ok.strategy(ignore_captures=["_slow.cache"])(_memo_strat)  # a helper's variable: name the function
@@ -261,7 +263,7 @@ def test_file_edited_before_a_later_helper_is_first_hashed_is_refused(tmp_path, 
     (tmp_path / "stale1.py").write_text(src.replace("n + 1", "n + 100"))
     import linecache
     linecache.checkcache(str(tmp_path / "stale1.py"))
-    with pytest.raises(StrategySourceError, match="not the code that is running"):
+    with pytest.raises(StrategySourceError, match="edited after import"):
         s.run({"k": [1]}, n_jobs=1, progress=False)
     assert len(s.trials()) == 0
 

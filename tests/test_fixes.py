@@ -23,10 +23,13 @@ def test_closure_and_default_values_change_hash():
 
 
 def test_closure_over_unhashable_object_is_an_error_not_a_silent_null():
+    import threading
+
     from honestsweep.errors import UnstableCaptureError
 
     class Thing:
-        pass
+        def __init__(self):
+            self.lock = threading.Lock()
 
     def make(obj):
         def f(d, a):

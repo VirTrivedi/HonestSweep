@@ -243,7 +243,7 @@ The opposite problem: nothing reruns after you edit something the hash does not 
 module-level constants the strategy reads (numbers, strings, tuples) and the helper functions it
 calls **are** hashed: editing `SCALE = 1` to `SCALE = 5` is a new code version and reruns the
 grid, and so does a global array, Series or DataFrame. What is not hashed is any other global: a
-list, dict or set (mutable state), an object, a `functools.partial`, an enum member, a module
+list, dict or set (mutable state), an object, an enum member, a module
 attribute such as `config.WINDOW`, and anything read from files or the environment. The strategy's
 `Honest.diagnostics` then carries an `identity.uncaptured_global` caution naming them. Editing those leaves the
 cache untouched:

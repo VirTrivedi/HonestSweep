@@ -43,7 +43,8 @@ def make(v):
 
 
 class Thing:
-    pass
+    def __init__(self):
+        self.lock = threading.Lock()  # no stable hash: the object is an error, naming the attribute
 
 
 # ---- closure and default values ----
@@ -58,7 +59,7 @@ def test_captured_object_is_an_error_with_a_fix_in_the_message():
     with pytest.raises(UnstableCaptureError) as ei:
         code_id(make(Thing()))
     msg = str(ei.value)
-    assert "closure variable 'v'" in msg and "Thing" in msg
+    assert "closure variable 'v'" in msg and "Thing" in msg and "v.lock" in msg
     assert "param" in msg and "ignore_captures" in msg
     assert isinstance(ei.value, IdentityError)
 
@@ -342,15 +343,13 @@ def test_bound_methods_hash_their_function_and_their_object():
         def predict(self, x):
             return x * self.w
 
-    with pytest.raises(UnstableCaptureError):
-        code_id(make(Unhashable(1).predict))  # an object with hidden state: an error, not a name
+    assert code_id(make(Unhashable(1).predict)) != code_id(make(Unhashable(2).predict))  # hashed by its attributes
 
     class Opaque:
         def go(self):
             return 1
 
-    with pytest.raises(UnstableCaptureError):
-        code_id(make(Opaque().go))
+    assert code_id(make(Opaque().go)) == code_id(make(Opaque().go))  # no state: the class code is the identity
     assert code_id(make({"a": 1}.get)) != code_id(make({"a": 2}.get))  # a builtin bound method: by its dict
     with pytest.raises(UnstableCaptureError):
         code_id(make(np.random.default_rng(0).normal))

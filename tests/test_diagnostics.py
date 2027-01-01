@@ -42,6 +42,7 @@ def _run(data, name="w"):
 
 BUILDERS = {
     "env.mismatch": lambda: dg.env_mismatch(["Python 3.9 -> 3.13"]),
+    "identity.capture_drift": lambda: dg.capture_drift(["_slow.cache"], ["_slow.cache"]),
     "keys.invalid_skipped": lambda: dg.invalid_keys(2, ["'a'", "'b'"]),
     "windows.multi": lambda: dg.data_windows(2, 3),
     "autocorr.high": lambda: dg.autocorr_high(0.5, 3.0, 2.0),

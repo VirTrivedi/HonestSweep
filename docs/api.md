@@ -207,7 +207,8 @@ warning never changes a statistic or the verdict.
 | `pbo.high` | caution | probability of backtest overfitting above 0.5 | `pbo`, `threshold` |
 | `n.few_trials` | caution | fewer than 20 successful trials, statistics are rough | `n_ok` |
 | `n.external` | info | external trials count toward raw N only | `n` |
-| `identity.uncaptured_global` | caution | the strategy reads module-level names that are not part of its `code_hash` (lists, dicts, sets, objects, partials, project modules): changing them does not make a new trial | `names` |
+| `identity.uncaptured_global` | caution | the strategy reads module-level names that are not part of its `code_hash` (lists, dicts, sets, objects, project modules): changing them does not make a new trial | `names` |
+| `identity.capture_drift` | warning | the strategy changed something it captures while a run executed (a memoize cache, a counter). The run's trials are recorded and returned, under the identity taken before the run; the next `run()` would see a different identity and rerun everything. The message names the variable and gives the exact `ignore_captures=[...]` | `names`, `ignore_captures` |
 
 | Name | Meaning |
 |---|---|
@@ -216,7 +217,7 @@ warning never changes a statistic or the verdict.
 | `Channel` | collects diagnostics; `emit(d, once=..., scope=..., context=..., stacklevel=2)` also raises a `UserWarning` for a `warning`-severity one, `collect(d)` only records it |
 | `render_warning(d, context="")`, `render_cli(d)` | the Python-warning text and the `honestsweep show` line |
 | `reset_seen()` | forget which once-per-process warnings were already shown |
-| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals` | the builders: the one place each code's message is written |
+| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift` | the builders: the one place each code's message is written |
 
 ## `honestsweep.stats`
 

@@ -81,8 +81,8 @@ def reads_everything(d):
 
 def test_globals_that_are_not_captured_are_listed():
     ident = strategy_identity(reads_everything)
-    assert ident.uncaptured == ("CFG_DICT", "CFG_LIST", "CFG_PARTIAL")  # arrays/Series/constants are captured
-    assert strategy_identity(reads_everything, ignore_captures=["CFG_LIST"]).uncaptured == ("CFG_DICT", "CFG_PARTIAL")
+    assert ident.uncaptured == ("CFG_DICT", "CFG_LIST")  # arrays/Series/constants are captured
+    assert strategy_identity(reads_everything, ignore_captures=["CFG_LIST"]).uncaptured == ("CFG_DICT",)
 
 
 def test_global_arrays_and_series_are_hashed_by_content(monkeypatch):
@@ -211,19 +211,16 @@ def test_wrapping_is_injective_for_nested_dollar_dicts():
 
 # ---------------------------------------------------------------- 5. frozen source, refreshed captures
 
-def test_editing_the_file_after_first_hash_does_not_change_the_id(tmp_path):
+def test_editing_the_file_after_first_hash_is_refused(tmp_path):
     src = "SCALE = 1\n\ndef strat(d):\n    return d * SCALE\n"
     mod = load_module(tmp_path, "frozen1", src)
     cache: dict = {}
-    first = strategy_identity(mod.strat, source_cache=cache)
+    strategy_identity(mod.strat, source_cache=cache)
     (tmp_path / "frozen1.py").write_text(src.replace("d * SCALE", "d * SCALE * 100"))
     import linecache
     linecache.checkcache(str(tmp_path / "frozen1.py"))
-    assert strategy_identity(mod.strat, source_cache=cache).code_id == first.code_id  # old code still runs
-    with pytest.raises(StrategySourceError, match="not the code that is running"):
-        strategy_identity(mod.strat)  # a fresh read of the edited file is refused, never stored
-    mod.SCALE = 2  # captured values are re-read
-    assert strategy_identity(mod.strat, source_cache=cache).code_id != first.code_id
+    with pytest.raises(StrategySourceError, match="edited after import.*restart"):
+        strategy_identity(mod.strat, source_cache=cache)  # the file changed since it was read: refused
 
 
 def test_study_properties_match_what_run_records(tmp_path):

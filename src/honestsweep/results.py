@@ -234,6 +234,7 @@ class Results:
             ch.collect(dg.external_trials(n_ext))
         ch.collect(self.study.ledger.env_diagnostic())  # warned about when the study was opened
         ch.collect(getattr(self.study, "_identity_diag", None))  # strategy reads uncaptured globals
+        ch.collect(getattr(self.study, "_drift_diag", None))  # strategy changed what it captures
         ac_diag = autocorr_diagnostic(ac1, vif)
         ch.collect(ac_diag)
         ac_warn = ac_diag is not None

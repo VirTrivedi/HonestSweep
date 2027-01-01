@@ -32,6 +32,7 @@ from .identity import (
     StrategyIdentity,
     TrialKey,
     canonical_params,
+    check_source_files,
     data_id,
     strategy_identity,
     trial_key,
@@ -139,6 +140,7 @@ class Study:
         self._hash_opts: tuple[list, list] = ([], [])
         self._source_cache: dict = {}  # normalized sources, read once: see identity.code
         self._identity_diag: dg.Diagnostic | None = None
+        self._drift_diag: dg.Diagnostic | None = None
         self._identity_final = False  # True once a run/results/property took the per-run snapshot
         self._data_hash = data_id(data) if data is not None else None
 
@@ -190,31 +192,27 @@ class Study:
         if self._fn is not None and not self._identity_final:
             self._refresh_identity()
 
-    def _check_no_drift(self) -> None:
-        """After a run: the strategy must not have changed what it captured (a memoize cache, a
-        counter). Its identity would differ from the one its trials were recorded under."""
+    def _check_no_drift(self) -> dg.Diagnostic | None:
+        """After a run: did the strategy change what it captures (a memoize cache, a counter)?
+
+        That is a diagnostic and a Python warning, not an exception: the sweep is complete and
+        recorded, and an exception would hide the results the user just paid for. The trials are
+        under the snapshot taken before the run; a later run() would see the new state and rerun
+        everything, which the message says, with the exact ``ignore_captures`` to use."""
         before = self._identity
         depends_on, ignore = self._hash_opts
         try:
             after = strategy_identity(self._fn, depends_on, ignore, source_cache=self._source_cache)
-        except UnstableCaptureError as e:  # what it captures became unhashable (a dict with int keys)
-            before_names, detail = [], f" (it no longer has a stable hash: {e})"
-        else:
-            if after.code_id == before.code_id:
-                return
-            before_names = sorted(k for k in set(before.capture_digests) | set(after.capture_digests)
-                                  if before.capture_digests.get(k) != after.capture_digests.get(k))
-            hints = sorted({k.rsplit(".", 2)[0] + "." + k.rsplit(".", 1)[1] for k in before_names})
-            detail = f" (exclude with ignore_captures={hints})" if hints else ""
-        names = before_names
-        raise UnstableCaptureError(
-            "the strategy changed something it captures while it ran: "
-            + (", ".join(repr(n) for n in names) or "a captured value") + detail
-            + ". The trials were recorded under the identity it had before the run, but a later run "
-            "would see a different one and rerun everything as new trials. State that the strategy "
-            "updates (a memoize cache, a counter, a list it appends to) cannot be part of its "
-            "identity: exclude it with @study.strategy(ignore_captures=[...]), or keep it out of the "
-            "captures.")
+        except UnstableCaptureError as e:  # what it captures became unhashable (a memo with int keys)
+            spec = getattr(e, "spec", None)
+            return dg.capture_drift([spec] if spec else [], [spec] if spec else [])
+        if after.code_id == before.code_id:
+            return None
+        keys = sorted(k for k in set(before.capture_digests) | set(after.capture_digests)
+                      if before.capture_digests.get(k) != after.capture_digests.get(k))
+        specs = [after.capture_specs.get(k) or before.capture_specs.get(k) for k in keys]
+        specs = [x for x in specs if x]
+        return dg.capture_drift(specs, specs)
 
     # -- identity (public, read-only) ------------------------------------------------
     @property
@@ -385,6 +383,7 @@ class Study:
         ch, dh = self._identity.code_id, self._data_hash
         configs = expand_grid(grid)
         tkeys = [trial_key(ch, dh, p) for p in configs]  # once per config
+        check_source_files(self._source_cache)  # no ledger row for code whose file changed since import
         self.ledger.add_code_version(ch, self._identity.source)
         # record it now, so a sweep that is interrupted still leaves the factor it was run with
         ppy = periods_per_year if periods_per_year is not None else _infer_ppy(
@@ -449,5 +448,6 @@ class Study:
                 results.close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
         if _refresh:
-            self._check_no_drift()
+            self._drift_diag = self._check_no_drift()
+            Channel().emit(self._drift_diag, once=self._diag_seen, scope=self.name)
         return Results(self, ppy)

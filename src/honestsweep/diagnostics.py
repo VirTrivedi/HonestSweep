@@ -24,6 +24,7 @@ pbo.high                 caution probability of backtest overfitting above 0.5
 n.few_trials             caution fewer than 20 ok trials
 n.external               info    external trials count toward raw N only
 identity.uncaptured_global caution the strategy reads globals that are not part of its code_hash
+identity.capture_drift   warning the strategy changed something it captures while it ran
 ======================== ======= =========================================================
 """
 from __future__ import annotations
@@ -38,6 +39,7 @@ __all__ = [
     "Channel",
     "Diagnostic",
     "autocorr_high",
+    "capture_drift",
     "data_windows",
     "dsr_below_threshold",
     "dsr_effective_diagnostic",
@@ -66,6 +68,7 @@ CODES: dict[str, tuple[str, str | None]] = {
     "n.few_trials": ("caution", None),
     "n.external": ("info", None),
     "identity.uncaptured_global": ("caution", None),
+    "identity.capture_drift": ("warning", None),
 }
 
 _SEEN: set = set()  # process-wide dedupe for warnings about things that do not change within a run
@@ -226,3 +229,14 @@ def uncaptured_globals(names: Iterable[str]) -> Diagnostic | None:
                  "as params, capture them in a closure, or list the function that uses them in depends_on; "
                  "silence this with ignore_captures if they cannot change the result",
                  names=names)
+
+
+def capture_drift(names: Iterable[str], specs: Iterable[str]) -> Diagnostic:
+    names, specs = sorted(names), sorted(set(specs))
+    what = ", ".join(repr(n) for n in names) or "a captured value"
+    return _make("identity.capture_drift",
+                 f"the strategy changed something it captures while it ran: {what}. The trials of this run "
+                 "were recorded and are in the results, but under the identity the strategy had before the "
+                 "run; the next run() would see a different one and rerun every config as a new trial "
+                 f"(raw N would grow). Exclude it: @study.strategy(ignore_captures={specs!r})",
+                 names=names, ignore_captures=specs)

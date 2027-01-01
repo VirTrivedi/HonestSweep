@@ -52,9 +52,13 @@ def _float(v: float):
     return 0.0 if v == 0 else float(v)  # -0.0 == 0.0
 
 
-def _canon(v, path: str, depth: int):
+def _canon(v, path: str, depth: int, leaf=None):
     if depth > _MAX_DEPTH:
         _fail(path, v, " (nested too deeply or cyclic)")
+    if leaf is not None:  # a caller-supplied form for some leaf values (captured arrays and frames)
+        out = leaf(v)
+        if out is not None:
+            return out
     if v is None or isinstance(v, str):
         return None if v is None else str(v)
     if isinstance(v, enum.Enum):  # before int/str: IntEnum and StrEnum are also ints/strs
@@ -72,23 +76,23 @@ def _canon(v, path: str, depth: int):
         _fail(path, v)
     if isinstance(v, np.ndarray):
         if v.dtype.kind in "biufUS":
-            return _canon(v.tolist(), path, depth + 1)
+            return _canon(v.tolist(), path, depth + 1, leaf)
         _fail(path, v, f" with dtype {v.dtype}")
     if isinstance(v, (bytes, bytearray)):
         return {"$bytes": bytes(v).hex()}
     if isinstance(v, (list, tuple)):
-        return [_canon(x, f"{path}[{i}]", depth + 1) for i, x in enumerate(v)]
+        return [_canon(x, f"{path}[{i}]", depth + 1, leaf) for i, x in enumerate(v)]
     if isinstance(v, Mapping):
         out = {}
         for k, x in v.items():
             if not isinstance(k, str):
                 _fail(f"{path}[{k!r}]", k, " used as a dict key (keys must be str)")
-            out[k] = _canon(x, f"{path}[{k!r}]", depth + 1)
+            out[k] = _canon(x, f"{path}[{k!r}]", depth + 1, leaf)
         # "$"-keys are reserved for the tagged encodings below: a user dict that has one is wrapped,
         # so {"$f": "nan"} can never be mistaken for a NaN (nor {"$set": ...} for a set, ...)
         return {"$dict": out} if any(k.startswith("$") for k in out) else out
     if isinstance(v, (set, frozenset)):
-        items = [_canon(x, f"{path}{{...}}", depth + 1) for x in v]
+        items = [_canon(x, f"{path}{{...}}", depth + 1, leaf) for x in v]
         return {"$set": sorted(items, key=_dumps)}
     if isinstance(v, pathlib.PurePath):
         return {"$path": v.as_posix()}
@@ -103,7 +107,7 @@ def _canon(v, path: str, depth: int):
     if dataclasses.is_dataclass(v) and not isinstance(v, type):
         dc = type(v)
         return {"$dataclass": stable_type_name(dc),
-                "fields": {f.name: _canon(getattr(v, f.name), f"{path}.{f.name}", depth + 1)
+                "fields": {f.name: _canon(getattr(v, f.name), f"{path}.{f.name}", depth + 1, leaf)
                            for f in dataclasses.fields(v)}}
     _fail(path, v)
 
@@ -112,9 +116,12 @@ def _dumps(x) -> str:
     return json.dumps(x, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
 
 
-def canonical_value(v, path: str = "value") -> str:
-    """Canonical JSON text of one value (scheme p1). Raises UnstableParamError."""
-    return _dumps(_canon(v, path, 0))
+def canonical_value(v, path: str = "value", leaf=None) -> str:
+    """Canonical JSON text of one value (scheme p1). Raises UnstableParamError.
+
+    ``leaf`` (used for captured values, never for params) may return a JSON-able form for a value
+    inside a container, or None to leave it to the rules above."""
+    return _dumps(_canon(v, path, 0, leaf))
 
 
 def canonical_params(params: Mapping) -> str:
