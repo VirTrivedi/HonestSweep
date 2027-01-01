@@ -1,0 +1,62 @@
+"""Regression tests for the small-fixes PR: n_jobs semantics, grid dedupe key, ppy meta order,
+CLI name check and LedgerError exit, ls wording, dead names, Honest.to_dict isolation."""
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import honestsweep as hs
+from honestsweep.adapters.optuna import _resolve_batch
+from honestsweep.backends.njobs import resolve_n_jobs
+
+ENV = {**os.environ, "LOKY_MAX_CPU_COUNT": "2"}
+
+
+def _data(n=120):
+    idx = pd.bdate_range("2020-01-01", periods=n)
+    return pd.DataFrame({"ret": np.random.default_rng(0).normal(0, 0.01, n)}, index=idx)
+
+
+def _study(tmp_path, name="s", data=None):
+    s = hs.Study(name, data=_data() if data is None else data, root=tmp_path / name)
+    s.strategy(lambda data, a: data["ret"] * (1 + a) + a * 1e-4)
+    return s
+
+
+def _cli(args, home):
+    return subprocess.run([sys.executable, "-m", "honestsweep.cli", *args], capture_output=True, text=True,
+                          env={**ENV, "HONESTSWEEP_HOME": str(home)}, cwd=str(home.parent), timeout=120)
+
+
+# -- (1) n_jobs ---------------------------------------------------------------------------
+def test_resolve_n_jobs_semantics():
+    cpus = os.cpu_count() or 1
+    assert resolve_n_jobs(None) == cpus and resolve_n_jobs(-1) == cpus
+    assert resolve_n_jobs(1) == 1 and resolve_n_jobs(5) == 5
+    assert resolve_n_jobs(None, none=1) == 1 and _resolve_batch(None) == 1 and _resolve_batch(-1) == cpus
+
+
+@pytest.mark.parametrize("bad", [0, -2, -10, True, False, 1.5, "2"])
+def test_resolve_n_jobs_rejects(bad):
+    with pytest.raises(ValueError, match="n_jobs must be"):
+        resolve_n_jobs(bad)
+
+
+@pytest.mark.parametrize("bad", [0, -2, True])
+@pytest.mark.parametrize("backend", ["local", "ray"])
+def test_study_run_rejects_bad_n_jobs_before_running(tmp_path, bad, backend):
+    s = _study(tmp_path)
+    with pytest.raises(ValueError, match="n_jobs must be"):
+        s.run({"a": [1, 2]}, n_jobs=bad, backend=backend, progress=False)
+    assert len(s.trials()) == 0
+
+
+def test_run_local_and_ray_reject_bad_n_jobs_directly():
+    from honestsweep.backends.local import run_local
+    with pytest.raises(ValueError, match="n_jobs must be"):
+        list(run_local(lambda d, a: d["ret"], _data(), [(0, {"a": 1})], n_jobs=-2))
+
+

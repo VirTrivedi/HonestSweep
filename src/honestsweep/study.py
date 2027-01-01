@@ -16,6 +16,7 @@ from tqdm.auto import tqdm
 
 from . import __version__
 from .backends.local import check_timeout, run_local
+from .backends.njobs import resolve_n_jobs
 from .grid import expand_grid
 from .hashing import cache_key, canonical_params, code_hash, data_hash
 from .ledger import Ledger, home
@@ -241,6 +242,7 @@ class Study:
             ray_address: str | None = None, sampler=None, n_trials: int | None = None,
             _run_id: int | None = None) -> Results:
         progress = _resolve_progress(progress)
+        resolve_n_jobs(n_jobs)  # reject 0, -2, bool etc. up front, for every backend
         if periods_per_year is not None:
             periods_per_year = check_periods_per_year(periods_per_year)
         if sampler is not None:  # adaptive search: `grid` is the Optuna space callable
