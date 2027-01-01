@@ -10,7 +10,9 @@ repository root.
 
 | Module | Role |
 | --- | --- |
-| `src/honestsweep/__init__.py` | Exports `Study`, `stats` and `__version__`. |
+| `src/honestsweep/__init__.py` | Exports `Study`, `stats`, `errors`, `diagnostics` and `__version__`. |
+| `src/honestsweep/errors.py` | `HonestSweepError` and its subclasses: the one error tree, each class also inheriting the builtin it replaced; carries the CLI `exit_code`. |
+| `src/honestsweep/diagnostics.py` | `Diagnostic` (code, severity, message, details), `Channel` (collect and emit as Python warnings), and one builder per code. The only place diagnostic text is written. |
 | `src/honestsweep/study.py` | `Study`: strategy registration, `run()` orchestration, `reset()`, periods-per-year inference. The only place trials are turned into ledger rows. |
 | `src/honestsweep/grid.py` | `expand_grid`: Cartesian product of a dict (keys sorted) or an explicit list of dicts, deduplicated. |
 | `src/honestsweep/hashing.py` | `code_hash`, `data_hash`, `canonical_params`, `cache_key`: what counts as "the same trial". |
@@ -32,7 +34,9 @@ repository root.
 Dependencies point one way: `stats` imports nothing from the rest of the package; `results` and
 `report` use `stats`; `study` uses everything else; `backends`, `adapters` and `cli` sit on top.
 (`results.py` and `report` import `stats`, and `study.py` imports `results`, `backends`,
-`grid`, `hashing` and `ledger`.)
+`grid`, `hashing` and `ledger`. `errors` and `diagnostics` are the bottom layer: they import
+nothing from the package.) `tests/test_import_rules.py` checks the layer order statically; its
+`KNOWN_VIOLATIONS` list names the import edges that still break it.
 
 ## Data flow of `Study.run`
 
