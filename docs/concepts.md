@@ -404,6 +404,16 @@ another loader (pytest's assertion rewriting), the module's `.pyc` modification 
 compared instead. Code with no module file (`exec`, notebook cells, zip imports) or no usable
 `.pyc` is not checked this way, and an edit that is undetectable there is the one limit left.
 
+What this check does not see, by design, because a check that can raise on an unedited file is worse
+than a documented miss: an edit to a function's default argument values, to decorators, to
+annotations or to parameter names; edits to the attribute values of a class that has no methods (a
+dataclass, enum or namedtuple: the values and decorator arguments are in the class text, which is
+hashed, but not compared with the imported module); and, on CPython 3.12.0 to 3.12.2, any edit that
+changes only the compiled operations and not the names or constants (`x + G` to `x - G`, `<` to
+`>`, `and` to `or`), because those builds compile some nested f-strings inconsistently, so the
+bytecode is left out of the comparison. Every method of a class that is read is checked, not just
+the first.
+
 Any byte change to a file that was already read raises, even a comment that cannot change
 behaviour. Users of IPython's `autoreload` (or `importlib.reload`) should start a new `Study`
 after a reload: a `Study` that already read the file keeps raising until then.

@@ -72,7 +72,7 @@ class Results:
         self.study = study
         # the data identity whose trials to show: default the study's own (the CLI passes the
         # latest recorded one when it opens a study without data)
-        self.data_hash = data_hash if data_hash is not None else study.data_hash
+        self._data_hash_arg = data_hash
         self.ppy = check_periods_per_year(periods_per_year)
         self._snap: Snapshot | None = None
         self._snap_sig: tuple | None = None
@@ -80,10 +80,20 @@ class Results:
         self._honest: dict = {}      # (S, seed, policy object) -> Honest
         self._skipped: set = set()   # unsafe cache_keys already warned about
 
+    @property
+    def data_hash(self) -> str | None:
+        return self._data_hash_arg if self._data_hash_arg is not None else self.study.data_hash
+
+    def _study_diagnostics(self) -> tuple:
+        """What the strategy's identity says about itself: globals it reads but does not hash, and
+        state it changed during the last run."""
+        return tuple(d for d in (getattr(self.study, "_identity_diag", None),
+                                 getattr(self.study, "_drift_diag", None)) if d is not None)
+
     # -- the snapshot: the one place the ledger is read -----------------------------------------
     def snapshot(self) -> Snapshot:
         """The current read of the ledger; rebuilt only when the ledger, the data hash or ``ppy`` changed."""
-        sig = (self.study.ledger.signature(), self.data_hash, self.ppy)
+        sig = (self.study.ledger.signature(), self.data_hash, self.ppy, self._study_diagnostics())
         if self._snap is None or self._snap_sig != sig:
             self._snap = self._load_snapshot()
             self._snap_sig = sig
@@ -117,9 +127,7 @@ class Results:
         df["sharpe_annualized"] = df["sharpe"] * np.sqrt(self.ppy)
         return Snapshot(all_trials=all_t, trials=df, n_external=ledger.external_total(),
                         ppy=self.ppy, data_hash=self.data_hash, invalid_rows=invalid_rows,
-                        invalid_keys=invalid_keys, env_diagnostic=ledger.env_diagnostic(),
-                        study_diagnostics=tuple(d for d in (getattr(self.study, "_identity_diag", None),
-                                                            getattr(self.study, "_drift_diag", None)) if d is not None),
+                        invalid_keys=invalid_keys, env_diagnostic=ledger.env_diagnostic(), study_diagnostics=self._study_diagnostics(),
                         _loader=ledger.load_returns)
 
     # -- data ------------------------------------------------------------------
