@@ -372,3 +372,33 @@ def test_depends_on_silences_the_module_diagnostic(tmp_path):
 
 def test_public_names_are_unchanged():
     assert identity.HASH_SCHEME == 1
+
+
+def test_methods_using_zero_argument_super_are_hashable_and_verifiable():
+    class Base:
+        def __init__(self, x):
+            self.x = x
+
+    class Child(Base):
+        def __init__(self, x):
+            super().__init__(x)
+
+    assert code_id(Child.__init__).startswith("v1-")
+
+
+def test_methods_with_private_names_and_closures_are_verified_without_false_alarms():
+    class Holder:
+        def __init__(self):
+            self.__secret = 3
+
+        def reveal(self, x):
+            def inner(y):
+                return y + self.__secret
+            return inner(x)
+
+        @staticmethod
+        def plain(x):
+            return x + 1
+
+    assert code_id(Holder.reveal).startswith("v1-")
+    assert code_id(Holder.plain).startswith("v1-")

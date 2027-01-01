@@ -139,7 +139,7 @@ def _code_sig(code: types.CodeType, doc: str | None = None) -> tuple:
     consts = [c for i, c in enumerate(code.co_consts)
               if c is not None and c != "" and not (i == 0 and doc is not None and c == doc)]
     return (code.co_varnames[:nargs],
-            tuple(sorted(set(code.co_names) | set(code.co_freevars))),
+            tuple(sorted((set(code.co_names) | set(code.co_freevars)) - {"__class__"})),  # super() in a method
             tuple(sorted(repr(_const_key(c)) for c in consts)))
 
 
@@ -166,9 +166,15 @@ def _verify_source(fn, tree: ast.Module) -> None:
     if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
             and isinstance(body[0].value.value, str)):
         node.body = body[1:] or [ast.Pass()]
+    parts = fn.__qualname__.split(".")
+    tree_to_compile = ast.Module([node], [])
+    if len(parts) >= 2 and parts[-2] != "<locals>":  # a method: compile it inside a class, so that
+        wrapper = ast.parse(f"class {parts[-2]}:\n    pass")  # __private names are mangled and
+        wrapper.body[0].body = [node]  # type: ignore[attr-defined]  # super() gets its __class__
+        tree_to_compile = wrapper
     try:
         flags = fn.__code__.co_flags & __future__.annotations.compiler_flag
-        module = compile(ast.fix_missing_locations(ast.Module([node], [])), "<verify>", "exec",
+        module = compile(ast.fix_missing_locations(tree_to_compile), "<verify>", "exec",
                          flags=flags, dont_inherit=True)
     except (SyntaxError, ValueError, TypeError, RecursionError):
         return
