@@ -21,7 +21,7 @@ LAYERS = {
     "honestsweep.errors": 0, "honestsweep.diagnostics": 0,
     "honestsweep.hashing": 1, "honestsweep.grid": 1, "honestsweep.stats": 1,
     "honestsweep.ledger": 2,
-    "honestsweep.backends": 3,
+    "honestsweep.backends": 3, "honestsweep.analysis": 3,
     "honestsweep.results": 4,
     "honestsweep.study": 5, "honestsweep.adapters": 5,
     "honestsweep.report": 6,
