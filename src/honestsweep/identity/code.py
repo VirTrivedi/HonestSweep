@@ -751,12 +751,26 @@ def _check_against_import(obj, path: str, klass: bool, cache: dict) -> None:
         return
 
 
+# CPython 3.12.0-3.12.2 compiles some nested f-strings with a stray empty-string constant that
+# shifts the bytecode, and not always the same way twice; there the bytecode is left out of the key.
+_LOOSE_BYTECODE = (3, 12, 0) <= sys.version_info[:3] < (3, 12, 3)
+
+
+def _code_key(c: types.CodeType) -> tuple:
+    """A code object by value: name, first line, names, constants (nested code the same way) and,
+    except on the builds above, the bytecode. Code objects are not compared directly: their
+    equality also covers line tables, which differ between two compiles of one text."""
+    return (c.co_name, c.co_firstlineno, b"" if _LOOSE_BYTECODE else c.co_code, c.co_names,
+            tuple(_code_key(k) if isinstance(k, types.CodeType) else (type(k).__name__, repr(k))
+                  for k in c.co_consts if k is not None and k != ""))
+
+
 def _contains_code(code: types.CodeType, target: types.CodeType) -> bool:
+    want = _code_key(target)
     stack = [code]
     while stack:
         c = stack.pop()
-        if (c.co_name == target.co_name and c.co_firstlineno == target.co_firstlineno
-                and c.co_code == target.co_code and c.co_consts == target.co_consts):
+        if (c.co_name, c.co_firstlineno) == want[:2] and _code_key(c) == want:
             return True
         stack.extend(k for k in c.co_consts if isinstance(k, types.CodeType))
     return False
