@@ -1,4 +1,4 @@
-"""Text quoted in fenced blocks of docs/interpreting.md must exist in results.py or diagnostics.py."""
+"""Text quoted in fenced blocks of docs/interpreting.md must exist in results.py, analysis/ or diagnostics.py."""
 from __future__ import annotations
 
 import re
@@ -6,7 +6,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "docs" / "interpreting.md"
-SOURCES = [ROOT / "src" / "honestsweep" / "results.py", ROOT / "src" / "honestsweep" / "diagnostics.py"]
+SOURCES = [ROOT / "src" / "honestsweep" / "results.py", ROOT / "src" / "honestsweep" / "diagnostics.py",
+           *sorted((ROOT / "src" / "honestsweep" / "analysis").glob("*.py"))]
 SOURCE_TEXT = "\n".join(p.read_text() for p in SOURCES)
 
 
