@@ -13,22 +13,25 @@ from pathlib import Path
 
 
 @lru_cache(maxsize=1)
-def library_roots() -> tuple[str, ...]:
+def library_roots() -> tuple[Path, ...]:
     paths = sysconfig.get_paths()
     roots = {paths.get(k) for k in ("stdlib", "platstdlib", "purelib", "platlib")}
-    return tuple(sorted({str(Path(p).resolve()) for p in roots if p}))
+    return tuple(sorted({Path(p).resolve() for p in roots if p}))
 
 
 def is_library_path(fname: str | None) -> bool:
+    """True for a file under the standard library or a ``site-packages`` / ``dist-packages``
+    directory. Compared by path components, so a project folder called ``my_site-packages_proj``
+    or ``Lib-mine`` is project code."""
     if not fname or fname.startswith("<"):
         return False
     try:
-        path = str(Path(fname).resolve())
+        path = Path(fname).resolve()
     except OSError:
         return False
-    if "site-packages" in path or "dist-packages" in path:
+    if any(part in ("site-packages", "dist-packages") for part in path.parts):
         return True
-    return any(path.startswith(r) for r in library_roots())
+    return any(path.is_relative_to(root) for root in library_roots())
 
 
 def is_library_module(module: str | None) -> bool:

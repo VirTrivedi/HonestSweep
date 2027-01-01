@@ -23,6 +23,7 @@ from .errors import (
     StrategyNotRegisteredError,
     StudyNotFoundError,
     UnknownTrialError,
+    UnstableCaptureError,
     UsageError,
     UsageTypeError,
 )
@@ -138,6 +139,7 @@ class Study:
         self._hash_opts: tuple[list, list] = ([], [])
         self._source_cache: dict = {}  # normalized sources, read once: see identity.code
         self._identity_diag: dg.Diagnostic | None = None
+        self._identity_final = False  # True once a run/results/property took the per-run snapshot
         self._data_hash = data_id(data) if data is not None else None
 
     @classmethod
@@ -162,26 +164,63 @@ class Study:
             self._source_cache = cache
             self._hash_opts = (list(depends_on or ()), list(ignore_captures or ()))
             self._identity = identity
+            self._identity_final = False
             self._identity_diag = dg.uncaptured_globals(identity.uncaptured)
             return f
         return register(fn) if fn is not None else register
 
     def _refresh_identity(self) -> None:
-        """Recompute the strategy identity from the values it captures now. It is first computed
-        when the strategy is registered (so an unhashable capture fails early), but a helper defined
-        further down the file, or a module constant changed since, is only visible later. The source
-        text of each function is kept from the first time it was read, so editing the file while
-        this process runs cannot record the old code's returns under the new code's hash."""
+        """Take the identity snapshot: recompute it from the values the strategy captures now.
+
+        It is first computed when the strategy is registered (so an unhashable capture fails
+        early). A helper defined further down the file is only visible later, so the first
+        ``run()``/``results()``/property access takes a new snapshot, and every explicit ``run()``
+        takes one at its start. Between those points the snapshot is frozen: ``code_hash``,
+        ``trial_key`` and ``results()`` all use the one the last run recorded, even if the
+        strategy mutates something it captured while it ran (that is reported at the end of the
+        run). The source text of each function is kept from the first time it was read, so editing
+        the file while this process runs cannot record the old code's returns under new text."""
         if self._fn is not None:
             depends_on, ignore = self._hash_opts
             self._identity = strategy_identity(self._fn, depends_on, ignore, source_cache=self._source_cache)
             self._identity_diag = dg.uncaptured_globals(self._identity.uncaptured)
+            self._identity_final = True
+
+    def _ensure_identity(self) -> None:
+        if self._fn is not None and not self._identity_final:
+            self._refresh_identity()
+
+    def _check_no_drift(self) -> None:
+        """After a run: the strategy must not have changed what it captured (a memoize cache, a
+        counter). Its identity would differ from the one its trials were recorded under."""
+        before = self._identity
+        depends_on, ignore = self._hash_opts
+        try:
+            after = strategy_identity(self._fn, depends_on, ignore, source_cache=self._source_cache)
+        except UnstableCaptureError as e:  # what it captures became unhashable (a dict with int keys)
+            before_names, detail = [], f" (it no longer has a stable hash: {e})"
+        else:
+            if after.code_id == before.code_id:
+                return
+            before_names = sorted(k for k in set(before.capture_digests) | set(after.capture_digests)
+                                  if before.capture_digests.get(k) != after.capture_digests.get(k))
+            hints = sorted({k.rsplit(".", 2)[0] + "." + k.rsplit(".", 1)[1] for k in before_names})
+            detail = f" (exclude with ignore_captures={hints})" if hints else ""
+        names = before_names
+        raise UnstableCaptureError(
+            "the strategy changed something it captures while it ran: "
+            + (", ".join(repr(n) for n in names) or "a captured value") + detail
+            + ". The trials were recorded under the identity it had before the run, but a later run "
+            "would see a different one and rerun everything as new trials. State that the strategy "
+            "updates (a memoize cache, a counter, a list it appends to) cannot be part of its "
+            "identity: exclude it with @study.strategy(ignore_captures=[...]), or keep it out of the "
+            "captures.")
 
     # -- identity (public, read-only) ------------------------------------------------
     @property
     def code_hash(self) -> str | None:
         """Identity of the registered strategy (``v1-...``), or None before ``@study.strategy``."""
-        self._refresh_identity()
+        self._ensure_identity()
         return None if self._identity is None else self._identity.code_id
 
     @property
@@ -192,7 +231,7 @@ class Study:
     @property
     def strategy_source(self) -> str | None:
         """Normalized source of the registered strategy (and the helpers it calls), or None."""
-        self._refresh_identity()
+        self._ensure_identity()
         return None if self._identity is None else self._identity.source
 
     def trial_key(self, params: dict) -> TrialKey:
@@ -206,7 +245,7 @@ class Study:
             raise StrategyNotRegisteredError("register a strategy with @study.strategy first")
         if self._data_hash is None:
             raise MissingDataError("Study needs data=... to compute a trial's identity")
-        self._refresh_identity()
+        self._ensure_identity()
         return trial_key(self._identity.code_id, self._data_hash, params)
 
     # -- ledger ----------------------------------------------------------------
@@ -285,7 +324,7 @@ class Study:
         if self.data is None:
             raise MissingDataError("Study needs data=... to select the trials of the current data; "
                                "reopen with Study.open(name, data=...)")
-        self._refresh_identity()
+        self._ensure_identity()
         t = self.ledger.trials()
         cached = t[(t["code_hash"] == self._identity.code_id) & (t["data_hash"] == self._data_hash)
                    & (t["status"] == "ok")]
@@ -314,7 +353,7 @@ class Study:
     def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
             force: bool = False, progress: bool | None = None, timeout: float | None = None,
             ray_address: str | None = None, sampler=None, n_trials: int | None = None,
-            _run_id: int | None = None) -> Results:
+            _run_id: int | None = None, _refresh: bool = True) -> Results:
         progress = _resolve_progress(progress)
         resolve_n_jobs(n_jobs)  # reject 0, -2, bool etc. up front, for every backend
         if periods_per_year is not None:
@@ -339,7 +378,10 @@ class Study:
         check_timeout(timeout)
         if backend == "ray" and timeout is not None:
             raise UsageError("timeout is only supported by the 'local' backend")
-        self._refresh_identity()
+        if _refresh:
+            self._refresh_identity()  # one snapshot per explicit run (the Optuna adapter takes it once per call)
+        else:
+            self._ensure_identity()
         ch, dh = self._identity.code_id, self._data_hash
         configs = expand_grid(grid)
         tkeys = [trial_key(ch, dh, p) for p in configs]  # once per config
@@ -406,4 +448,6 @@ class Study:
             if results is not None:
                 results.close()  # stop/cancel in-flight trials now, not when the traceback is freed
             bar.close()
+        if _refresh:
+            self._check_no_drift()
         return Results(self, ppy)

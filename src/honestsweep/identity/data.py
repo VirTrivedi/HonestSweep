@@ -95,6 +95,15 @@ def _float_bytes(a: np.ndarray) -> bytes:
     return a.astype("<f8", copy=False).tobytes()
 
 
+_CHUNK = 1 << 22  # 4M float64 = 32 MB per slice: no full-size temporary copies
+
+
+def _update_floats(h, a: np.ndarray) -> None:
+    a = np.asarray(a, dtype="<f8").reshape(-1)
+    for i in range(0, len(a), _CHUNK):
+        h.update(_float_bytes(a[i:i + _CHUNK]))
+
+
 def _ns(values, what: str) -> tuple[str, np.ndarray]:
     """(unit tag, int64 array): nanoseconds since epoch, or microseconds when some value is
     outside the nanosecond range (years before 1677 / after 2262). The unit is chosen from the
@@ -151,14 +160,14 @@ def _encode(h, values, what: str) -> None:
         header(("ts" if kind == "M" else "td") + unit)
         _update_array(h, a)
         return
-    if kind == "b":
+    if kind == "b" and not pd.api.types.is_extension_array_dtype(dtype):
         header("bool")
         _update_array(h, np.asarray(values, dtype=np.uint8))
         return
     if kind in "iuf" and not pd.api.types.is_extension_array_dtype(dtype):
         if kind == "f":
             header("f8")
-            h.update(_float_bytes(np.asarray(values)))
+            _update_floats(h, np.asarray(values))
         elif kind == "u" and dtype.itemsize == 8:
             header("u8")
             _update_array(h, np.asarray(values, dtype="<u8"))
@@ -170,9 +179,9 @@ def _encode(h, values, what: str) -> None:
         mask = np.asarray(pd.isna(values), dtype=np.uint8)
         header("m" + ("f8" if kind == "f" else "bool" if kind == "b" else "i8"))
         _update_array(h, mask)
-        filled = pd.Series(values).fillna(0) if mask.any() else pd.Series(values)
+        filled = pd.Series(values).fillna(False if kind == "b" else 0) if mask.any() else pd.Series(values)
         if kind == "f":
-            h.update(_float_bytes(filled.to_numpy(dtype="float64")))
+            _update_floats(h, filled.to_numpy(dtype="float64"))
         else:
             _update_array(h, filled.to_numpy(dtype="<i8"))
         return

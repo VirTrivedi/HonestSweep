@@ -16,10 +16,10 @@ def test_scheme_constant():
 
 
 def test_corpus_size():
-    # 68 functions parse on every supported Python; 6 more need 3.11 (except*) / 3.12 (PEP 695, 701),
-    # 2 need 3.14. Together 74 on 3.13 and 76 on 3.14 (the original 65-function corpus plus cases for
+    # 75 functions parse on every supported Python; 6 more need 3.11 (except*) / 3.12 (PEP 695, 701),
+    # 2 need 3.14. Together 81 on 3.13 and 83 on 3.14 (the original 65-function corpus plus cases for
     # scopes, nested functions, wrapper layers, project classes and global arrays).
-    assert len(corpus._corpus()) == 68
+    assert len(corpus._corpus()) == 75
     assert len(_GATED) + len(_UNSUPPORTED) == 8
 
 

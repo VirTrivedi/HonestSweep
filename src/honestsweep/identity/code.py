@@ -34,17 +34,20 @@ function was first hashed does not change the id, which would otherwise be recor
 that is not the code running. Captured values are re-read on every call.
 """
 from __future__ import annotations
+import __future__
 
 import ast
+import copy
 import dis
 import functools
 import hashlib
 import inspect
 import json
+import linecache
 import textwrap
 import types
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -71,6 +74,8 @@ class StrategyIdentity:
     code_id: str
     source: str
     uncaptured: tuple[str, ...] = ()  # globals the function reads that are NOT part of code_id
+    # digest of each captured value ("fn.group.name" -> sha): lets a run say WHICH capture changed
+    capture_digests: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 # -- normalized tree -----------------------------------------------------------------------
@@ -114,6 +119,73 @@ def _read_source(fn) -> str:
             "as a normal top-level function") from e
 
 
+def _const_key(c):
+    if isinstance(c, types.CodeType):
+        return ("code", _code_sig(c))
+    if isinstance(c, tuple):
+        return ("t", tuple(_const_key(x) for x in c))
+    if isinstance(c, frozenset):
+        return ("f", tuple(sorted(repr(_const_key(x)) for x in c)))
+    return (type(c).__name__, repr(c))
+
+
+def _code_sig(code: types.CodeType, doc: str | None = None) -> tuple:
+    """What a code object is made of, without bytecode: its argument names, the names it loads
+    (globals, attributes, free variables) and its constants, nested code included. Two compiles of
+    the same text on one interpreter give the same signature; an edited text does not."""
+    nargs = code.co_argcount + code.co_kwonlyargcount + bool(code.co_flags & 0x04) + bool(code.co_flags & 0x08)
+    # None and "" are left out: CPython 3.12.2 builds a stray empty string constant from an AST
+    # that the compiler does not make from the same text (see _canon)
+    consts = [c for i, c in enumerate(code.co_consts)
+              if c is not None and c != "" and not (i == 0 and doc is not None and c == doc)]
+    return (code.co_varnames[:nargs],
+            tuple(sorted(set(code.co_names) | set(code.co_freevars))),
+            tuple(sorted(repr(_const_key(c)) for c in consts)))
+
+
+def _find_code(code: types.CodeType, name: str):
+    for c in code.co_consts:
+        if isinstance(c, types.CodeType):
+            if c.co_name == name:
+                return c
+            inner = _find_code(c, name)  # e.g. inside the scope PEP 695 generics create
+            if inner is not None:
+                return inner
+    return None
+
+
+def _verify_source(fn, tree: ast.Module) -> None:
+    """Refuse source text that is not the code that is running (the file was edited after import)."""
+    nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    if len(nodes) != 1 or len(tree.body) != 1:
+        return  # a lambda or a fragment: no def to compile on its own
+    node = copy.deepcopy(nodes[0])
+    ast.increment_lineno(node, fn.__code__.co_firstlineno - 1)  # class bodies store their line number
+    node.decorator_list = []
+    body = node.body  # only the function's own docstring is excluded from the live constants
+    if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)):
+        node.body = body[1:] or [ast.Pass()]
+    try:
+        flags = fn.__code__.co_flags & __future__.annotations.compiler_flag
+        module = compile(ast.fix_missing_locations(ast.Module([node], [])), "<verify>", "exec",
+                         flags=flags, dont_inherit=True)
+    except (SyntaxError, ValueError, TypeError, RecursionError):
+        return
+    compiled = _find_code(module, node.name)
+    if compiled is not None and _code_sig(compiled) != _code_sig(fn.__code__, fn.__doc__):
+        raise StrategySourceError(
+            f"the source of {fn.__qualname__!r} on disk is not the code that is running (the file was "
+            "edited after it was imported?). honestsweep will not record the running code under the "
+            "edited text's hash: restart the process, or reload the module, and register again.")
+
+
+def _lambda_shape(fn) -> str:
+    """Names and constants of a lambda: two lambdas on one source line read the same text, and
+    this tells them apart."""
+    return json.dumps(_code_sig(fn.__code__), sort_keys=True)
+
+
 def _normalize(fn: Callable) -> tuple[str, str]:
     """(canonical text, readable source) of fn.
 
@@ -121,11 +193,13 @@ def _normalize(fn: Callable) -> tuple[str, str]:
     nested ``def a`` called as ``a(x)`` and a nested ``def b`` are different logic.
     """
     src = _read_source(fn)
+    shape = ("|shape:" + _lambda_shape(fn)) if getattr(fn, "__name__", "") == "<lambda>" else ""
     try:
         tree = ast.parse(src)
     except SyntaxError:
         collapsed = " ".join(src.split())
-        return "raw:" + collapsed, collapsed
+        return "raw:" + collapsed + "|shape:" + _lambda_shape(fn), collapsed
+    _verify_source(fn, tree)
     _strip_docstrings(tree)
     outer = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
     for node in outer:  # decorators are not strategy logic
@@ -133,13 +207,68 @@ def _normalize(fn: Callable) -> tuple[str, str]:
     readable = ast.unparse(tree)
     for node in outer:  # renaming the function is not a logic change
         node.name = "_"
-    return "ast:" + _canon(tree), readable
+    return "ast:" + _canon(tree) + shape, readable
+
+
+def _class_candidates(tree: ast.Module, qualname: str) -> list:
+    found = []
+
+    def visit(node, prefix):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                q = prefix + child.name
+                if q == qualname:
+                    found.append(child)
+                visit(child, q + ".")
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, prefix + child.name + ".<locals>.")
+            else:
+                visit(child, prefix)
+    visit(tree, "")
+    return found
+
+
+def _read_class_source(cls: type) -> str:
+    """The text of the class statement that created ``cls``. ``inspect.getsource`` takes the first
+    class of that name on Python 3.11/3.12; this picks the right one of several definitions with
+    ``__firstlineno__`` (3.13+) or the line numbers of the class's own methods, and refuses when it
+    cannot tell."""
+    qn = cls.__qualname__
+    try:
+        file = inspect.getsourcefile(cls) or inspect.getfile(cls)
+        module = inspect.getmodule(cls, file)
+        lines = linecache.getlines(file, module.__dict__) if module else linecache.getlines(file)
+        if not lines:
+            raise OSError("could not get source code")
+        tree = ast.parse("".join(lines))
+    except (OSError, TypeError, SyntaxError) as e:
+        raise StrategySourceError(f"cannot read the source of class {qn!r} ({e})") from e
+
+    def start(n):
+        return min([n.lineno] + [d.lineno for d in n.decorator_list])
+
+    cands = _class_candidates(tree, qn)
+    if len(cands) > 1:
+        first = vars(cls).get("__firstlineno__")
+        chosen = [n for n in cands if start(n) == first] if first else []
+        if not chosen:
+            mlines = [f.__code__.co_firstlineno for m in vars(cls).values() for f in _member_functions(m)]
+            chosen = [n for n in cands if any(start(n) <= ln <= n.end_lineno for ln in mlines)]
+        if len(chosen) != 1:
+            raise StrategySourceError(
+                f"class {qn!r} is defined {len(cands)} times in {file} and honestsweep cannot tell which "
+                "one the strategy uses; give the definitions different names")
+        cands = chosen
+    if not cands:
+        raise StrategySourceError(f"cannot find the source of class {qn!r} in {file}")
+    node = cands[0]
+    return textwrap.dedent("".join(lines[start(node) - 1:node.end_lineno]))
 
 
 def _normalize_class(cls: type) -> tuple[str, str]:
     """(canonical text, readable source) of a project class. Decorators stay (``@dataclass(frozen=True)``
     changes behaviour); the class name does not."""
-    src = _read_source(cls)
+    src = _read_class_source(cls)
     try:
         tree = ast.parse(src)
     except SyntaxError:
@@ -191,6 +320,8 @@ class _Walk:
         self.ignore = ignore
         self.matched: set[str] = set()      # ignore_captures names that matched something
         self.uncaptured: set[str] = set()   # globals read but not part of the id
+        self.module_names: dict[str, str] = {}  # uncaptured global name -> the project module it is
+        self.digests: dict[str, str] = {}   # "fn.group.name" -> digest of what was captured
         self.source_cache: dict = {} if source_cache is None else source_cache
         self.stack: list[int] = []
         self.memo: dict[int, str] = {}
@@ -216,6 +347,7 @@ class _Walk:
         if isinstance(v, types.ModuleType):
             if where == "global" and not is_library_module(v.__name__):
                 self.uncaptured.add(name)  # a project module is recorded by name, not by content
+                self.module_names[name] = v.__name__
             return json.dumps({"$module": v.__name__})
         if isinstance(v, type):
             if is_library_module(getattr(v, "__module__", None)):
@@ -243,18 +375,24 @@ class _Walk:
         if where == "global" and not _is_simple_constant(v):
             return None  # other globals (mutable containers, objects) are not captured
         try:
-            return canonical_value(v, name)
+            canon = canonical_value(v, name)
         except UnstableParamError as e:
             if where == "global":
                 return None
             raise UnstableCaptureError(_capture_msg(fn_name, name, where, v, str(e))) from e
+        tcls = type(v)
+        if not is_library_module(getattr(tcls, "__module__", None)) and not isinstance(v, np.generic):
+            # a dataclass / enum / namedtuple of a project class: its values AND its class code
+            return json.dumps({"$inst": [canon, self.class_ref(tcls, depth + 1, fn_name, name)]})
+        return canon
 
     def function_ref(self, fn, depth: int, owner: str = "?", name: str = "?") -> str:
         """A function with every wrapper layer it sits in: each layer contributes its own source
         and captures, so ``@cost(1)`` and ``@cost(50)`` are different even when the decorator
         uses ``functools.wraps``."""
         refs = []
-        for layer in _layers(fn):
+        layers = _layers(fn)
+        for layer in layers:
             if not isinstance(layer, types.FunctionType):
                 if is_library_module(getattr(layer, "__module__", None)):
                     refs.append({"$ref": _qualname(layer)})
@@ -262,7 +400,12 @@ class _Walk:
                 raise UnstableCaptureError(_capture_msg(
                     owner, name, "wrapped callable", layer, "it wraps a callable that is not a plain function."))
             if _is_library(layer):
-                refs.append({"$ref": _qualname(layer)})
+                ref: dict = {"$ref": _qualname(layer)}
+                if layer is not layers[-1] and (layer.__closure__ or layer.__defaults__ or layer.__kwdefaults__):
+                    # a library decorator that wraps something: what it closes over (cost(1) vs
+                    # cost(50)) is part of the identity; its own code is recorded by name
+                    ref["$caps"] = self.digest(layer, depth, library=True)
+                refs.append(ref)
                 continue
             if depth > _MAX_HELPER_DEPTH:
                 raise IdentityError(f"helper functions of {owner!r} nest deeper than {_MAX_HELPER_DEPTH} "
@@ -286,30 +429,59 @@ class _Walk:
             try:
                 norm, readable = self._source(cls, klass=True)
             except StrategySourceError as e:
-                raise UnstableCaptureError(_capture_msg(
-                    owner, name, "class", cls, f"the source of class {cls.__qualname__} cannot be read "
-                    f"({e}).")) from e
+                if issubclass(cls, tuple) and hasattr(cls, "_fields"):  # collections.namedtuple("T", "a b")
+                    try:
+                        defaults = canonical_value(dict(getattr(cls, "_field_defaults", {})), "defaults")
+                    except UnstableParamError:
+                        defaults = "?"
+                    norm = "namedtuple:" + json.dumps([list(cls._fields), defaults])
+                    readable = f"# namedtuple {cls.__qualname__}{tuple(cls._fields)}"
+                else:
+                        raise UnstableCaptureError(_capture_msg(
+                        owner, name, "class", cls, f"the source of class {cls.__qualname__} cannot be read "
+                        f"({e}).")) from e
             if self._record:
                 self.sources.append((cls.__qualname__, readable))
             members: dict[str, str] = {}
+            attrs: dict[str, str] = {}
             was = self._record
             self._record = False  # the class source above already shows its methods
             try:
                 for mname, m in sorted(vars(cls).items()):
-                    for f in _member_functions(m):
+                    fs = _member_functions(m)
+                    for f in fs:
                         members[mname + "/" + f.__name__] = self.function_ref(f, depth + 1, cls.__qualname__, mname)
+                    if not fs:
+                        self._class_attr(cls, mname, m, attrs)
                 bases = [self.value(owner, name, b, "base class", depth + 1) for b in cls.__bases__
                          if b is not object]
             finally:
                 self._record = was
-            body = json.dumps({"src": norm, "members": members, "bases": bases}, sort_keys=True, separators=(",", ":"))
+            body = json.dumps({"src": norm, "members": members, "attrs": attrs, "bases": bases}, sort_keys=True, separators=(",", ":"))
             ref = json.dumps({"$class": hashlib.sha256(body.encode()).hexdigest()})
         finally:
             self.stack.pop()
         self.memo[key] = ref
         return ref
 
-    def digest(self, fn: types.FunctionType, depth: int, root: bool = False) -> str:
+    def _class_attr(self, cls: type, name: str, m, attrs: dict) -> None:
+        """A class-level value: simple constants and arrays are part of the class's hash, other
+        public attributes are reported as uncaptured."""
+        if isinstance(m, (staticmethod, classmethod, property, cls)):
+            return  # functions handled above; enum members are defined by the class text
+        dunder = name.startswith("__") and name.endswith("__")
+        if isinstance(m, (np.ndarray, pd.DataFrame, pd.Series, pd.Index)):
+            try:
+                attrs[name] = data_id(m)
+            except IdentityError:
+                self.uncaptured.add(f"{cls.__qualname__}.{name}")
+        elif _is_simple_constant(m):
+            if not (dunder and name in _GENERATED_ATTRS):
+                attrs[name] = canonical_value(m, name)
+        elif not name.startswith("_"):
+            self.uncaptured.add(f"{cls.__qualname__}.{name}")
+
+    def digest(self, fn: types.FunctionType, depth: int, root: bool = False, library: bool = False) -> str:
         key = id(fn)
         if key in self.memo:
             return self.memo[key]
@@ -317,24 +489,30 @@ class _Walk:
             return "cycle"  # recursion: the function is already being hashed
         self.stack.append(key)
         try:
-            d = self._digest(fn, depth, root)
+            d = self._digest(fn, depth, root, library)
         finally:
             self.stack.pop()
         self.memo[key] = d
         return d
 
-    def _digest(self, fn: types.FunctionType, depth: int, root: bool) -> str:
-        norm, readable = self._source(fn)
-        if self._record:
-            self.sources.append((getattr(fn, "__qualname__", "?"), readable))
+    def _digest(self, fn: types.FunctionType, depth: int, root: bool, library: bool = False) -> str:
+        if library:  # a library wrapper: its code by name, only what it captures is hashed
+            norm = "lib:" + _qualname(fn)
+        else:
+            norm, readable = self._source(fn)
+            if self._record:
+                self.sources.append((getattr(fn, "__qualname__", "?"), readable))
         code = fn.__code__
         qn = getattr(fn, "__qualname__", "?")
         caps: dict[str, dict[str, str]] = {"closure": {}, "defaults": {}, "globals": {}}
 
         def ignored(name: str) -> bool:
-            if root and name in self.ignore:  # ignore_captures covers the strategy's own captures only
-                self.matched.add(name)
-                return True
+            # ignore_captures: a bare name covers the strategy's own captures; "function.name" also
+            # reaches a helper's (or a decorator layer's) variable, e.g. "memoized.cache"
+            for spec in ((name,) if root else ()) + (f"{qn}.{name}",):
+                if spec in self.ignore:
+                    self.matched.add(spec)
+                    return True
             return False
 
         def put(group: str, name: str, v, where: str):
@@ -343,6 +521,7 @@ class _Walk:
             s = self.value(qn, name, v, where, depth)
             if s is not None:
                 caps[group][name] = s
+                self.digests[f"{qn}.{group}.{name}"] = hashlib.sha256(s.encode()).hexdigest()[:16]
             elif group == "globals":
                 self.uncaptured.add(name)
 
@@ -363,20 +542,36 @@ class _Walk:
             put("defaults", name, v, "keyword default")
 
         local = set(code.co_varnames) | set(code.co_freevars)
-        for name in sorted(_global_names(code) - local):
+        for name in sorted(set() if library else _global_names(code) - local):
             if name in fn.__globals__:
                 put("globals", name, fn.__globals__[name], "global")
         body = json.dumps({"src": norm, **caps}, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(body.encode()).hexdigest()
 
 
+def _is_generated(f) -> bool:
+    """True when the function under any wrapper was made by ``exec``/``eval`` (dataclass,
+    namedtuple) or lives in a library (``dataclasses._replace`` appears as ``__replace__`` on 3.13
+    only): none of it is the user's logic, and it must not make ids differ between Pythons."""
+    inner = _layers(f)[-1]
+    return isinstance(inner, types.FunctionType) and (
+        inner.__code__.co_filename.startswith("<") or _is_library(inner))
+
+
+_GENERATED_ATTRS = frozenset({"__module__", "__qualname__", "__doc__", "__firstlineno__", "__static_attributes__",
+                              "__match_args__", "__slots__", "__hash__", "__orig_bases__"})
+_GENERATED_FUNCS = frozenset({"__annotate__", "__annotate_func__", "__conditional_annotations__"})
+
+
 def _member_functions(m) -> list[types.FunctionType]:
-    """The plain functions behind a class attribute (methods, static/class methods, properties)."""
+    """The plain functions behind a class attribute (methods, static/class methods, properties).
+    Functions generated by ``dataclass`` / ``namedtuple`` / ``NamedTuple`` (their code lives in
+    ``<string>``) and Python 3.14's ``__annotate__`` have no source: the class text covers them."""
     if isinstance(m, (staticmethod, classmethod)):
         m = m.__func__
-    if isinstance(m, property):
-        return [f for f in (m.fget, m.fset, m.fdel) if isinstance(f, types.FunctionType)]
-    return [m] if isinstance(m, types.FunctionType) else []
+    fs = [f for f in (m.fget, m.fset, m.fdel) if isinstance(f, types.FunctionType)] if isinstance(m, property) \
+        else [m] if isinstance(m, types.FunctionType) else []
+    return [f for f in fs if f.__name__ not in _GENERATED_FUNCS and not _is_generated(f)]
 
 
 def _is_simple_constant(v) -> bool:
@@ -395,7 +590,8 @@ def _capture_msg(fn_name: str, name: str, where: str, v, detail: str) -> str:
             "Fix it by (a) passing the value as a param in the grid instead of capturing it, "
             "(b) building it inside the strategy, (c) capturing plain data (numbers, strings, "
             "tuples, arrays, DataFrames) or (d) if it cannot change the strategy's output "
-            f"(a logger, a lock), exclude it with @study.strategy(ignore_captures=[{name!r}]).")
+            f"(a logger, a lock), exclude it with @study.strategy(ignore_captures=[{name!r}]); for a "
+            f"variable of a helper function, name the function: ignore_captures=['{fn_name}.{name}'].")
 
 
 def _global_names(code: types.CodeType) -> set[str]:
@@ -452,7 +648,9 @@ def strategy_identity(fn: Callable, depends_on: Iterable[Callable] | None = None
             "strategy function's own captures, not those of helpers it calls.")
     digest = hashlib.sha256(("honestsweep-code-c1\0" + "\0".join(parts)).encode()).hexdigest()
     src = "\n\n".join(f"# {qn}\n{s}" if i else s for i, (qn, s) in enumerate(walk.sources))
-    return StrategyIdentity(tag(digest, CODE_ID_HEX), src, tuple(sorted(walk.uncaptured - ignore)))
+    depends_modules = {getattr(x, "__module__", None) for x in (depends_on or ())}
+    uncaptured = {n for n in walk.uncaptured if walk.module_names.get(n) not in depends_modules - {None}}
+    return StrategyIdentity(tag(digest, CODE_ID_HEX), src, tuple(sorted(uncaptured)), dict(walk.digests))
 
 
 def code_id(fn: Callable, depends_on: Iterable[Callable] | None = None,

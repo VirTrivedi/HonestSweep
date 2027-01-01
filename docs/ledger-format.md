@@ -104,8 +104,8 @@ failed configuration.
 | `trial_id` | INTEGER | Primary key, `AUTOINCREMENT`. Strictly increasing, never reused, not even after `reset()`. Row order is insertion order, which for a parallel sweep is completion order. |
 | `study` | TEXT | Study name, repeated on every row. |
 | `params` | TEXT | The configuration as canonical JSON (scheme p1, see [hash scheme v1](#hash-scheme-v1)): keys sorted, no spaces, for example `{"hold":5,"lookback":20}`. Numpy scalars are stored as plain numbers, tuples as arrays, and sets, paths, enums, dates and dataclasses as tagged objects such as `{"$set":[1,2]}`. A value with no stable form is refused before the trial runs; nothing is stored as a `repr`. |
-| `code_hash` | TEXT | `v1-` plus 32 hex characters: a SHA-256 of the normalized strategy source (comments, docstrings, whitespace, the function name and decorators are ignored), its closure values and default arguments, the helper functions it calls and the simple module-level constants it reads, plus any `depends_on` functions. Scheme c1. |
-| `data_hash` | TEXT | `v1-` plus 32 hex characters: a SHA-256 of canonical bytes of the data's values, index and column names (scheme d1). `v1-none` if the study had no data. |
+| `code_hash` | TEXT | `v1-` plus 32 hex characters: a SHA-256 of the normalized strategy source (comments, docstrings, whitespace and the function's own name are ignored; the code and captured values of every decorator layer are hashed), its closure values and default arguments, the helper functions and project classes it uses, the simple module-level constants and arrays it reads, plus any `depends_on` functions. Scheme c1. |
+| `data_hash` | TEXT | `v1-` plus 32 hex characters: a SHA-256 of canonical bytes of the data's values, index and column names, the columns' own name, a date index's frequency and a categorical's `ordered` flag (scheme d1). `v1-none` if the study had no data. |
 | `cache_key` | TEXT | `v1-` plus the full 64-character SHA-256 of the scheme, `code_hash`, `data_hash` and `params` (67 characters in all). Names the Parquet file. Indexed by `ix_cache`. |
 | `status` | TEXT | `ok` or `failed`. A trial whose returns have zero or undefined volatility is recorded as `failed` with `error = 'zero or undefined volatility'`, and no Parquet file is written. |
 | `error` | TEXT | For `failed` rows, the exception type, message and the last part of the traceback (up to about 500 characters of it). `NULL` for `ok` rows. |
@@ -275,7 +275,13 @@ locally). Both corpora live in `tests/identity`.
 Limits that remain: a strategy whose source cannot be read cannot be hashed
 (`StrategySourceError`); a multi-line lambda is formatting-sensitive; library versions are not
 part of the code hash; data changed in place after the `Study` was built is not seen; a data
-window does not add trials (a diagnostic says so).
+window does not add trials (a diagnostic says so); the source of each function is read once per
+process and a mismatch with the running code is refused; state a strategy mutates while it runs
+(a memoize cache) raises `UnstableCaptureError` at the end of the run unless excluded with
+`ignore_captures`; globals that are lists, dicts, sets, objects or partials, class attributes that
+are not constants, module attributes, `os.environ`, files and random state are not hashed (the
+first kinds are reported by the `identity.uncaptured_global` diagnostic); a date index's frequency
+is in `data_hash`, so a CSV round trip that drops it changes the hash.
 
 `Study.reset(confirm=True)` also clears `code_versions`, so the strategy source does not outlive the
 history.

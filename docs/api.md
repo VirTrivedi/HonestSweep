@@ -24,7 +24,7 @@ computes its code hash at once. The hash covers the normalized source, closure v
 arguments, the functions the strategy calls (recursively) and the simple module-level constants it
 reads. `depends_on` is a list of extra functions, for ones reached dynamically (a registry,
 `getattr`). `ignore_captures` is a list of the strategy's own closure, default or global names left out of
-the hash (a logger, a lock); a name that matches none is an `IdentityError`. Decorator layers
+the hash (a logger, a lock); a name that matches none is an `IdentityError`; `"function.name"` reaches a helper's or decorator's variable. Decorator layers
 (`functools.wraps` wrappers) and project classes are hashed too; see
 [concepts](concepts.md#decorators-classes-and-module-level-values). Raises `StrategySourceError` if the source cannot be read and `UnstableCaptureError` if a
 captured value has no stable hash (see [`honestsweep.identity`](#honestsweepidentity)). Returns

@@ -1,5 +1,5 @@
-# ruff: noqa: B006, F821, F841, RUF013, PLR0133, UP037, UP028, TRY203, RUF100, E731, E501
-"""The code-hash corpus: 74 functions on 3.13 (the original 65 plus wrapper, class and global cases) covering the constructs that made ``ast.dump`` and bytecode
+# ruff: noqa: B006, F821, F841, RUF013, PLR0133, UP037, UP028, TRY203, RUF100, E731, E501, RUF012
+"""The code-hash corpus: 81 functions on 3.13 (the original 65 plus wrapper, class and global cases) covering the constructs that made ``ast.dump`` and bytecode
 differ across Python versions (moved from benchmarks/code_hash_cross_python.py).
 
 Editing ANY function below, including whitespace, changes its pinned digest in
@@ -7,9 +7,13 @@ tests/identity/pins.py. The corpus is pinned, not regenerated, on purpose.
 """
 from __future__ import annotations
 
+import collections
+import dataclasses
+import enum
 import os
 import tempfile
 from functools import cache, wraps
+from typing import NamedTuple, TypedDict
 
 import numpy as np
 
@@ -420,6 +424,94 @@ class Scaler:
         return x * self.k
 
 
+@dataclasses.dataclass
+class PlainCfg:
+    n: int = 3
+    label: str = "a"
+
+    def scaled(self, x):
+        return x * self.n
+
+
+@dataclasses.dataclass(frozen=True, order=True)
+class FrozenCfg:
+    n: int = 3
+
+
+class NTuple(NamedTuple):
+    a: int = 1
+    b: float = 2.0
+
+    def total(self):
+        return self.a + self.b
+
+
+FactoryTuple = collections.namedtuple("FactoryTuple", "a b", defaults=(1,))
+
+
+class Mode(enum.Enum):
+    FAST = 1
+    SLOW = 2
+
+
+class Typed(TypedDict):
+    k: int
+
+
+class AnnotatedClass:
+    """Annotated class attributes: Python 3.14 stores them in a generated ``__annotate__``."""
+
+    window: int = 20
+    label: str = "x"
+    weights: list[float] = []
+
+    def go(self, x: int) -> int:
+        return x + self.window
+
+
+def uses_dataclass(df, n=3):
+    return PlainCfg(n).scaled(df)
+
+
+def uses_frozen_dataclass(df, n=3):
+    return FrozenCfg(n) < FrozenCfg(n + 1)
+
+
+def uses_namedtuple_class(df, n=3):
+    return NTuple(n).total()
+
+
+def uses_namedtuple_factory(df, n=3):
+    return FactoryTuple(n)
+
+
+def uses_enum_and_typeddict(df, n=3):
+    t: Typed = {"k": n}
+    return Mode.FAST.value + t["k"]
+
+
+def uses_annotated_class(df, n=3):
+    return AnnotatedClass().go(n)
+
+
+class Twice:
+    k = 1
+
+    def go(self, x):
+        return x + self.k
+
+
+class Twice:  # noqa: F811  (redefined on purpose: Python 3.11/3.12 getsource would pick the first)
+    k = 2
+
+    def go(self, x):
+        return x * self.k
+
+
+def uses_redefined_class(df, n=3):
+    return Twice().go(n)
+
+
 def uses_project_class(df, n=3):
     return Scaler().apply(n)
 
@@ -454,7 +546,8 @@ CORPUS_FUNCS = [
     chained_compare_in, class_in_body_dataclass_like, plain_dedent_nested, long_signature,
     global_and_builtin, await_free_comprehension_in_default,
     nested_swap_a, nested_swap_b, shadows_globals, global_in_nested, calls_cached_helper,
-    uses_project_class, uses_global_array,
+    uses_project_class, uses_global_array, uses_dataclass, uses_frozen_dataclass, uses_namedtuple_class,
+    uses_namedtuple_factory, uses_enum_and_typeddict, uses_annotated_class, uses_redefined_class,
 ]
 
 

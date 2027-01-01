@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 import honestsweep as hs
-from honestsweep.errors import IdentityError, UnstableCaptureError
+from honestsweep.errors import IdentityError, StrategySourceError, UnstableCaptureError
 from honestsweep.identity import canonical_params, code_id, data_id, strategy_identity
 from tests.helpers.subprocess import run_py
 
@@ -220,7 +220,8 @@ def test_editing_the_file_after_first_hash_does_not_change_the_id(tmp_path):
     import linecache
     linecache.checkcache(str(tmp_path / "frozen1.py"))
     assert strategy_identity(mod.strat, source_cache=cache).code_id == first.code_id  # old code still runs
-    assert strategy_identity(mod.strat).code_id != first.code_id  # an uncached read sees the edit
+    with pytest.raises(StrategySourceError, match="not the code that is running"):
+        strategy_identity(mod.strat)  # a fresh read of the edited file is refused, never stored
     mod.SCALE = 2  # captured values are re-read
     assert strategy_identity(mod.strat, source_cache=cache).code_id != first.code_id
 
