@@ -287,7 +287,7 @@ def test_nested_function_names_and_decorators_are_logic():
             return x
         return a(d)
 
-    assert code_id(deco1) != code_id(deco2)  # noqa: B015
+    assert code_id(deco1) != code_id(deco2)
 
 
 def staticmethod_like(f):
@@ -308,7 +308,7 @@ def test_global_used_only_inside_a_nested_function_or_lambda_is_captured(monkeyp
     def f(d):
         def inner():
             return NESTED_CONST  # noqa: F821
-        g = lambda: NESTED_LAMBDA  # noqa: E731, F821
+        g = lambda: NESTED_LAMBDA  # noqa: F821
         return inner() + g() + d
 
     monkeypatch.setitem(f.__globals__, "NESTED_CONST", 1)
@@ -358,7 +358,7 @@ def test_lru_cached_helper_is_hashed_by_source_not_name():
     import functools
 
     def mk(k):
-        @functools.lru_cache(maxsize=None)
+        @functools.cache
         def helper_fn(x):
             return x + k
         return helper_fn

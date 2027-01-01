@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from functools import lru_cache, wraps
+from functools import cache, wraps
 
 GLOBAL_THRESHOLD = 0.5
 LOOKBACK = 20
@@ -399,7 +399,7 @@ def global_in_nested(df, n=3):
     return inner()
 
 
-@lru_cache(maxsize=None)
+@cache
 def cached_helper(x):
     return x * 3
 

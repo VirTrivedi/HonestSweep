@@ -75,9 +75,9 @@ def test_scalars_lists_and_object_cells_of_dates_decimals_periods():
     assert data_id([1, 2, 3]) == data_id([1, 2, 3]) != data_id([1, 2, 4])
     assert data_id(1) != data_id(1.0)
     df = pd.DataFrame({"d": [datetime.date(2020, 1, 1), datetime.date(2020, 1, 2)],
-                       "x": [decimal.Decimal("1.5"), decimal.Decimal("2")]})
+                       "x": [decimal.Decimal("1.5"), decimal.Decimal(2)]})
     assert data_id(df) == data_id(df.copy())
-    assert data_id(df) != data_id(df.assign(x=[decimal.Decimal("1.5"), decimal.Decimal("3")]))
+    assert data_id(df) != data_id(df.assign(x=[decimal.Decimal("1.5"), decimal.Decimal(3)]))
     p = pd.Series([1.0, 2.0], index=pd.period_range("2020-01", periods=2, freq="M"))
     assert data_id(p) != data_id(p.set_axis(pd.period_range("2020-02", periods=2, freq="M")))
 
