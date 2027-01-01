@@ -237,10 +237,16 @@ explains why ([thresholds](interpreting.md#what-honest-returns)). Annualization 
 `res.report("report.html")` writes a single self-contained file (plotly.js is inlined, so it is
 several megabytes and needs no server). Sections: headline numbers and verdict; the search-aware
 curve; the distribution of trial Sharpes with the best and SR0 marked; CSCV logits and the
-in-sample versus out-of-sample scatter; the trial-correlation heatmap ordered by cluster; a
-parameter heatmap for two-parameter grids; the best configuration's equity curve; effective N versus N (with the method used);
-MinTRL versus the observed sample length (it says so when the sample is shorter); and a
-sortable table of all trials with code versions seen.
+in-sample versus out-of-sample scatter; a cluster-by-cluster correlation heatmap (the 60 largest
+clusters, with a note if more exist) plus a trial-level heatmap ordered by cluster; a parameter
+heatmap for two-parameter grids (skipped above 40,000 cells); the best configuration's equity
+curve; effective N versus N (with the method used); MinTRL versus the observed sample length (it
+says so when the sample is shorter); and a sortable table of all trials with code versions seen.
+
+The report stays usable at large N. The trial-level heatmap shows at most 300 trials (evenly spaced
+in cluster order, and it says so); the cluster heatmap covers all of them. The trial table is
+paginated, 200 rows per page, with only the first page in the markup; long cells are truncated at
+300 characters.
 
 If every trial failed, `honest()` still raises (the statistics are undefined) but `report()` writes
 a short page that says so, shows N (failed trials count) and lists the failures with their errors
