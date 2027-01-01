@@ -1,0 +1,379 @@
+{
+ "noise_s0": {
+  "autocorr_warning": false,
+  "best_autocorr_lag1": -0.004830774962132161,
+  "best_autocorr_vif": 1.0,
+  "best_params": {
+   "lag": 5,
+   "lookback": 3
+  },
+  "best_sharpe": 0.08271051644554513,
+  "best_sharpe_ann": 1.3129887439477825,
+  "diagnostics": [
+   {
+    "code": "dsr.below_threshold",
+    "details": {
+     "dsr": 0.48610244149599907,
+     "n": 60,
+     "threshold": 0.95
+    },
+    "message": "deflated Sharpe probability 0.49 < 0.95 at N=60",
+    "severity": "caution"
+   }
+  ],
+  "dsr_effective_n": 0.9377052748850021,
+  "dsr_raw_n": 0.48610244149599907,
+  "flags": [
+   "deflated Sharpe probability 0.49 < 0.95 at N=60"
+  ],
+  "mintrl_periods": 401.76340756520085,
+  "mintrl_years": 1.5942992363698447,
+  "n_data_windows": 1,
+  "n_trials_effective": 3.0,
+  "n_trials_effective_simple": 43.38191545436045,
+  "n_trials_external": 0,
+  "n_trials_multi_window": 0,
+  "n_trials_ok": 60,
+  "n_trials_raw": 60,
+  "pbo": 0.3154,
+  "psr": 0.9656691665903792,
+  "var_sharpe": 0.0012917442236412458,
+  "verdict": "best Sharpe 1.31 (annualized) after 60 trials; deflated Sharpe probability 0.49; probability of backtest overfitting 0.32: likely overfit"
+ },
+ "noise_s1": {
+  "autocorr_warning": false,
+  "best_autocorr_lag1": -0.04281063442579197,
+  "best_autocorr_vif": 1.0,
+  "best_params": {
+   "lag": 4,
+   "lookback": 15
+  },
+  "best_sharpe": 0.12118468142952776,
+  "best_sharpe_ann": 1.923747178638707,
+  "diagnostics": [
+   {
+    "code": "dsr.below_threshold",
+    "details": {
+     "dsr": 0.4762646634441967,
+     "n": 60,
+     "threshold": 0.95
+    },
+    "message": "deflated Sharpe probability 0.48 < 0.95 at N=60",
+    "severity": "caution"
+   },
+   {
+    "code": "dsr.effective_diagnostic",
+    "details": {
+     "dsr_effective_n": 0.9839405117981943
+    },
+    "message": "effective-N deflated Sharpe probability 0.98 is a diagnostic only (it can pass pure noise); the verdict uses the raw-N figure",
+    "severity": "info"
+   }
+  ],
+  "dsr_effective_n": 0.9839405117981943,
+  "dsr_raw_n": 0.4762646634441967,
+  "flags": [
+   "deflated Sharpe probability 0.48 < 0.95 at N=60",
+   "effective-N deflated Sharpe probability 0.98 is a diagnostic only (it can pass pure noise); the verdict uses the raw-N figure"
+  ],
+  "mintrl_periods": 185.93973816976577,
+  "mintrl_years": 0.7378561038482769,
+  "n_data_windows": 1,
+  "n_trials_effective": 2.0,
+  "n_trials_effective_simple": 39.31606744630565,
+  "n_trials_external": 0,
+  "n_trials_multi_window": 0,
+  "n_trials_ok": 60,
+  "n_trials_raw": 60,
+  "pbo": 0.1812,
+  "psr": 0.9959744578896865,
+  "var_sharpe": 0.0027911404936998754,
+  "verdict": "best Sharpe 1.92 (annualized) after 60 trials; deflated Sharpe probability 0.48; probability of backtest overfitting 0.18: likely overfit"
+ },
+ "noise_s2_external": {
+  "autocorr_warning": false,
+  "best_autocorr_lag1": -0.03693591974235171,
+  "best_autocorr_vif": 1.0,
+  "best_params": {
+   "lag": 5,
+   "lookback": 3
+  },
+  "best_sharpe": 0.035798598829274095,
+  "best_sharpe_ann": 0.5682851387209635,
+  "diagnostics": [
+   {
+    "code": "dsr.below_threshold",
+    "details": {
+     "dsr": 0.16497954780494922,
+     "n": 85,
+     "threshold": 0.95
+    },
+    "message": "deflated Sharpe probability 0.16 < 0.95 at N=85",
+    "severity": "caution"
+   },
+   {
+    "code": "pbo.high",
+    "details": {
+     "pbo": 0.7722,
+     "threshold": 0.5
+    },
+    "message": "probability of backtest overfitting 0.77 > 0.5",
+    "severity": "caution"
+   },
+   {
+    "code": "n.external",
+    "details": {
+     "n": 25
+    },
+    "message": "25 external trials count toward raw N only; effective N is estimated from locally recorded trials",
+    "severity": "info"
+   }
+  ],
+  "dsr_effective_n": 0.7121938332062752,
+  "dsr_raw_n": 0.16497954780494922,
+  "flags": [
+   "deflated Sharpe probability 0.16 < 0.95 at N=85",
+   "probability of backtest overfitting 0.77 > 0.5",
+   "25 external trials count toward raw N only; effective N is estimated from locally recorded trials"
+  ],
+  "mintrl_periods": 2110.8501500908005,
+  "mintrl_years": 8.376389484487303,
+  "n_data_windows": 1,
+  "n_trials_effective": 2.0,
+  "n_trials_effective_simple": 44.68158004696523,
+  "n_trials_external": 25,
+  "n_trials_multi_window": 0,
+  "n_trials_ok": 60,
+  "n_trials_raw": 85,
+  "pbo": 0.7722,
+  "psr": 0.7862541967780732,
+  "var_sharpe": 0.0010400423183382166,
+  "verdict": "best Sharpe 0.57 (annualized) after 85 trials (25 run externally); deflated Sharpe probability 0.16; probability of backtest overfitting 0.77: likely overfit"
+ },
+ "short_series": {
+  "autocorr_warning": false,
+  "best_autocorr_lag1": -0.03647332641151368,
+  "best_autocorr_vif": 1.2620269880835056,
+  "best_params": {
+   "lag": 1,
+   "lookback": 3
+  },
+  "best_sharpe": -0.013713975903397964,
+  "best_sharpe_ann": -0.21770261835794022,
+  "diagnostics": [
+   {
+    "code": "dsr.below_threshold",
+    "details": {
+     "dsr": 0.331913834386638,
+     "n": 4,
+     "threshold": 0.95
+    },
+    "message": "deflated Sharpe probability 0.33 < 0.95 at N=4",
+    "severity": "caution"
+   },
+   {
+    "code": "pbo.high",
+    "details": {
+     "pbo": 1.0,
+     "threshold": 0.5
+    },
+    "message": "probability of backtest overfitting 1.00 > 0.5",
+    "severity": "caution"
+   },
+   {
+    "code": "n.few_trials",
+    "details": {
+     "n_ok": 4
+    },
+    "message": "few trials: statistics are rough",
+    "severity": "caution"
+   }
+  ],
+  "dsr_effective_n": 0.39418158503802975,
+  "dsr_raw_n": 0.331913834386638,
+  "flags": [
+   "deflated Sharpe probability 0.33 < 0.95 at N=4",
+   "probability of backtest overfitting 1.00 > 0.5",
+   "few trials: statistics are rough"
+  ],
+  "mintrl_periods": Infinity,
+  "mintrl_years": Infinity,
+  "n_data_windows": 1,
+  "n_trials_effective": 2.0,
+  "n_trials_effective_simple": 3.2677482377971243,
+  "n_trials_external": 0,
+  "n_trials_multi_window": 0,
+  "n_trials_ok": 4,
+  "n_trials_raw": 4,
+  "pbo": 1.0,
+  "psr": 0.45950528124414564,
+  "var_sharpe": 0.0018217603856497267,
+  "verdict": "best Sharpe -0.22 (annualized) after 4 trials; deflated Sharpe probability 0.33; probability of backtest overfitting 1.00: likely overfit"
+ },
+ "signal_s0": {
+  "autocorr_warning": false,
+  "best_autocorr_lag1": 0.08077638758815908,
+  "best_autocorr_vif": 1.0938993307915634,
+  "best_params": {
+   "lag": 1,
+   "lookback": 2
+  },
+  "best_sharpe": 0.21509676930621094,
+  "best_sharpe_ann": 3.4145553563859923,
+  "diagnostics": [],
+  "dsr_effective_n": 0.99991882129529,
+  "dsr_raw_n": 0.9719365669416605,
+  "flags": [],
+  "mintrl_periods": 60.766278431570186,
+  "mintrl_years": 0.24113602552210392,
+  "n_data_windows": 1,
+  "n_trials_effective": 3.0,
+  "n_trials_effective_simple": 41.37184657217813,
+  "n_trials_external": 0,
+  "n_trials_multi_window": 0,
+  "n_trials_ok": 60,
+  "n_trials_raw": 60,
+  "pbo": 0.0522,
+  "psr": 0.999998923417881,
+  "var_sharpe": 0.002996893098713861,
+  "verdict": "best Sharpe 3.41 (annualized) after 60 trials; deflated Sharpe probability 0.97; probability of backtest overfitting 0.05: survives deflation"
+ },
+ "signal_s3_strong": {
+  "autocorr_warning": false,
+  "best_autocorr_lag1": 0.2446471908972041,
+  "best_autocorr_vif": 1.0999628418680087,
+  "best_params": {
+   "lag": 1,
+   "lookback": 2
+  },
+  "best_sharpe": 0.5613543003943675,
+  "best_sharpe_ann": 8.911223257440863,
+  "diagnostics": [],
+  "dsr_effective_n": 1.0,
+  "dsr_raw_n": 0.9999961515566951,
+  "flags": [],
+  "mintrl_periods": 12.09652800253773,
+  "mintrl_years": 0.048002095248165594,
+  "n_data_windows": 1,
+  "n_trials_effective": 2.0,
+  "n_trials_effective_simple": 38.107544304869975,
+  "n_trials_external": 0,
+  "n_trials_multi_window": 0,
+  "n_trials_ok": 60,
+  "n_trials_raw": 60,
+  "pbo": 0.0,
+  "psr": 1.0,
+  "var_sharpe": 0.020159687294680387,
+  "verdict": "best Sharpe 8.91 (annualized) after 60 trials; deflated Sharpe probability 1.00; probability of backtest overfitting 0.00: survives deflation"
+ },
+ "small_grid": {
+  "autocorr_warning": false,
+  "best_autocorr_lag1": 0.00018627036066208274,
+  "best_autocorr_vif": 1.2809716978828156,
+  "best_params": {
+   "lag": 2,
+   "lookback": 10
+  },
+  "best_sharpe": 0.08816605859144958,
+  "best_sharpe_ann": 1.3995927906583514,
+  "diagnostics": [
+   {
+    "code": "dsr.below_threshold",
+    "details": {
+     "dsr": 0.8954326595412108,
+     "n": 4,
+     "threshold": 0.95
+    },
+    "message": "deflated Sharpe probability 0.90 < 0.95 at N=4",
+    "severity": "caution"
+   },
+   {
+    "code": "n.few_trials",
+    "details": {
+     "n_ok": 4
+    },
+    "message": "few trials: statistics are rough",
+    "severity": "caution"
+   }
+  ],
+  "dsr_effective_n": 0.9417166515851944,
+  "dsr_raw_n": 0.8954326595412108,
+  "flags": [
+   "deflated Sharpe probability 0.90 < 0.95 at N=4",
+   "few trials: statistics are rough"
+  ],
+  "mintrl_periods": 352.5465792536071,
+  "mintrl_years": 1.3989943621174885,
+  "n_data_windows": 1,
+  "n_trials_effective": 2.0,
+  "n_trials_effective_simple": 2.6164963406226933,
+  "n_trials_external": 0,
+  "n_trials_multi_window": 0,
+  "n_trials_ok": 4,
+  "n_trials_raw": 4,
+  "pbo": 0.3426,
+  "psr": 0.9735647698838398,
+  "var_sharpe": 0.0008664117551161936,
+  "verdict": "best Sharpe 1.40 (annualized) after 4 trials; deflated Sharpe probability 0.90; probability of backtest overfitting 0.34: likely overfit"
+ },
+ "tiny_grid": {
+  "autocorr_warning": false,
+  "best_autocorr_lag1": 0.013077780750582526,
+  "best_autocorr_vif": 1.0928695663375294,
+  "best_params": {
+   "lag": 1,
+   "lookback": 10
+  },
+  "best_sharpe": 0.03191485967520326,
+  "best_sharpe_ann": 0.5066326909686687,
+  "diagnostics": [
+   {
+    "code": "dsr.below_threshold",
+    "details": {
+     "dsr": 0.6653690234643103,
+     "n": 2,
+     "threshold": 0.95
+    },
+    "message": "deflated Sharpe probability 0.67 < 0.95 at N=2",
+    "severity": "caution"
+   },
+   {
+    "code": "pbo.high",
+    "details": {
+     "pbo": 0.853,
+     "threshold": 0.5
+    },
+    "message": "probability of backtest overfitting 0.85 > 0.5",
+    "severity": "caution"
+   },
+   {
+    "code": "n.few_trials",
+    "details": {
+     "n_ok": 2
+    },
+    "message": "few trials: statistics are rough",
+    "severity": "caution"
+   }
+  ],
+  "dsr_effective_n": null,
+  "dsr_raw_n": 0.6653690234643103,
+  "flags": [
+   "deflated Sharpe probability 0.67 < 0.95 at N=2",
+   "probability of backtest overfitting 0.85 > 0.5",
+   "few trials: statistics are rough"
+  ],
+  "mintrl_periods": 2655.6386051175973,
+  "mintrl_years": 10.538248433006338,
+  "n_data_windows": 1,
+  "n_trials_effective": null,
+  "n_trials_effective_simple": null,
+  "n_trials_external": 0,
+  "n_trials_multi_window": 0,
+  "n_trials_ok": 2,
+  "n_trials_raw": 2,
+  "pbo": 0.853,
+  "psr": 0.759668304986038,
+  "var_sharpe": 0.0005861953759076083,
+  "verdict": "best Sharpe 0.51 (annualized) after 2 trials; deflated Sharpe probability 0.67; probability of backtest overfitting 0.85: likely overfit"
+ }
+}
