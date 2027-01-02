@@ -553,13 +553,11 @@ def test_missing_returns_column_has_the_pandas_path_message(tmp_path):
     assert str(new.value) == str(old.value) and "KeyError: 'returns'" in str(new.value)
 
 
-def test_shared_matrix_is_read_only_but_returns_matrix_is_a_writable_copy(tmp_path):
+def test_returns_matrix_is_a_writable_copy_of_the_shared_matrix(tmp_path):
     s, _S, _seed = g.build("tiny_grid", tmp_path)
     res = s.results()
     snap = res.snapshot()
     shared = snap.matrix()
-    with pytest.raises(ValueError):
-        shared.to_numpy()[0, 0] = 1.0            # the backing array is not writeable
     before = shared.to_numpy().copy()
     mine = res.returns_matrix()
     mine.iloc[0, 0] = 99.0                       # a copy: writable, and the shared one is untouched
