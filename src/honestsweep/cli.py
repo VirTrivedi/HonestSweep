@@ -8,6 +8,7 @@ import math
 import os
 import sys
 from pathlib import Path
+from typing import Literal
 
 from ._version import __version__
 from .analysis import autocorr_diagnostic, data_window_stats
@@ -129,6 +130,16 @@ def _main(argv=None) -> int:
                     help="move the files to returns-pruned/<timestamp>/ (needs --orphans and/or --superseded)")
     pr.add_argument("--delete", action="store_true", help="with --apply: delete the files for good instead of moving them")
     pr.add_argument("--json", action="store_true", help="print the plan or result as JSON")
+    rb = sub.add_parser("robustness", help="how fast the best configuration's Sharpe falls away when its parameters "
+                        "move (a diagnostic, not part of show --json)")
+    rb.add_argument("study")
+    rb.add_argument("--json", action="store_true", help="print the robustness result as JSON")
+    rb.add_argument("--neighbourhood", choices=["axial", "full"], default="axial",
+                    help="axial: one parameter at a time (default); full: any subset of up to 3 parameters")
+    rb.add_argument("--include-adaptive", action="store_true", dest="include_adaptive",
+                    help="keep Optuna and proposed trials in the neighbourhood (adds robust.adaptive)")
+    rb.add_argument("--scale", action="append", default=[], metavar="NAME=linear|log",
+                    help="spacing of one parameter's axis; repeatable")
     rp = sub.add_parser("report", help="write the self-contained HTML report for a study"); rp.add_argument("study"); rp.add_argument("-o", "--output", default="report.html")
     a = ap.parse_args(argv)
     if a.cmd == "ls":
@@ -229,6 +240,47 @@ def _prune(a, s) -> int:
     return 0 if rep.ok else 1
 
 
+def _parse_scale(items: list[str]) -> dict[str, Literal["linear", "log"]]:
+    out: dict[str, Literal["linear", "log"]] = {}
+    for it in items:
+        name, sep, how = it.rpartition("=")
+        if not sep or not name or how not in ("linear", "log"):
+            raise UsageError(f"--scale {it!r}: expected NAME=linear or NAME=log")
+        out[name] = "log" if how == "log" else "linear"
+    return out
+
+
+def _robustness(a, s) -> int:
+    scale = _parse_scale(a.scale)
+    _ledger_ppy(s)
+    t = s.trials()
+    ok = t[t.status == "ok"]
+    if ok.empty:
+        print("no successful trials", file=sys.stderr); return 1
+    res = Results(s, _ledger_ppy(s), data_hash=ok.iloc[-1]["data_hash"])
+    r = res.robustness(neighbourhood=a.neighbourhood, include_adaptive=a.include_adaptive, scale=scale or None)
+    if a.json:
+        _write_bytes_stdout((_dumps(r.to_dict(), indent=2) + "\n").encode("utf-8"))
+        return 0
+    print(f"{a.study}: parameter robustness ({r.mode} mode; a diagnostic, not a test and not part of honest())")
+    if r.mode != "none":
+        def f(x):
+            return "n/a" if x is None else f"{x:.3g}"
+
+        print(f"best: {r.best_cache_key} annualized Sharpe {f(r.best_sharpe_ann)} (in-sample)")
+        print(f"plateau_score {f(r.plateau_score)}, median_retention {f(r.median_retention)}, "
+              f"worst_retention {f(r.worst_retention)}, neighbours {r.n_found} of {r.n_slots}")
+        for ax in r.axes:
+            if ax.kind != "ordered":
+                continue
+            for side, p in (("below", ax.lo), ("above", ax.hi)):
+                if p is not None:
+                    print(f"  {ax.name} {side}: value {p.value} Sharpe {f(p.sharpe_ann)} drop {f(p.drop)} z {f(p.z)}")
+    for d in r.diagnostics:
+        print(render_cli(d))
+    return 0
+
+
 def _command(a, s) -> int:
     if a.cmd == "prune":
         return _prune(a, s)
@@ -245,6 +297,8 @@ def _command(a, s) -> int:
             out.write_bytes(data)
             print(f"wrote {len(rows)} ledger rows to {out}", file=sys.stderr)
         return 0
+    if a.cmd == "robustness":
+        return _robustness(a, s)
     if a.cmd in ("report", "show"):
         try:
             _ledger_ppy(s)

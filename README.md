@@ -39,7 +39,7 @@ if __name__ == "__main__":                  # required in scripts on macOS/Windo
 Put `study.run(...)` under an `if __name__ == "__main__":` guard when you run a script; see
 [why](https://virtrivedi.github.io/HonestSweep/troubleshooting/). Notebooks do not need it.
 
-CLI: `honestsweep ls`, `honestsweep show <study>`, `honestsweep export <study>`, `honestsweep verify <study>`, `honestsweep report <study> -o report.html`.
+CLI: `honestsweep ls`, `honestsweep show <study>`, `honestsweep export <study>`, `honestsweep robustness <study>`, `honestsweep verify <study>`, `honestsweep report <study> -o report.html`.
 
 ![honestsweep report for momentum on a random walk: best Sharpe 1.47 fails deflation](docs/assets/report.png)
 

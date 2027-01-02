@@ -338,10 +338,16 @@ st.dsr(sr, T, 0.0, 3.0, n_trials=240, var_sharpe=0.0004)  # = psr(..., sr_benchm
 honestsweep ls
 honestsweep show <study> [--json]
 honestsweep export <study> [--format csv|json] [--out FILE]
+honestsweep robustness <study> [--json] [--neighbourhood axial|full] [--include-adaptive] [--scale NAME=linear|log]
 honestsweep verify <study> [--json]
 honestsweep prune <study> [--orphans] [--superseded] [--min-age 1h] [--apply] [--delete] [--json]
 honestsweep report <study> [-o report.html]
 ```
+
+`robustness` wraps `Results.robustness()` on the latest data hash with a successful trial and prints its text
+summary, or with `--json` the `Robustness.to_dict()` document (stable keys; not part of `show --json`). Exit 0 (mode
+`none` included), 1 if no trial succeeded, 2 for a bad `--scale`. The report carries the same result as its
+"Parameter robustness" section ([guide](guide.md#html-report)).
 
 `verify` wraps `Ledger.verify()` (`IntegrityReport`): exit 0 when clean, 1 when a returns file is
 missing, unreadable, the wrong length or fails its checksum; orphan and superseded files are listed

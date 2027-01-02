@@ -196,6 +196,10 @@ What it is, and what it is not:
 - **The two charts differ.** The report's parameter heatmap takes the maximum over the hidden parameters, which is an
   optimistic picture. `Robustness.surface(x, y)` is the slice through the best with the other parameters held at its
   values.
+- **The report section says the same.** "Parameter robustness" in the HTML report (and `honestsweep robustness`)
+  shows the numbers above, profile lines and a slice heatmap, and repeats these limits: not a test, no p-value,
+  biased by selection, neighbours not independent, thresholds are the `ROBUSTNESS_V1` conventions, and the absence
+  of `robust.spike` is not a certificate. It has no green or red colouring on purpose.
 - **Choosing options is a forking path.** `neighbourhood`, `include_adaptive` and `scale` are recorded on the result;
   trying several and keeping the flattering one is selection the library cannot count.
 
