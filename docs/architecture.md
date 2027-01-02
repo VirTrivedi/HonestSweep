@@ -43,6 +43,7 @@ repository root.
 | `src/honestsweep/analysis/evidence.py` | `Evidence` (frozen measured numbers and measurement diagnostics) and `compute_evidence`. No thresholds. |
 | `src/honestsweep/analysis/verdict.py` | `Policy`, `ThresholdPolicyV1` (the 0.95 and 0.5 thresholds, defined once), `Verdict` and `render_verdict` (the only verdict text). |
 | `src/honestsweep/analysis/honest.py` | `Honest`, the flat backward-compatible view of an `Evidence` and a `Verdict`. |
+| `src/honestsweep/analysis/origin.py` | `derive_origin`: whether each configuration came from the grid, Optuna or a recorded proposal, derived from the trials and proposals frames (0.5.0). Labels only; never changes a count. |
 | `src/honestsweep/backends/base.py` | The `Backend` protocol, `Capabilities`, `TrialOutcome` (index, returns, error, duration, `kind`) and `check_timeout`. |
 | `src/honestsweep/backends/worker.py` | `evaluate`: the per-trial function every backend shares. |
 | `src/honestsweep/backends/serial.py` | `SerialBackend` / `run_serial`: one trial after another in the calling process. |
