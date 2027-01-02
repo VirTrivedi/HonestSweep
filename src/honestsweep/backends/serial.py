@@ -17,6 +17,6 @@ class SerialBackend:
     name = "serial"
     capabilities = Capabilities(supports_timeout=False)
 
-    def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | None = 1,
+    def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | str | None = 1,
             timeout: float | None = None) -> Iterator[TrialOutcome]:
         return run_serial(fn, data, tasks)

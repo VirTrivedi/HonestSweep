@@ -134,6 +134,16 @@ res = study.run(grid, backend="ray", ray_address=None)  # needs honestsweep[ray]
 initializer, not once per task. `n_jobs=-1` uses all CPUs and `n_jobs=1` runs in-process.
 Workers only compute; the parent writes the ledger.
 
+A pool costs about 0.7 s to start and the parent writes every trial to the ledger either way, so
+a strategy that takes well under a millisecond per trial is usually faster with `n_jobs=1`. An
+integer `n_jobs` always means what it says; when a pooled run was probably slower than running
+in-process, honestsweep records the info diagnostic `run.pool_overhead` (in `study.run_diagnostics` and the
+ledger's event log; it never changes a number and is not part of `honest()`). `n_jobs="auto"` is the opt-in that decides for you: it runs the first 3 trials
+in-process (recorded like any other trial, so every one of them counts toward N), times them, and
+starts the pool for the rest only if the projected serial time is more than twice the pool start
+cost. It needs the local backend and no `timeout`. Because the rule compares against the whole
+pool start, it stays serial a little beyond the break-even point.
+
 !!! warning "Scripts need an `if __name__ == \"__main__\":` guard"
     With `n_jobs > 1`, put `study.run(...)` under the guard or the workers die. See
     [the guard](troubleshooting.md#missing-if-__name__-__main__-guard) for why and what the

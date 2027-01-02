@@ -25,7 +25,7 @@ def _task(fn: Callable, data, idx: int, params: dict) -> TrialOutcome:
 
 
 def run_ray(fn: Callable, data, tasks: list[Task], address: str | None = None,
-            n_jobs: int | None = -1) -> Iterator[TrialOutcome]:
+            n_jobs: int | str | None = -1) -> Iterator[TrialOutcome]:
     """Yield a ``TrialOutcome`` as each trial finishes. A worker lost mid-trial is ``infra``.
 
     `address` connects to an existing cluster; if Ray is already initialised in this process
@@ -87,6 +87,6 @@ class RayBackend:
     def __init__(self, address: str | None = None):
         self.address = address
 
-    def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | None = -1,
+    def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | str | None = -1,
             timeout: float | None = None) -> Iterator[TrialOutcome]:
         return run_ray(fn, data, tasks, address=self.address, n_jobs=n_jobs)
