@@ -208,6 +208,27 @@ What it is, and what it is not:
 
 The exact definitions are in [How the statistics work](statistics.md#parameter-robustness).
 
+## Reading a suggestion
+
+`res.suggest()` returns the configuration, among those that already ran, whose neighbourhood has the highest mean
+Sharpe (the centre of the good region), instead of the single best cell, with plain-sentence `reasons`. Read it as a
+selection, not as a result.
+
+- **It is in-sample and selected.** Its Sharpe comes from the same trials that chose it, out of the `selected_from_n` that
+  `honest()` counts. It has no PSR, DSR or survival flag of its own, and `sweep_verdict` is the sweep's verdict,
+  unchanged. Picking a different cell does not make the search any smaller.
+- **A sweep that does not survive still gets a pick**, with the `suggest.sweep_not_surviving` caution. After a
+  `likely_overfit` verdict the honest reading of "which parameters?" is that the search told us nothing reliable.
+- **It can differ from the best cell.** `is_argmax`, `retention_of_best`, `rank_by_sharpe` and `steps_from_best` say
+  how far and at what cost in own Sharpe.
+- **The test is new data.** Run the pick on a holdout in a fresh study; the same configuration rerun on the same ledger
+  is the same trial and does not raise N. To get a number for the pick on the data you have, take
+  `res.snapshot().returns(pick.cache_key)`, knowing what it is.
+- **Options are forking paths.** Trying several `min_coverage` or `max_sharpe_loss` values and keeping the flattering
+  pick is selection the library cannot count.
+
+The rule and a worked example are in [How the statistics work](statistics.md#suggest-a-selection-among-trials-already-run).
+
 ## Common misreadings
 
 **"DSR 0.95 means the strategy works."** No. A DSR at or above 0.95 means that, under the
@@ -248,6 +269,10 @@ null demo above.
 **"The plateau score is high, so the strategy is robust."** No. It measures one thing: whether the winner's neighbours
 in parameter space do about as well in the same sample. It says nothing about regime change, costs, look-ahead or the
 search you did not log, and a plateau of noise scores high.
+
+**"`suggest()` picked it, so it is the parameter set to use."** No. It is chosen from the same trials as its Sharpe,
+so that Sharpe is in-sample and selected, and the sweep's verdict is the only verdict there is. It is
+a different candidate to test on new data, not a tested one.
 
 **"No flags, so the research is clean."** The flags only test what the ledger knows. They do not
 detect lookahead, survivorship, costs, or selection done outside the study.

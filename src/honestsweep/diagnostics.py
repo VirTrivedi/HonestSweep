@@ -32,11 +32,15 @@ robust.thin              info    few neighbours were run, or they are not close 
 robust.adaptive          caution adaptively chosen trials were included in the neighbourhood
 robust.scope             info    other code versions exist; only the best's version was used
 robust.not_applicable    info    no parameter neighbourhood to measure, or the best Sharpe is not positive
+suggest.sweep_not_surviving caution the sweep the pick was selected from does not survive deflation
+suggest.is_edge          info    the pick sits at the first or last value of a parameter's axis
+suggest.low_coverage     info    few configurations had enough neighbours; the pick may be the best one itself
 run.pool_overhead        info    a pooled run was probably slower than n_jobs=1 for trials this cheap
 ======================== ======= =========================================================
 
 The ``robust.*`` codes belong to ``Results.robustness()`` only: they are never part of
-``Evidence.diagnostics``, ``Honest.diagnostics`` or ``Honest.flags``.
+``Evidence.diagnostics``, ``Honest.diagnostics`` or ``Honest.flags``. The same holds for the
+``suggest.*`` codes, which belong to ``Results.suggest()`` only.
 """
 from __future__ import annotations
 
@@ -71,6 +75,9 @@ __all__ = [
     "robust_spike",
     "robust_thin",
     "stats_undefined",
+    "suggest_is_edge",
+    "suggest_low_coverage",
+    "suggest_sweep_not_surviving",
     "uncaptured_globals",
 ]
 
@@ -95,6 +102,9 @@ CODES: dict[str, tuple[str, str | None]] = {
     "robust.adaptive": ("caution", None),
     "robust.scope": ("info", None),
     "robust.not_applicable": ("info", None),
+    "suggest.sweep_not_surviving": ("caution", None),
+    "suggest.is_edge": ("info", None),
+    "suggest.low_coverage": ("info", None),
     "run.pool_overhead": ("info", None),
 }
 
@@ -353,3 +363,26 @@ def robust_scope(n_other_versions: int, n_other_trials: int) -> Diagnostic | Non
 
 def robust_not_applicable(reason: str) -> Diagnostic:
     return _make("robust.not_applicable", f"no parameter robustness to report: {reason}", reason=reason)
+
+
+# -- Results.suggest() (never part of Honest) ---------------------------------------------------
+def suggest_sweep_not_surviving(status: str, n: int) -> Diagnostic:
+    return _make("suggest.sweep_not_surviving",
+                 f"the sweep this pick was selected from does not survive deflation (verdict status "
+                 f"'{status}', N = {n}): the search has told us nothing reliable, so the pick is a description "
+                 "of where the in-sample surface is highest and not a recommendation",
+                 verdict_status=status, selected_from_n=n)
+
+
+def suggest_is_edge(axes: Iterable[str]) -> Diagnostic:
+    axes = sorted(axes)
+    return _make("suggest.is_edge",
+                 f"the pick sits at the first or last value of {', '.join(repr(a) for a in axes)}: the "
+                 "better region may lie outside the values that were tried, so extend the grid before "
+                 "reading anything into it", axes=axes)
+
+
+def suggest_low_coverage(n_covered: int, reason: str) -> Diagnostic:
+    return _make("suggest.low_coverage",
+                 f"few configurations could be smoothed ({n_covered} had enough neighbours): {reason}",
+                 n_covered=n_covered, reason=reason)

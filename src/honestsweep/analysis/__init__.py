@@ -22,6 +22,7 @@ from .robustness import (
     compute_robustness,
 )
 from .snapshot import Snapshot, best_trial, data_window_stats, n_trials
+from .suggest import Suggestion, compute_suggestion
 from .verdict import (
     DEFAULT_POLICY,
     DSR_MIN,
@@ -47,6 +48,7 @@ __all__ = [
     "Robustness",
     "RobustnessThresholds",
     "Snapshot",
+    "Suggestion",
     "ThresholdPolicyV1",
     "Verdict",
     "VerdictStatus",
@@ -57,6 +59,7 @@ __all__ = [
     "build_honest",
     "compute_evidence",
     "compute_robustness",
+    "compute_suggestion",
     "data_window_stats",
     "freeze",
     "n_trials",
