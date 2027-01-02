@@ -48,6 +48,7 @@ repository root.
 | `src/honestsweep/backends/worker.py` | `evaluate`: the per-trial function every backend shares. |
 | `src/honestsweep/backends/serial.py` | `SerialBackend` / `run_serial`: one trial after another in the calling process. |
 | `src/honestsweep/backends/pool.py` | `run_pool` (a `ProcessPoolExecutor`) and `run_with_timeout` (killable `spawn`ed workers). |
+| `src/honestsweep/backends/shared.py` | `SharedData`: the opt-in `share_data` segment (`multiprocessing.shared_memory`); the parent creates and unlinks it, workers attach read-only without registering it with the resource tracker. |
 | `src/honestsweep/backends/local.py` | `LocalBackend` / `run_local`: picks serial, pool or timeout workers from `n_jobs` and `timeout`. |
 | `src/honestsweep/backends/njobs.py` | `resolve_n_jobs`: the one meaning of `n_jobs` for the local, Ray and Optuna paths. |
 | `src/honestsweep/backends/ray.py` | `RayBackend` / `run_ray`: optional Ray backend with the same yield contract. |
