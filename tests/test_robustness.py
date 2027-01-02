@@ -640,7 +640,10 @@ def test_memoised_on_the_snapshot_by_options_and_computed_once_across_threads(mo
 @pytest.fixture(scope="module")
 def studies(tmp_path_factory):
     root = tmp_path_factory.mktemp("rob")
-    return {name: g.build(name, root) for name in ("noise_s0", "signal_s0", "small_grid", "short_series", "tiny_grid")}
+    built = {name: g.build(name, root) for name in ("noise_s0", "signal_s0", "small_grid", "short_series", "tiny_grid")}
+    yield built
+    for study, *_ in built.values():
+        study.ledger.close()       # Windows cannot remove a folder with an open handle
 
 
 def test_results_robustness_on_a_real_sweep_reads_returns_for_z_only(studies):
