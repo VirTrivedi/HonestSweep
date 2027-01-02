@@ -295,6 +295,7 @@ class Study:
         (it re-reads the ledger when trials are added, and is dropped by ``reset()`` and ``close()``),
         so a second call with other arguments does not read the Parquet files again."""
         ppy = self._checked_ppy()
+        # code_hash and data_hash are redundant with the snapshot's ledger signature; kept as a defence
         key = (self.code_hash, self._data_hash, ppy)
         if self._honest_results is None or self._honest_results[0] != key:
             self._honest_results = (key, Results(self, ppy))

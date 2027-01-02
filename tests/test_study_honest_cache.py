@@ -229,9 +229,16 @@ def test_golden_scenarios_through_the_cached_study(tmp_path):
 
 
 def _ref_clustering_loop(D, seed):
-    """The loop as it was: default thread count, silhouette on the embedding every time."""
+    """The loop as it was (silhouette on the embedding every time), under one thread so that the
+    reference does not depend on the number of cores."""
     from sklearn.cluster import KMeans
     from sklearn.metrics import silhouette_score
+    from threadpoolctl import threadpool_limits
+    with threadpool_limits(limits=1, user_api="openmp"):
+        return _ref_loop(D, seed, KMeans, silhouette_score)
+
+
+def _ref_loop(D, seed, KMeans, silhouette_score):
     m = D.shape[0]
     best_k, best_s, best_lab = 1, -np.inf, np.zeros(m, dtype=int)
     scores = {}
@@ -339,28 +346,35 @@ def test_series_input_unchanged(make_data):
     assert en.effective_n_clustering(X, seed=0)[0] == en.effective_n_clustering(X.to_numpy(), seed=0)[0]
 
 
-def test_concurrent_clusterings_each_run_limited_and_leave_no_limit():
+def test_concurrent_clusterings_leave_no_limit_and_keep_their_labels():
     import threading
 
     import sklearn.cluster  # noqa: F401  (loads the OpenMP runtime)
     from threadpoolctl import threadpool_info
     before = [i["num_threads"] for i in threadpool_info()]
     assert before
+    X = _matrix(11)
+    want = {s: en.effective_n_clustering(X, seed=s) for s in (0, 1)}
+    got: dict = {}
     errs: list = []
 
     def go(seed):
         try:
-            en.effective_n_clustering(_matrix(11), seed=seed)  # runs to completion, limit applied and undone
-            after.append([i["num_threads"] for i in threadpool_info()])
+            got[seed] = en.effective_n_clustering(X, seed=seed)
         except Exception as e:  # noqa: BLE001  # pragma: no cover
             errs.append(e)
 
-    after: list = []
-    ts = [threading.Thread(target=go, args=(s,)) for s in (0, 1)]
-    [t.start() for t in ts]
-    [t.join() for t in ts]
-    assert not errs and after == [before, before]
-    assert [i["num_threads"] for i in threadpool_info()] == before
+    for _ in range(3):
+        ts = [threading.Thread(target=go, args=(s,)) for s in (0, 1)]
+        [t.start() for t in ts]
+        [t.join(timeout=120) for t in ts]
+        assert not any(t.is_alive() for t in ts)  # no deadlock
+        assert not errs
+        for s in (0, 1):
+            assert got[s][0] == want[s][0] and np.array_equal(got[s][1], want[s][1])
+        # checked after both finished: on a runtime with a process-wide count, a reading taken
+        # while the other call holds its limit would be 1
+        assert [i["num_threads"] for i in threadpool_info()] == before
 
 
 def test_an_unusable_threadpoolctl_only_skips_the_limit(monkeypatch):

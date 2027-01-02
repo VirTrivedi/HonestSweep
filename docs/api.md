@@ -200,6 +200,7 @@ protocol (no SQL, no file paths); `Study.ledger` is the open store. One implemen
 | `Ledger.load_returns(cache_key)` | the returns of a trial, checked against the SHA-256 and row count its row recorded (`LedgerCorruptError` if the file changed) |
 | `Ledger.verify()` | an `IntegrityReport` (`.ok`, `.checked`, `.problems`, `.orphans`): every trial's newest `ok` row against its returns file |
 | `Ledger.count_trials(external=False)`, `Ledger.count_rows()` | N (distinct `(code_hash, params)`, plus external trials if asked) and the number of rows |
+| `Ledger.has_ok_rows(code_hash, data_hash)` | whether any `ok` row exists for that code and data (an `EXISTS` query, no table load) |
 | `Ledger.add_code_version(code_hash, source)`, `Ledger.code_versions()` | record (once per `code_hash`) and list the normalized strategy source kept in the `code_versions` table |
 | `Ledger.reset()` | what `Study.reset(confirm=True)` calls: moves the study folder aside; returns the folder the old history was moved to (`<study>.reset-<timestamp>`) |
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import threading
 import warnings
 
 import numpy as np
@@ -153,6 +154,9 @@ def _assign_to_reps(cols: np.ndarray, reps: np.ndarray) -> np.ndarray:
     return out
 
 
+_limit_lock = threading.Lock()  # threadpoolctl saves and restores the limit: two overlapping contexts could restore out of order
+
+
 _PRECOMPUTE_MAX = 3000  # 3000^2 floats = 72 MB; below scikit-learn's single-chunk limit for the distance matrix
 
 
@@ -164,14 +168,20 @@ def _one_openmp_thread():
     dependency. The limit only changes how many threads do the work, never the result, so if
     threadpoolctl cannot be used (an old release that cannot read the BLAS of this build) the body
     simply runs unlimited."""
-    try:
-        from threadpoolctl import threadpool_limits
-        limit = threadpool_limits(limits=1, user_api="openmp")
-    except Exception:  # noqa: BLE001
-        yield
-        return
-    with limit:
-        yield
+    from threadpoolctl import threadpool_limits
+    # On runtimes where the OpenMP thread count is process-wide, overlapping save/restore pairs would
+    # leave the limit on for the rest of the process, so the limited region is serialised. The lock is
+    # released by the ``with`` on every exit, and nothing inside takes another lock.
+    with _limit_lock:
+        try:
+            limit = threadpool_limits(limits=1, user_api="openmp")
+        except Exception:  # noqa: BLE001
+            limit = None
+        if limit is None:
+            yield
+        else:
+            with limit:
+                yield
 
 
 def _prime_cpu_count() -> None:
