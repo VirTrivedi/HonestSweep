@@ -250,7 +250,7 @@ the ledger's `failure_kind` without reading the error text. A backend also decla
   number, not a bool).
 - **Ray.** `run_ray` imports Ray lazily (error message points at `honestsweep[ray]`), reuses an
   already-initialised Ray or starts and shuts down its own, `ray.put`s the data once, and keeps at
-  most `n_jobs` tasks in flight (`None` and `-1` mean no cap). A task that raises at the Ray level
+  most `n_jobs` tasks in flight; `None` and `-1` mean a cluster-sized window, `max(8, 4 x CPUs)` from `ray.cluster_resources()` (8 if that call fails), re-read every 200 completions (the same 4 per worker, minimum 8 rule as the local pool window), so a large sweep is not submitted all at once. A task that raises at the Ray level
   (a lost worker) is reported as a failed trial of kind `infra`. `timeout=` with Ray raises `ValueError`. It has not been run on a
   multi-node cluster (see the [FAQ](faq.md)).
 
