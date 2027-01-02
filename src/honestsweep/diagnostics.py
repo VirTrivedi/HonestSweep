@@ -27,6 +27,7 @@ identity.uncaptured_global caution the strategy reads globals that are not part 
 identity.capture_drift   warning the strategy changed something it captures while it ran
 store.network_fs         warning the study folder is on a network filesystem: one host only, no WAL
 run.pool_overhead        info    a pooled run was probably slower than n_jobs=1 for trials this cheap
+run.share_data_fallback  info    share_data=True was asked for but the data cannot be shared (pickled instead)
 ======================== ======= =========================================================
 """
 from __future__ import annotations
@@ -55,6 +56,7 @@ __all__ = [
     "render_cli",
     "render_warning",
     "reset_seen",
+    "share_data_fallback",
     "stats_undefined",
     "uncaptured_globals",
 ]
@@ -75,6 +77,7 @@ CODES: dict[str, tuple[str, str | None]] = {
     "identity.capture_drift": ("warning", None),
     "store.network_fs": ("warning", "see docs/ledger-format.md, 'Network filesystems'"),
     "run.pool_overhead": ("info", None),
+    "run.share_data_fallback": ("info", None),
 }
 
 _SEEN: set = set()  # process-wide dedupe for warnings about things that do not change within a run
@@ -198,6 +201,13 @@ def pool_overhead(n_jobs: int, median_s: float, wall_s: float, serial_s: float, 
                  "pass n_jobs=1, or n_jobs='auto' to let honestsweep decide",
                  n_jobs=n_jobs, median_trial_s=median_s, wall_s=wall_s, serial_estimate_s=serial_s,
                  n_trials=n_trials)
+
+
+def share_data_fallback(reason: str) -> Diagnostic:
+    """Info: ``share_data=True`` could not share this data, so the workers got pickled copies (as without it)."""
+    return _make("run.share_data_fallback",
+                 f"share_data=True was ignored: {reason}. The workers received pickled copies of the data, as "
+                 "they do without share_data; results are unaffected", reason=reason)
 
 
 def data_windows(n_windows: int, n_pairs: int) -> Diagnostic | None:

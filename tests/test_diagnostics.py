@@ -54,6 +54,7 @@ BUILDERS = {
     "n.external": lambda: dg.external_trials(7),
     "store.network_fs": lambda: dg.network_fs("nfs4", "/mnt/x"),
     "run.pool_overhead": lambda: dg.pool_overhead(4, 3e-4, 0.98, 0.24, 200),
+    "run.share_data_fallback": lambda: dg.share_data_fallback("data has a column of dtype object"),
     "identity.uncaptured_global": lambda: dg.uncaptured_globals(["CFG", "WEIGHTS"]),
 }
 

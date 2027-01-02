@@ -83,6 +83,7 @@ class Study:
         self._source_cache: dict = {}  # normalized sources, read once: see identity.code
         self._identity_diag: dg.Diagnostic | None = None
         self._drift_diag: dg.Diagnostic | None = None
+        self._share_diag: dg.Diagnostic | None = None  # run.share_data_fallback of the last run that ran trials
         self._pool_diag: dg.Diagnostic | None = None  # run.pool_overhead of the last run that ran trials
         self._identity_final = False  # True once a run/results/property took the per-run snapshot
         self._data_hash = data_id(data) if data is not None else None
@@ -277,10 +278,10 @@ class Study:
 
     @property
     def run_diagnostics(self) -> tuple[dg.Diagnostic, ...]:
-        """Diagnostics about how the last ``run()`` that ran trials executed (today only the info
-        ``run.pool_overhead``). They describe timing on this machine, so they are kept out of
+        """Diagnostics about how the last ``run()`` that ran trials executed (the info
+        ``run.pool_overhead`` and ``run.share_data_fallback``). They describe timing on this machine, so they are kept out of
         ``Results.honest()``, which depends only on the ledger."""
-        return (self._pool_diag,) if self._pool_diag is not None else ()
+        return tuple(d for d in (self._pool_diag, self._share_diag) if d is not None)
 
     @staticmethod
     def _check_pool_overhead(backend: str, n_jobs, timeout, n_todo: int, durations: list[float],
@@ -339,9 +340,9 @@ class Study:
     @_reject_removed_keywords
     def run(self, grid, backend: str = "local", n_jobs: int | str | None = None, periods_per_year: int | None = None,
             force: bool = False, progress: bool | None = None, timeout: float | None = None,
-            ray_address: str | None = None) -> Results:
+            ray_address: str | None = None, share_data: bool = False) -> Results:
         return self._run(grid, backend=backend, n_jobs=n_jobs, periods_per_year=periods_per_year, force=force,
-                         progress=progress, timeout=timeout, ray_address=ray_address, new_snapshot=True)
+                         progress=progress, timeout=timeout, ray_address=ray_address, new_snapshot=True, share_data=share_data)
 
     def run_proposed(self, configs: Sequence[dict], *, n_jobs: int | str | None = None,
                      periods_per_year: int | None = None, force: bool = False, progress: bool | None = None,
@@ -363,12 +364,18 @@ class Study:
 
     def _run(self, grid, *, backend: str, n_jobs: int | str | None, periods_per_year: int | None, force: bool,
              progress: bool | None, timeout: float | None, ray_address: str | None,
-             new_snapshot: bool, optuna_trials: Mapping[str, int] | None = None) -> Results:
+             new_snapshot: bool, optuna_trials: Mapping[str, int] | None = None,
+             share_data: bool = False) -> Results:
         progress = resolve_progress(progress)
         # reject 0, -2, bool etc. up front, for every backend; "auto" only for local without a timeout
         resolve_n_jobs(n_jobs, allow_auto=backend == "local" and timeout is None)
         if periods_per_year is not None:
             periods_per_year = check_periods_per_year(periods_per_year)
+        if not isinstance(share_data, bool):
+            raise UsageError(f"share_data must be True or False, got {share_data!r}")
+        if share_data and backend != "local":
+            raise UsageError("share_data=True is only supported by the 'local' backend (Ray already shares "
+                             "the data through its object store)")
         if n_jobs is None:
             n_jobs = -1
         if self._fn is None:
@@ -407,7 +414,8 @@ class Study:
         parent_s = 0.0  # time this process spent recording trials: serial whatever n_jobs is
         t_run = time.perf_counter()
         try:
-            outcomes = runner.run(self._fn, self.data, todo, n_jobs=n_jobs, timeout=timeout)
+            extra = {"share_data": True} if share_data else {}
+            outcomes = runner.run(self._fn, self.data, todo, n_jobs=n_jobs, timeout=timeout, **extra)
             for outcome in outcomes:
                 t0 = time.perf_counter()
                 durations.append(outcome.duration)
@@ -423,6 +431,10 @@ class Study:
                                                             parent_s, wall_s)
                 if self._pool_diag is not None:
                     self.ledger.log_event(f"run {run_id}: {self._pool_diag.message}")
+                reason = getattr(runner, "share_fallback", None)
+                self._share_diag = dg.share_data_fallback(reason) if reason else None
+                if self._share_diag is not None:
+                    self.ledger.log_event(f"run {run_id}: {self._share_diag.message}")
         finally:
             close = getattr(outcomes, "close", None)  # generators have it; the protocol says Iterator
             if close is not None:

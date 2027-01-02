@@ -19,27 +19,35 @@ class LocalBackend:
     name = "local"
     capabilities = Capabilities(supports_timeout=True)
 
+    def __init__(self) -> None:
+        self.share_fallback: str | None = None  # why share_data fell back to pickling, if it did
+
+    def _fallback(self, reason: str) -> None:
+        self.share_fallback = reason
+
     def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | str | None = -1,
-            timeout: float | None = None) -> Iterator[TrialOutcome]:
+            timeout: float | None = None, share_data: bool = False) -> Iterator[TrialOutcome]:
         check_timeout(timeout)
         n = resolve_n_jobs(n_jobs, allow_auto=True)
         if n == AUTO:
             if timeout is not None:
                 raise UsageError("n_jobs='auto' cannot be combined with timeout: a timeout needs killable "
                                  "worker processes for every trial, so there is nothing to probe in-process")
-            yield from _run_auto(fn, data, tasks)
+            yield from _run_auto(fn, data, tasks, share_data, self._fallback)
             return
         if timeout is not None:
             if tasks:
-                yield from run_with_timeout(fn, data, tasks, max(1, n), float(timeout))
+                yield from run_with_timeout(fn, data, tasks, max(1, n), float(timeout),
+                                        share_data=share_data, on_fallback=self._fallback)
             return
         if n <= 1 or len(tasks) <= 1:
             yield from run_serial(fn, data, tasks)
             return
-        yield from run_pool(fn, data, tasks, n)
+        yield from run_pool(fn, data, tasks, n, share_data=share_data, on_fallback=self._fallback)
 
 
-def _run_auto(fn: Callable, data, tasks: list[Task]) -> Iterator[TrialOutcome]:
+def _run_auto(fn: Callable, data, tasks: list[Task], share_data: bool = False,
+              on_fallback: Callable[[str], None] | None = None) -> Iterator[TrialOutcome]:
     """``n_jobs="auto"``: run the first trials in-process and time them (they are recorded like any
     other trial), then use the pool for the rest only if that is projected to pay off."""
     probe, rest = tasks[:AUTO_PROBE_TRIALS], tasks[AUTO_PROBE_TRIALS:]
@@ -51,12 +59,12 @@ def _run_auto(fn: Callable, data, tasks: list[Task]) -> Iterator[TrialOutcome]:
         return
     cpus = os.cpu_count() or 1
     if auto_uses_pool(durations, len(rest), cpus):
-        yield from run_pool(fn, data, rest, cpus)
+        yield from run_pool(fn, data, rest, cpus, share_data=share_data, on_fallback=on_fallback)
     else:
         yield from run_serial(fn, data, rest)
 
 
 def run_local(fn: Callable, data, tasks: list[Task], n_jobs: int | str | None = -1,
-              timeout: float | None = None) -> Iterator[TrialOutcome]:
+              timeout: float | None = None, share_data: bool = False) -> Iterator[TrialOutcome]:
     """Yield a ``TrialOutcome`` as each trial finishes (``LocalBackend().run``)."""
-    return LocalBackend().run(fn, data, tasks, n_jobs=n_jobs, timeout=timeout)
+    return LocalBackend().run(fn, data, tasks, n_jobs=n_jobs, timeout=timeout, share_data=share_data)
