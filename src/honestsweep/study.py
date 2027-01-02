@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import functools
+import statistics
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Self, TypeVar
@@ -12,7 +14,7 @@ from . import diagnostics as dg
 from ._version import __version__
 from .backends import get_backend
 from .backends.base import check_timeout
-from .backends.njobs import resolve_n_jobs
+from .backends.njobs import pool_was_slower, resolve_n_jobs
 from .diagnostics import Channel
 from .errors import (
     MissingDataError,
@@ -81,6 +83,7 @@ class Study:
         self._source_cache: dict = {}  # normalized sources, read once: see identity.code
         self._identity_diag: dg.Diagnostic | None = None
         self._drift_diag: dg.Diagnostic | None = None
+        self._pool_diag: dg.Diagnostic | None = None  # run.pool_overhead of the last run that ran trials
         self._identity_final = False  # True once a run/results/property took the per-run snapshot
         self._data_hash = data_id(data) if data is not None else None
         # the Results that honest() reuses between calls: ((code_id, data_hash, ppy), Results). It
@@ -272,6 +275,20 @@ class Study:
             return keys[0]
         raise UsageTypeError("expected a cache_key string or a params dict, got " + type(ref).__name__)
 
+    @staticmethod
+    def _check_pool_overhead(backend: str, n_jobs, timeout, n_todo: int, durations: list[float],
+                             parent_s: float, wall_s: float) -> dg.Diagnostic | None:
+        """``run.pool_overhead`` if this run used the local process pool and was probably slower than
+        running the same trials in-process. Only measured facts: the trials' own times, the time spent
+        recording them, the run's wall time. ``"auto"`` decides for itself, so it is never flagged."""
+        if backend != "local" or timeout is not None or n_jobs == "auto":
+            return None
+        workers = min(resolve_n_jobs(n_jobs), n_todo)
+        if workers <= 1 or not pool_was_slower(durations, parent_s, wall_s):
+            return None
+        return dg.pool_overhead(resolve_n_jobs(n_jobs), statistics.median(durations), wall_s,
+                                sum(durations) + parent_s, len(durations))
+
     def _checked_ppy(self) -> int:
         """The checks every ``results()``/``honest()`` makes; returns the stored or inferred ppy."""
         if self._fn is None:
@@ -313,13 +330,13 @@ class Study:
 
     # -- running ---------------------------------------------------------------
     @_reject_removed_keywords
-    def run(self, grid, backend: str = "local", n_jobs: int | None = None, periods_per_year: int | None = None,
+    def run(self, grid, backend: str = "local", n_jobs: int | str | None = None, periods_per_year: int | None = None,
             force: bool = False, progress: bool | None = None, timeout: float | None = None,
             ray_address: str | None = None) -> Results:
         return self._run(grid, backend=backend, n_jobs=n_jobs, periods_per_year=periods_per_year, force=force,
                          progress=progress, timeout=timeout, ray_address=ray_address, new_snapshot=True)
 
-    def run_proposed(self, configs: Sequence[dict], *, n_jobs: int | None = None,
+    def run_proposed(self, configs: Sequence[dict], *, n_jobs: int | str | None = None,
                      periods_per_year: int | None = None, force: bool = False, progress: bool | None = None,
                      timeout: float | None = None, optuna_trials: Mapping[str, int] | None = None,
                      new_snapshot: bool = True) -> Results:
@@ -337,11 +354,12 @@ class Study:
                          force=force, progress=progress, timeout=timeout, ray_address=None,
                          optuna_trials=optuna_trials, new_snapshot=new_snapshot)
 
-    def _run(self, grid, *, backend: str, n_jobs: int | None, periods_per_year: int | None, force: bool,
+    def _run(self, grid, *, backend: str, n_jobs: int | str | None, periods_per_year: int | None, force: bool,
              progress: bool | None, timeout: float | None, ray_address: str | None,
              new_snapshot: bool, optuna_trials: Mapping[str, int] | None = None) -> Results:
         progress = resolve_progress(progress)
-        resolve_n_jobs(n_jobs)  # reject 0, -2, bool etc. up front, for every backend
+        # reject 0, -2, bool etc. up front, for every backend; "auto" only for local without a timeout
+        resolve_n_jobs(n_jobs, allow_auto=backend == "local" and timeout is None)
         if periods_per_year is not None:
             periods_per_year = check_periods_per_year(periods_per_year)
         if n_jobs is None:
@@ -378,14 +396,24 @@ class Study:
                             keys=tkeys, optuna_trials=optuna_trials)
         bar = SweepProgress(self.name, len(configs), len(configs) - len(todo), enabled=progress)
         outcomes = None
+        durations: list[float] = []
+        parent_s = 0.0  # time this process spent recording trials: serial whatever n_jobs is
+        t_run = time.perf_counter()
         try:
             outcomes = runner.run(self._fn, self.data, todo, n_jobs=n_jobs, timeout=timeout)
             for outcome in outcomes:
+                t0 = time.perf_counter()
+                durations.append(outcome.duration)
                 rec = recorder.record(outcome)
                 # a forced rerun of an ok config appends a new ok row and overwrites the Parquet:
                 # the latest ok row wins on read. N is unchanged, it counts distinct (code_hash, params).
                 self.ledger.add(rec.row, rec.returns, replace=force and rec.ok)
                 bar.advance(failed=not rec.ok)
+                parent_s += time.perf_counter() - t0
+            wall_s = time.perf_counter() - t_run
+            if todo:
+                self._pool_diag = self._check_pool_overhead(backend, n_jobs, timeout, len(todo), durations,
+                                                            parent_s, wall_s)
         finally:
             close = getattr(outcomes, "close", None)  # generators have it; the protocol says Iterator
             if close is not None:

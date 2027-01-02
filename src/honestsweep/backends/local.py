@@ -5,10 +5,12 @@ The rule: a ``timeout`` always means killable worker processes (even with ``n_jo
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Iterator
 
+from ..errors import UsageError
 from .base import Capabilities, Task, TrialOutcome, check_timeout
-from .njobs import resolve_n_jobs
+from .njobs import AUTO, AUTO_PROBE_TRIALS, auto_uses_pool, resolve_n_jobs
 from .pool import run_pool, run_with_timeout
 from .serial import run_serial
 
@@ -17,10 +19,16 @@ class LocalBackend:
     name = "local"
     capabilities = Capabilities(supports_timeout=True)
 
-    def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | None = -1,
+    def run(self, fn: Callable, data, tasks: list[Task], *, n_jobs: int | str | None = -1,
             timeout: float | None = None) -> Iterator[TrialOutcome]:
         check_timeout(timeout)
-        n = resolve_n_jobs(n_jobs)
+        n = resolve_n_jobs(n_jobs, allow_auto=True)
+        if n == AUTO:
+            if timeout is not None:
+                raise UsageError("n_jobs='auto' cannot be combined with timeout: a timeout needs killable "
+                                 "worker processes for every trial, so there is nothing to probe in-process")
+            yield from _run_auto(fn, data, tasks)
+            return
         if timeout is not None:
             if tasks:
                 yield from run_with_timeout(fn, data, tasks, max(1, n), float(timeout))
@@ -31,7 +39,24 @@ class LocalBackend:
         yield from run_pool(fn, data, tasks, n)
 
 
-def run_local(fn: Callable, data, tasks: list[Task], n_jobs: int | None = -1,
+def _run_auto(fn: Callable, data, tasks: list[Task]) -> Iterator[TrialOutcome]:
+    """``n_jobs="auto"``: run the first trials in-process and time them (they are recorded like any
+    other trial), then use the pool for the rest only if that is projected to pay off."""
+    probe, rest = tasks[:AUTO_PROBE_TRIALS], tasks[AUTO_PROBE_TRIALS:]
+    durations: list[float] = []
+    for outcome in run_serial(fn, data, probe):
+        durations.append(outcome.duration)
+        yield outcome
+    if not rest:
+        return
+    cpus = os.cpu_count() or 1
+    if auto_uses_pool(durations, len(rest), cpus):
+        yield from run_pool(fn, data, rest, cpus)
+    else:
+        yield from run_serial(fn, data, rest)
+
+
+def run_local(fn: Callable, data, tasks: list[Task], n_jobs: int | str | None = -1,
               timeout: float | None = None) -> Iterator[TrialOutcome]:
     """Yield a ``TrialOutcome`` as each trial finishes (``LocalBackend().run``)."""
     return LocalBackend().run(fn, data, tasks, n_jobs=n_jobs, timeout=timeout)

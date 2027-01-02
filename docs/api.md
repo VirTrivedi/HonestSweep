@@ -44,7 +44,7 @@ file; it raises `StrategyNotRegisteredError` or `MissingDataError` when either i
 |---|---|
 | `grid` | dict of parameter name to values (Cartesian product), or a list of parameter dicts |
 | `backend` | `"local"` or `"ray"` |
-| `n_jobs` | worker processes: `None` or `-1` = all CPUs, a positive `N` = N workers, `1` = in-process. `0`, `-2` and other values raise `ValueError`. For Ray, a positive `N` caps in-flight trials and `None`/`-1` mean no cap |
+| `n_jobs` | worker processes: `None` or `-1` = all CPUs, a positive `N` = N workers, `1` = in-process. An integer always means what it says. `"auto"` (local backend, no `timeout`) runs the first 3 trials in-process, records them like any other, and starts the pool for the rest only if their median time projects a serial run of more than 1.4 s (twice the pool start cost); see [Backends](guide.md#backends). `0`, `-2` and other values raise `ValueError`. For Ray, a positive `N` caps in-flight trials and `None`/`-1` mean no cap; `"auto"` is rejected there and with `timeout` |
 | `periods_per_year` | annualization factor, a finite number > 0 (`ValueError` otherwise); inferred from the index frequency if `None` |
 | `force` | rerun cached configurations (never adds to N; the latest result replaces the stored one) |
 | `progress` | `None` (default): show the tqdm bar only when stderr is a TTY or notebook; `True`/`False` force it. `HONESTSWEEP_PROGRESS=0/1` applies when `None`. The bar goes to stderr |
@@ -266,6 +266,7 @@ warning never changes a statistic or the verdict.
 | `identity.uncaptured_global` | caution | the strategy reads module-level names that are not part of its `code_hash` (lists, dicts, sets, objects, project modules): changing them does not make a new trial | `names` |
 | `store.network_fs` | warning | the study folder is on a network filesystem: the ledger uses a rollback journal and is for one machine at a time | `fs_type`, `path` |
 | `identity.capture_drift` | warning | the strategy changed something it captures while a run executed (a memoize cache, a counter). The run's trials are recorded and returned, under the identity taken before the run; the next `run()` would see a different identity and rerun everything. The message names the variable and gives the exact `ignore_captures=[...]` | `names`, `ignore_captures` |
+| `run.pool_overhead` | info | a run on the local process pool took longer than the serial estimate (the trials' measured times plus the time spent recording them) and the median trial took under 1 ms: `n_jobs=N` was probably slower than `n_jobs=1`. Measured facts only, timing is machine dependent, never a warning and never changes a number. Not raised for `n_jobs="auto"` or a `timeout` run | `n_jobs`, `median_trial_s`, `wall_s`, `serial_estimate_s`, `n_trials` |
 
 | Name | Meaning |
 |---|---|
@@ -274,7 +275,7 @@ warning never changes a statistic or the verdict.
 | `Channel` | collects diagnostics; `emit(d, once=..., scope=..., context=..., stacklevel=2)` also raises a `UserWarning` for a `warning`-severity one, `collect(d)` only records it |
 | `render_warning(d, context="")`, `render_cli(d)` | the Python-warning text and the `honestsweep show` line |
 | `reset_seen()` | forget which once-per-process warnings were already shown |
-| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs` | the builders: the one place each code's message is written |
+| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs`, `pool_overhead` | the builders: the one place each code's message is written |
 
 ## `honestsweep.stats`
 
