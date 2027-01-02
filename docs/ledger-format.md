@@ -3,7 +3,7 @@
 Every study keeps its history in a plain folder: one SQLite file with a row per trial, and one
 Parquet file of per-period returns per successful trial. You can read it with `sqlite3` and
 `pyarrow` or `pandas` without installing honestsweep. This page describes the format as of
-honestsweep 0.3.x (the code on `main`), ledger format 1. Ledgers written before 0.3.0 (honestsweep 0.1 and 0.2) cannot be opened by 0.3: they have no format version and use the old hash format. honestsweep refuses them with a clear error and never migrates them (see [format version and manifest](#format-version-and-manifest)).
+honestsweep 0.3.x and 0.4.x (the code on `main`), ledger format 1 in both. Ledgers written before 0.3.0 (honestsweep 0.1 and 0.2) cannot be opened by 0.3: they have no format version and use the old hash format. honestsweep refuses them with a clear error and never migrates them (see [format version and manifest](#format-version-and-manifest)).
 
 
 ## Folder layout
@@ -179,7 +179,7 @@ are the environment keys. They say which software created the study:
 | Key | Example | Meaning |
 | --- | --- | --- |
 | `env_python` | `3.12` | Python major.minor. |
-| `env_honestsweep` | `0.3.0` | honestsweep version. |
+| `env_honestsweep` | `0.4.0` | honestsweep version. |
 | `env_pandas` | `2` | pandas major version. |
 | `env_numpy` | `2` | numpy major version. |
 
@@ -315,8 +315,8 @@ file is never overwritten with different bytes: a forced rerun, or the loser of 
 writes a new file, and only the row that was inserted points at it. (A row without a hash, such as one merged in
 from elsewhere, uses `<cache_key>.parquet`.)
 
-**Disk growth.** Every forced rerun (`force=True`) of an `ok` configuration adds one returns file and nothing deletes the old one (about 25 KB each for a daily series of a few thousand points), and a lost race or a crash between the file and its row leaves one more. `Ledger.verify()` reports them: `superseded` for files of older rows that a forced rerun replaced, `orphans` for files no row refers to; neither is an error. Version 0.3.0 has no pruning; delete them by hand if you must, only those `verify()` lists. The file is written with
-`returns.rename("returns").to_frame().to_parquet(path)`, so:
+**Disk growth.** Every forced rerun (`force=True`) of an `ok` configuration adds one returns file and nothing deletes the old one (about 25 KB each for a daily series of a few thousand points), and a lost race or a crash between the file and its row leaves one more. `Ledger.verify()` reports them: `superseded` for files of older rows that a forced rerun replaced, `orphans` for files no row refers to; neither is an error. Versions 0.3.0 and 0.4.0 have no pruning; delete them by hand if you must, only those `verify()` lists. The file holds what
+`returns.rename("returns").to_frame().to_parquet(path)` gives (0.3.0 wrote it that way; 0.4.0 builds the same schema and pandas metadata in memory), except that 0.4.0 turns dictionary encoding off (see below). So:
 
 * one data column, named `returns`, of type `double` (float64);
 * the index is the strategy's own index. For a datetime index it is stored as a column named
@@ -325,8 +325,7 @@ from elsewhere, uses `<cache_key>.parquet`.)
   integer `RangeIndex` is stored only in the Parquet metadata, with no index column;
 * the values are finite and never empty: the trial is marked failed otherwise.
 
-Failed trials have no file. The SHA-256 of each file's bytes is stored in `trials.returns_sha256`, and reading a trial's returns checks it (and the row count `n_obs`), so a file that was edited or truncated after it was written is refused instead of read. The files are written by pandas through pyarrow with default
-options (engine `pyarrow`, Snappy compression), so any Parquet reader works.
+Failed trials have no file. The SHA-256 of each file's bytes is stored in `trials.returns_sha256`, and reading a trial's returns checks it (and the row count `n_obs`), so a file that was edited or truncated after it was written is refused instead of read. Files are written through pyarrow with Snappy compression, so any Parquet reader works. Since 0.4.0 they are written without dictionary encoding (values are almost all distinct, so the files are about 13% smaller). The format version stays 1 and 0.3.0 reads these files. A forced rerun in 0.4.0 of a key that a 0.3.0 ledger already holds therefore writes a file with a different checksum (and name), and `verify` lists the older file as superseded.
 
 Returns are per period, not annualized and not cumulative.
 

@@ -37,6 +37,18 @@ def _legacy_bytes(s, tmp_path):
     return p
 
 
+@pytest.mark.parametrize("name", ["bdate", "range"])
+def test_parquet_is_snappy_without_dictionary_encoding(name, tmp_path):
+    """Pins the writer options: Snappy compression and no dictionary encoding (release 0.4.0)."""
+    p = tmp_path / "f.parquet"
+    p.write_bytes(rmod.encode(_series(INDEXES[name])))
+    rg = pq.read_metadata(p).row_group(0)
+    for i in range(rg.num_columns):
+        col = rg.column(i)
+        assert col.compression == "SNAPPY"
+        assert not any("DICTIONARY" in e for e in col.encodings), col.encodings
+
+
 @pytest.mark.parametrize("name", INDEXES)
 def test_reads_back_like_a_pandas_written_file(name, tmp_path):
     s = _series(INDEXES[name])
