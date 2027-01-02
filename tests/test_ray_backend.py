@@ -88,7 +88,7 @@ def test_same_results_as_local(fake_ray, data):
     assert loc.keys() == got.keys()
     for i, series in loc.items():
         pd.testing.assert_series_equal(series, got[i])
-    assert fake_ray.calls["put"] == 1  # data shipped once
+    assert fake_ray.calls["put"] == 2  # data and the strategy function, each put once for all tasks
     assert fake_ray.calls["shutdown"] == 1
 
 
@@ -153,3 +153,14 @@ def test_real_ray_matches_local(tmp_path, data):
     s.run({"a": [1, 2, 3]}, backend="ray", n_jobs=2, progress=False)
     t = s.trials()
     assert sorted(t.status) == ["failed", "ok", "ok"]
+
+
+def test_function_is_put_once_and_shared_by_every_task(fake_ray, data, monkeypatch):
+    from honestsweep.backends import ray as rb
+    seen = []
+    monkeypatch.setattr(rb, "_task", lambda fn, d, idx, params: seen.append(fn) or rb.outcome_from_result(
+        idx, pd.Series([0.0, 0.01, -0.01]), None, 0.0))
+    res = list(rb.run_ray(S.flaky, data, _tasks([{"a": i} for i in range(6)]), n_jobs=2))
+    assert sorted(o.idx for o in res) == list(range(6))
+    assert fake_ray.calls["put"] == 2  # data + fn, independent of the number of tasks
+    assert seen == [S.flaky] * 6
