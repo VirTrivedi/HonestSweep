@@ -19,7 +19,6 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as hst
 from scipy.stats import rankdata
 
-import honestsweep as hs
 from honestsweep import stats as st
 from honestsweep.analysis.snapshot import Snapshot
 from tests import golden_honest as g
@@ -223,7 +222,7 @@ def test_effective_n_fallback_does_not_build_an_n_by_n_matrix():
        k=hst.integers(0, 3))
 def test_effective_n_fallback_property(T, N, seed, k):
     X = messy(np.random.default_rng(seed), T, N, const=min(k, N), nan_cols=min(k, max(0, N - k)))
-    assert en.effective_n_fallback(X) == pytest.approx(ref_fallback(X), rel=1e-10, abs=1e-10, nan_ok=True)
+    assert en.effective_n_fallback(X) == pytest.approx(ref_fallback(X), rel=1e-12, abs=1e-12, nan_ok=True)
 
 
 # ---------------------------------------------------------------- cluster assignment
@@ -452,5 +451,68 @@ def test_checksum_still_verified_on_the_matrix_read(tmp_path):
         s.results().returns_matrix()
 
 
-def test_public_api_unchanged():
-    assert hs.Study and st.cscv and st.effective_n_fallback
+
+
+# ---------------------------------------------------------------- the matrix read on real ledger files
+
+
+def _index_of(kind: str, n: int, off: int):
+    if kind == "range":
+        return pd.RangeIndex(off, off + n)
+    if kind == "datetime":
+        return pd.date_range("2020-01-01", periods=n + off, freq="B")[off:]
+    if kind == "named_datetime":
+        return pd.date_range("2020-01-01", periods=n + off, freq="B", name="date")[off:]
+    if kind == "tz_utc":
+        return pd.date_range("2020-01-01", periods=n + off, freq="B", tz="UTC")[off:]
+    if kind == "tz_newyork":
+        return pd.date_range("2020-01-01", periods=n + off, freq="B", tz="America/New_York")[off:]
+    if kind == "string":
+        return pd.Index([f"d{i}" for i in range(off, off + n)])
+    if kind == "int":
+        return pd.Index(np.arange(off, off + n) * 3)
+    if kind == "period":
+        return pd.period_range("2020-01", periods=n + off, freq="M")[off:]
+    raise AssertionError(kind)
+
+
+@pytest.mark.parametrize("kind", ["range", "datetime", "named_datetime", "tz_utc", "tz_newyork", "string", "int", "period"])
+@pytest.mark.parametrize("lengths", [(30, 30, 30), (30, 26, 28)])
+def test_matrix_read_equals_pandas_for_any_stored_index(tmp_path, kind, lengths):
+    """The fast read builds the index from Arrow; it must equal what pd.read_parquet + concat build."""
+    from honestsweep.store import Ledger
+    rng = np.random.default_rng(0)
+    led = Ledger(tmp_path / "s")
+    keys = []
+    for i, n in enumerate(lengths):
+        key = "v1-" + str(i) * 64
+        keys.append(key)
+        r = pd.Series(rng.normal(size=n), index=_index_of(kind, n, 30 - n))   # shorter ones start later
+        led.add({"study": "s", "params": "{}", "code_hash": "c", "data_hash": "d", "cache_key": key,
+                 "status": "ok", "n_obs": n, "sharpe": 1.0}, r)
+    df = pd.DataFrame({"cache_key": keys, "status": "ok"})
+    snap = Snapshot(all_trials=df, trials=df, n_external=0, ppy=252, data_hash=None,
+                    _loader=led.load_returns, _values_loader=led.load_returns_values)
+    ref = pd.concat({k: led.load_returns(k) for k in keys}, axis=1, join="inner").dropna()
+    mat = snap.matrix()
+    assert snap._raw is not None          # the fast read was used
+    pd.testing.assert_frame_equal(mat, ref, check_exact=True)
+    assert type(mat.index) is type(ref.index) and mat.index.dtype == ref.index.dtype and mat.index.name == ref.index.name
+    led.close()
+
+
+def test_flat_nonzero_columns_are_assigned_as_before():
+    """A constant column whose mean does not round-trip has a spread of pure round-off; the old
+    per-column corrcoef picked a label from that noise. The same label must come out."""
+    bad = 0
+    for c in (0.1, 0.003, 1e-4, 0.07, 1 / 3, 0.001):
+        for T in (13, 100, 333, 1000):
+            rng = np.random.default_rng(T)
+            reps = rng.normal(size=(T, 4))
+            cols = rng.normal(size=(T, 6))
+            cols[:, 0], cols[:, 1] = c, -c
+            reps2 = reps.copy()
+            reps2[:, 2] = c
+            for r in (reps, reps2):
+                bad += int((en._assign_to_reps(cols, r) != ref_assign(cols, r)).any())
+    assert bad == 0

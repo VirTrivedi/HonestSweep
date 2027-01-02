@@ -10,6 +10,8 @@ import pandas as pd
 from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
 
+from .core import CONST_REL_TOL
+
 HIGH_CORR = 0.95  # if every pairwise correlation exceeds this, call it one cluster
 
 
@@ -40,16 +42,21 @@ _BLOCK_COLS = 2048  # columns standardised at a time: bounds temporaries to T x 
 
 
 def _standardised(block: np.ndarray):
-    """Unit-norm centred columns of ``block`` (T x m) and the mask of columns that have one: a
-    column is usable when it has no NaN and a non-zero spread (else its correlations are undefined)."""
-    ok = ~np.isnan(block).any(axis=0)
+    """Unit-norm centred columns of ``block`` (T x m), the mask of columns that have one, and the mask
+    of columns that are constant up to round-off but not all zeros (see ``_assign_to_reps``).
+    A column is usable when it has no NaN and a non-zero spread (else its correlations are undefined)."""
+    T = block.shape[0]
+    nan = np.isnan(block).any(axis=0)
+    ok = ~nan
     with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
         xm = block - block.mean(axis=0)
         ss = np.einsum("ij,ij->j", xm, xm)
         ok &= np.isfinite(ss) & (ss > 0)
         z = xm / np.sqrt(ss)
+        rms = np.sqrt(np.einsum("ij,ij->j", block, block) / T)
+        flat = ~nan & (rms > 0) & (np.ptp(block, axis=0) <= CONST_REL_TOL * rms)
     z[:, ~ok] = 0.0  # unusable columns contribute nothing (and carry no NaN into the products)
-    return z, ok
+    return z, ok, flat
 
 
 def _mean_offdiag_corr(a: np.ndarray) -> float:
@@ -66,7 +73,7 @@ def _mean_offdiag_corr(a: np.ndarray) -> float:
     total = np.zeros(T)
     n_use = 0
     for lo in range(0, n, _BLOCK_COLS):
-        z, ok = _standardised(a[:, lo:lo + _BLOCK_COLS])
+        z, ok, _ = _standardised(a[:, lo:lo + _BLOCK_COLS])
         ok &= ~const[lo:lo + _BLOCK_COLS]
         if ok.any():
             total += z[:, ok].sum(axis=1)
@@ -107,18 +114,36 @@ def effective_n_fallback(corr_matrix_or_returns_df) -> float:
     return float(np.clip(rho + (1 - rho) * n, 1.0, n))
 
 
+def _corr_with_reps(x: np.ndarray, reps: np.ndarray) -> list[float]:
+    """Correlation of one column with every representative by ``np.corrcoef``; NaN (undefined) -> -2."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cc = [np.corrcoef(x, reps[:, j])[0, 1] for j in range(reps.shape[1])]
+    return np.nan_to_num(cc, nan=-2.0).tolist()
+
+
 def _assign_to_reps(cols: np.ndarray, reps: np.ndarray) -> np.ndarray:
     """For each column of ``cols`` (T x m), the index of the column of ``reps`` (T x k) it correlates
     with most (first on ties). A column with a NaN or no spread correlates with nothing (-2 for all),
-    so it goes to representative 0, as does a representative like that for every column (-2)."""
-    zr, rok = _standardised(reps)
+    so it goes to representative 0, as does a representative like that for every column (-2).
+
+    One matrix product per block of columns. The rare non-zero columns (or representatives) that are
+    constant have a correlation that is decided by how their mean rounds (``np.corrcoef`` sums a
+    contiguous column pairwise, the block product does not); those few are computed with
+    ``np.corrcoef`` per pair, as before, so the label is unchanged."""
+    zr, rok, rflat = _standardised(reps)
     out = np.empty(cols.shape[1], dtype=int)
     for lo in range(0, cols.shape[1], _BLOCK_COLS):
-        z, ok = _standardised(cols[:, lo:lo + _BLOCK_COLS])
+        block = cols[:, lo:lo + _BLOCK_COLS]
+        z, ok, flat = _standardised(block)
         c = z.T @ zr
         c[~ok, :] = -2.0
         c[:, ~rok] = -2.0
         np.nan_to_num(c, copy=False, nan=-2.0)
+        for i in np.flatnonzero(flat):
+            c[i, :] = _corr_with_reps(block[:, i], reps)
+        for j in np.flatnonzero(rflat):
+            for i in np.flatnonzero(~flat):
+                c[i, j] = _corr_with_reps(block[:, i], reps[:, [j]])[0]
         out[lo:lo + _BLOCK_COLS] = c.argmax(axis=1)
     return out
 
