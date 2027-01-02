@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,7 +13,7 @@ import pyarrow.parquet as pq
 from ..errors import LedgerCorruptError, LedgerError, LedgerLostHistoryError
 from . import manifest
 from .layout import is_safe_key
-from .returns import path_for, sha256_of
+from .returns import path_for
 
 
 def _trial_count(con: sqlite3.Connection) -> int:
@@ -102,14 +103,21 @@ def verify(con: sqlite3.Connection, root: Path) -> IntegrityReport:
         if not path.exists():
             rep.problems.append(Problem("missing_file", key, f"{path.name} does not exist"))
             continue
+        digest = None
         try:
-            n = pq.read_metadata(path).num_rows
+            if sha is None:
+                n = pq.read_metadata(path).num_rows  # nothing to hash: the footer is enough
+            else:  # one read: the same bytes feed the SHA-256 and the Parquet footer parse
+                data = path.read_bytes()
+                n = pq.read_metadata(pa.BufferReader(data)).num_rows
+                if n_obs is None or n == n_obs:
+                    digest = hashlib.sha256(data).hexdigest()
         except (OSError, ValueError, pa.ArrowException) as e:
             rep.problems.append(Problem("unreadable", key, f"{type(e).__name__}: {e}"))
             continue
         if n_obs is not None and n != n_obs:
             rep.problems.append(Problem("wrong_length", key, f"{n} rows in the file, {n_obs} in the ledger"))
-        elif sha is not None and sha256_of(path) != sha:
+        elif digest is not None and digest != sha:
             rep.problems.append(Problem("bad_checksum", key, "SHA-256 differs from the one recorded"))
     current = set()
     for key, (_n, sha) in newest.items():

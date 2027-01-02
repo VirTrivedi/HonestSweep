@@ -110,12 +110,12 @@ def _local_strategy(data, a):
     return data["ret"] + a
 
 
-def test_data_put_once(ray_up, data, monkeypatch):
+def test_data_and_function_put_once(ray_up, data, monkeypatch):
     calls = []
     real_put = ray.put
     monkeypatch.setattr(ray, "put", lambda v, *a, **k: calls.append(1) or real_put(v, *a, **k))
     res = list(rb.run_ray(S.flaky, data, _tasks([{"a": i} for i in (1, 2, 4, 5, 6)])))
-    assert len(res) == 5 and len(calls) == 1
+    assert len(res) == 5 and len(calls) == 2  # data + fn, not one per task
 
 
 def test_empty_tasks_does_not_start_ray(ray_down, data):
