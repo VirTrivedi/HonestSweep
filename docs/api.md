@@ -200,6 +200,7 @@ protocol (no SQL, no file paths); `Study.ledger` is the open store. One implemen
 | `Ledger.load_returns(cache_key)` | the returns of a trial, checked against the SHA-256 and row count its row recorded (`LedgerCorruptError` if the file changed) |
 | `Ledger.verify()` | an `IntegrityReport` (`.ok`, `.checked`, `.problems`, `.orphans`): every trial's newest `ok` row against its returns file |
 | `Ledger.prune(orphans=False, superseded=False, min_age=3600.0, apply=False, delete=False)` | a `PruneReport`: move (or with `delete=True` delete) returns files `verify()` lists as orphan or superseded, to `returns-pruned/<UTC timestamp>/`. A dry run by default; `apply=True` needs a category named; files younger than `min_age` seconds, and any file the newest `ok` row of a cache key refers to, are never touched; refuses a ledger with no rows. No row changes; one `events` row records it |
+| `Store.prune(...)` | `prune` is a method of the `Store` protocol since 0.5.0: a third-party store must implement it (it may raise `NotImplementedError`, and then `honestsweep prune` fails for that store) |
 | `Ledger.count_trials(external=False)`, `Ledger.count_rows()` | N (distinct `(code_hash, params)`, plus external trials if asked) and the number of rows |
 | `Ledger.has_ok_rows(code_hash, data_hash)` | whether any `ok` row exists for that code and data (an `EXISTS` query, no table load) |
 | `Ledger.add_code_version(code_hash, source)`, `Ledger.code_versions()` | record (once per `code_hash`) and list the normalized strategy source kept in the `code_versions` table |
@@ -321,5 +322,5 @@ honestsweep report <study> [-o report.html]
 
 `verify` wraps `Ledger.verify()` (`IntegrityReport`): exit 0 when clean, 1 when a returns file is
 missing, unreadable, the wrong length or fails its checksum; orphan and superseded files are listed
-as information only. `prune` wraps `Ledger.prune()` (`PruneReport`) and is a dry run unless `--apply`.
+as information only. `prune` needs `--i-know-writers-are-stopped` for a `--min-age` below 60 seconds. `prune` wraps `Ledger.prune()` (`PruneReport`) and is a dry run unless `--apply`.
 See the [guide](guide.md#cli) for the output and the exit codes.

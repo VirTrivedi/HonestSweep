@@ -123,6 +123,8 @@ def _main(argv=None) -> int:
     pr.add_argument("--superseded", action="store_true", help="consider returns files of older runs a forced rerun replaced")
     pr.add_argument("--min-age", default="1h", metavar="AGE",
                     help="skip files younger than this (default 1h; a number of seconds, or with s/m/h/d)")
+    pr.add_argument("--i-know-writers-are-stopped", action="store_true", dest="writers_stopped",
+                    help="allow --min-age below 60 seconds (only when no sweep is writing to the study)")
     pr.add_argument("--apply", action="store_true",
                     help="move the files to returns-pruned/<timestamp>/ (needs --orphans and/or --superseded)")
     pr.add_argument("--delete", action="store_true", help="with --apply: delete the files for good instead of moving them")
@@ -198,7 +200,12 @@ def _prune(a, s) -> int:
         raise UsageError("--delete needs --apply (a dry run deletes nothing)")
     if a.apply and not (a.orphans or a.superseded):
         raise UsageError("say what to prune: add --orphans and/or --superseded (nothing is applied by default)")
-    rep = s.ledger.prune(orphans=a.orphans, superseded=a.superseded, min_age=_parse_age(a.min_age),
+    min_age = _parse_age(a.min_age)
+    if min_age < 60 and not a.writers_stopped:
+        raise UsageError(f"--min-age {a.min_age} is below 60 seconds: a file a running sweep has just written, "
+                         "whose row is not yet in the ledger, would be moved and that row would then point at a "
+                         "missing file. If no sweep is writing to this study, add --i-know-writers-are-stopped")
+    rep = s.ledger.prune(orphans=a.orphans, superseded=a.superseded, min_age=min_age,
                          apply=a.apply, delete=a.delete)
     if a.json:
         _write_bytes_stdout((_dumps(rep.to_dict(), indent=2) + "\n").encode("utf-8"))

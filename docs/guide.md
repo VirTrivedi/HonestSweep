@@ -301,12 +301,30 @@ stays clean and every result reads as before. Superseded files are the returns o
 `force=True` rerun replaced: the older *row* stays in the ledger (and in the trial count), only its
 returns file goes, so keep them if you want them for audit. Files younger than `--min-age` (default
 `1h`; `90`, `30m`, `2h`, `1d`) are skipped, because another process may have written a file and not yet
-its row; do not lower it to `0` while a sweep is running. `prune` refuses a ledger with no rows (the
+its row. A `--min-age` below 60 seconds is refused (exit 2) unless you add
+`--i-know-writers-are-stopped`: only use it when no sweep is writing to the study. `prune` refuses a ledger with no rows (the
 returns files may be all that is left of a lost history) and a read-only ledger. It is safe to run
 while sweeps write to the study and safe to repeat or interrupt. `--json` prints the plan or the
 result. Exit 0 when every planned file was handled, 1 if some could not be moved (for example on Windows
 a file another process holds open; the rest are still moved), 2 for a usage error
 (`--apply` without a category, `--delete` without `--apply`, a bad `--min-age`).
+
+**What counts as an orphan.** Any `*.parquet` file directly in `returns/` that no row refers to, including a
+file you put there yourself. Moving is recoverable (copy the file back from `returns-pruned/<timestamp>/`);
+`--delete` is not, so prefer `--apply` alone. File names are compared exactly as written, and a
+case-insensitive filesystem is not specially handled (cache keys are hash-like, so this should not matter).
+
+**Clocks and network filesystems.** The age guard compares the local clock with each file's modification
+time, and it is the only protection against a writer that has written a file but not yet its row. On NFS or
+SMB with a skewed server clock, or with Ray workers on other hosts whose clocks differ, that comparison can be
+wrong (a file dated in the future counts as young and is safe; one dated far in the past does not). SQLite's
+write lock is also unreliable on network filesystems. Run `prune` there only when no sweep is running, or keep a
+generous `--min-age` (for example `1d`).
+
+The keys of the `--json` output (`applied`, `deleted`, `min_age_seconds`, `orphans`, `superseded`, `done`,
+`skipped_young`, `failed`, `bytes`, `destination`) are stable: new keys may be added, none is renamed or removed
+in 0.5.x. `orphans`, `superseded` and `done` are lists of `{"name", "bytes"}`, `failed` a list of
+`{"name", "error"}`, and `destination` is the folder name inside `returns-pruned/` (or `null`).
 
 Exit codes: 0 success; 2 a usage error (an invalid study name, bad arguments); 1 everything else
 (no such study, an unusable ledger, nothing to report, a corrupt ledger from `verify`). Errors

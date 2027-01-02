@@ -477,7 +477,15 @@ def test_cli_delete(home):
 def test_cli_min_age(home):
     assert cli(["prune", "demo", "--min-age", "3h"], home).stdout.count("skipped 2 file(s)") == 1
     assert "would move 1 orphan" in cli(["prune", "demo", "--min-age", "30m"], home).stdout
-    assert "would move 1 orphan" in cli(["prune", "demo", "--min-age", "0"], home).stdout
+    stop = "--i-know-writers-are-stopped"
+    assert "would move 1 orphan" in cli(["prune", "demo", "--min-age", "0", stop], home).stdout
+    assert "would move 1 orphan" in cli(["prune", "demo", "--min-age", "59", stop], home).stdout
+    assert "would move 1 orphan" in cli(["prune", "demo", "--min-age", "60"], home).stdout
+    for tiny in ("0", "59", "30s", "0.5"):
+        p = cli(["prune", "demo", "--min-age", tiny], home)
+        assert p.returncode == 2 and "--i-know-writers-are-stopped" in p.stderr and p.stdout == ""
+        p = cli(["prune", "demo", "--orphans", "--apply", "--min-age", tiny], home)
+        assert p.returncode == 2 and len(list((home / "demo" / "returns").glob("*.parquet"))) == 3
     for bad in ("soon", "-1h", "nan", ""):
         p = cli(["prune", "demo", "--min-age", bad], home)
         assert p.returncode == 2 and "--min-age" in p.stderr
@@ -505,3 +513,75 @@ def test_cli_partial_failure_exits_1(home, monkeypatch):
     monkeypatch.setattr(prune_mod, "retry_permission", flaky)
     p = cli(["prune", "demo", "--orphans", "--superseded", "--apply"], home)
     assert p.returncode == 1 and "could not process zzz.parquet" in p.stderr
+
+
+# -- the race guarantees: the plan is remade under the write lock, and the lock is held ------------
+
+
+def test_plan_is_recomputed_under_the_lock(led):
+    """A row lands between the lockless pre-plan and the locked plan, naming a file that was an orphan.
+
+    The file must not move. (Without the second plan the stale pre-plan would move it.)"""
+    target = "zzz.parquet"
+    real_txn = led._txn
+
+    def hooked():
+        raw.sql(led, "INSERT INTO trials (study, params, code_hash, data_hash, cache_key, status, n_obs, "
+                     "writer_id, seq) VALUES ('s','{}','c','d','zzz','ok',5,'w',97)")   # sha NULL: names zzz.parquet
+        return real_txn()
+    led._txn = hooked
+    try:
+        rep = led.prune(orphans=True, superseded=True, apply=True)
+    finally:
+        del led._txn
+    assert (led.root / "returns" / target).exists()
+    assert target not in {i.name for i in rep.done} and target not in {i.name for i in rep.items}
+    assert led.verify().ok and len(led.load_returns("zzz")) == 5
+
+
+def test_apply_waits_for_another_writers_lock(led):
+    """Another connection holds the write lock for a while: apply waits for it, and only then moves."""
+    import sqlite3
+    import threading
+    held, release = threading.Event(), threading.Event()
+    db = led.db_path
+
+    def holder():
+        con = sqlite3.connect(db, timeout=5)
+        con.isolation_level = None
+        con.execute("BEGIN IMMEDIATE")
+        held.set()
+        release.wait(30)
+        con.execute("ROLLBACK")
+        con.close()
+    t = threading.Thread(target=holder)
+    t.start()
+    assert held.wait(10)
+    threading.Timer(0.8, release.set).start()
+    before = _returns(led.root)
+    t0 = time.monotonic()
+    try:
+        led.prune(orphans=True, superseded=True, apply=True)
+    finally:
+        release.set()
+        t.join(30)
+    assert time.monotonic() - t0 >= 0.6, "prune did not wait for the write lock"
+    assert before != _returns(led.root) and _returns(led.root) == _current(led)
+
+
+def test_apply_raises_busy_when_the_lock_is_never_released(led, monkeypatch):
+    import sqlite3
+
+    from honestsweep.errors import LedgerBusyError
+    led.con.execute("PRAGMA busy_timeout=200")
+    holder = sqlite3.connect(led.db_path, timeout=5)
+    holder.isolation_level = None
+    holder.execute("BEGIN IMMEDIATE")
+    before = _returns(led.root)
+    try:
+        with pytest.raises(LedgerBusyError):
+            led.prune(orphans=True, superseded=True, apply=True)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert _returns(led.root) == before
