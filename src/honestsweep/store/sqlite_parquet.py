@@ -358,6 +358,13 @@ class SqliteParquetStore:
         cur = self.con.execute("SELECT * FROM trials ORDER BY trial_id")
         return [d[0] for d in cur.description], cur.fetchall()
 
+    def has_ok_rows(self, code_hash: str, data_hash: str) -> bool:
+        """True if some ok row was recorded for this code and data (one ``EXISTS``
+        query: no table load)."""
+        return self.con.execute(
+            "SELECT EXISTS(SELECT 1 FROM trials WHERE code_hash=? AND data_hash=? AND status='ok')",
+            (code_hash, data_hash)).fetchone()[0] == 1
+
     def count_rows(self) -> int:
         return int(self.con.execute("SELECT COUNT(*) FROM trials").fetchone()[0])
 

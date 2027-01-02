@@ -83,6 +83,9 @@ class Study:
         self._drift_diag: dg.Diagnostic | None = None
         self._identity_final = False  # True once a run/results/property took the per-run snapshot
         self._data_hash = data_id(data) if data is not None else None
+        # the Results that honest() reuses between calls: ((code_id, data_hash, ppy), Results). It
+        # re-reads the ledger itself when the ledger signature changes (see Results.snapshot)
+        self._honest_results: tuple | None = None
 
     @classmethod
     def open(cls, name: str, data=None, root: str | Path | None = None) -> Study:
@@ -97,6 +100,7 @@ class Study:
     def close(self) -> None:
         """Close the ledger's database connection. Safe to call twice. The study cannot be used
         afterwards (reopen it with ``Study.open``); ``with Study(...) as s:`` closes it for you."""
+        self._honest_results = None
         self.ledger.close()
 
     def __enter__(self) -> Self:
@@ -268,8 +272,8 @@ class Study:
             return keys[0]
         raise UsageTypeError("expected a cache_key string or a params dict, got " + type(ref).__name__)
 
-    def results(self) -> Results:
-        """Results for the registered strategy, built from the cache. Runs nothing."""
+    def _checked_ppy(self) -> int:
+        """The checks every ``results()``/``honest()`` makes; returns the stored or inferred ppy."""
         if self._fn is None:
             raise StrategyNotRegisteredError("no strategy registered: register one with @study.strategy "
                                "(the same function you ran) before calling results()")
@@ -277,17 +281,25 @@ class Study:
             raise MissingDataError("Study needs data=... to select the trials of the current data; "
                                "reopen with Study.open(name, data=...)")
         self._ensure_identity()
-        assert self._identity is not None  # _fn is set, so register() stored an identity
-        t = self.ledger.trials()
-        cached = t[(t["code_hash"] == self._identity.code_id) & (t["data_hash"] == self._data_hash)
-                   & (t["status"] == "ok")]
-        if cached.empty:
+        assert self._identity is not None and self._data_hash is not None  # _fn and data are set
+        if not self.ledger.has_ok_rows(self._identity.code_id, self._data_hash):
             raise ValueError("nothing cached for this strategy and data: call study.run(grid) first")
-        return Results(self, resolve_ppy(self.ledger, self.data))
+        return resolve_ppy(self.ledger, self.data)
+
+    def results(self) -> Results:
+        """Results for the registered strategy, built from the cache. Runs nothing."""
+        return Results(self, self._checked_ppy())
 
     def honest(self, S: int = 16, seed: int = 0):
-        """Shortcut for ``study.results().honest(S, seed)``."""
-        return self.results().honest(S=S, seed=seed, _depth=1)
+        """Shortcut for ``study.results().honest(S, seed)``. The Results behind it is kept between calls
+        (it re-reads the ledger when trials are added, and is dropped by ``reset()`` and ``close()``),
+        so a second call with other arguments does not read the Parquet files again."""
+        ppy = self._checked_ppy()
+        # code_hash and data_hash are redundant with the snapshot's ledger signature; kept as a defence
+        key = (self.code_hash, self._data_hash, ppy)
+        if self._honest_results is None or self._honest_results[0] != key:
+            self._honest_results = (key, Results(self, ppy))
+        return self._honest_results[1].honest(S=S, seed=seed, _depth=1)
 
     def reset(self, confirm: bool = False) -> Path:
         """Start the study over. The whole study folder is moved aside to ``<study>.reset-<timestamp>``
@@ -296,6 +308,7 @@ class Study:
         carried over. Do not reset while another process has the study open."""
         if not confirm:
             raise UsageError("reset() moves the study history aside; pass confirm=True")
+        self._honest_results = None
         return self.ledger.reset()
 
     # -- running ---------------------------------------------------------------
