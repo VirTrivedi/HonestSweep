@@ -52,10 +52,11 @@ class Results:
         return self._data_hash_arg if self._data_hash_arg is not None else self.study.data_hash
 
     def _study_diagnostics(self) -> tuple:
-        """What the strategy's identity says about itself: globals it reads but does not hash, and
-        state it changed during the last run."""
+        """What the strategy's identity says about itself: globals it reads but does not hash,
+        state it changed during the last run, and a reset that dropped trials from N."""
         return tuple(d for d in (getattr(self.study, "_identity_diag", None),
-                                 getattr(self.study, "_drift_diag", None)) if d is not None)
+                                 getattr(self.study, "_drift_diag", None),
+                                 getattr(self.study, "_reset_diag", None)) if d is not None)
 
     # -- the snapshot: the one place the ledger is read -----------------------------------------
     def snapshot(self) -> Snapshot:

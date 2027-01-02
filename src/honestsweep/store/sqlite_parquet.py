@@ -537,6 +537,7 @@ class SqliteParquetStore:
         while aside.exists():
             n += 1
             aside = root.with_name(f"{root.name}.reset-{stamp}-{n}")
+        n_moved = self.count_trials()
         carry = {t: self.con.execute(q).fetchall() for t, q in (
             ("external_trials", "SELECT ts, n, reason FROM external_trials ORDER BY id"),
             ("annotations", "SELECT ts, cache_key, note, tags FROM annotations ORDER BY id"),
@@ -558,5 +559,5 @@ class SqliteParquetStore:
                             carry["annotations"])
             con.executemany("INSERT INTO events (ts, message) VALUES (?, ?)", carry["events"])
             con.execute("INSERT INTO events (message) VALUES (?)",
-                        (f"study reset: history moved to {aside.name}",))
+                        (f"study reset: {n_moved} distinct trials moved to {aside.name}",))
         return aside

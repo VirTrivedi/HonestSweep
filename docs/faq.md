@@ -65,7 +65,7 @@ of its hash, so this adds trials. If it did not, the helper is reached dynamical
 **Why does `honest()` count failed trials?** A configuration that crashed was still something
 you tried and could have fixed and rerun. Dropping failures would let you hide search effort.
 
-**Can I reset the count?** `study.reset(confirm=True)` wipes the history and logs the event.
+**Can I reset the count?** `study.reset(confirm=True)` moves the history aside and N restarts from the external trials you declared (the old trials no longer count), so it un-deflates the study; the event is logged and `honest().diagnostics` says how many trials were moved. If you are continuing the same search, declare them first with `add_external_trials`.
 Starting a new study with a different name does the same silently, so keep one study per idea.
 
 Trials you ran elsewhere can be added to N with `study.add_external_trials(n, reason=...)`; that only ever raises N, and `reset` keeps it. External trials count toward the raw N (and `DSR, raw N`) only: they have no return series, so the effective-N estimate cannot include them, and `honest()` adds a flag saying so.

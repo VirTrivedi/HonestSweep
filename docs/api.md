@@ -99,7 +99,7 @@ Record that `n` more trials were run elsewhere; they count toward N in `honest()
 Attach a note and optional tags to an existing trial, by `cache_key` or params dict. Stored separately; trial rows are never changed. `Study.annotations()` lists them.
 
 ### `Study.reset(confirm=False) -> Path`
-Starts the study over without deleting anything: moves the whole study folder to `<study>.reset-<timestamp>` (next to it) and starts a new, empty one; returns the path of the old folder. Declared external trials, annotations and the event log are carried over; a `study reset` event is logged. Requires `confirm=True`. A handle that was open on the old folder is refused at its next write (`LedgerError`: reset or moved while open); do not reset while other processes use the study.
+Moves the whole study folder to `<study>.reset-<timestamp>` (next to it) and starts a new, empty one; returns the path of the old folder. Nothing is deleted. **After a reset, N restarts**: trials in the moved folder no longer count toward N, so the next `honest()` deflates only for trials run afterwards plus the external trials that were carried over. If you are continuing the same search, declare the old trials first with `add_external_trials(n, reason)` (it carries over), or do not reset. Declared external trials, annotations and the event log are carried over; returns files and trial rows stay in the moved folder. The logged event says how many distinct trials were moved (`study reset: 240 distinct trials moved to <folder>`), and `honest().diagnostics` carries the info diagnostic `study.reset_drops_n` with the same count. Requires `confirm=True`. A handle that was open on the old folder is refused at its next write (`LedgerError`: reset or moved while open); do not reset while other processes use the study.
 
 ### `Study.close()`
 Closes the ledger's database connection (safe to call twice). `Study` is also a context manager: `with Study("x", data=data) as study:` closes it on exit. A closed study cannot be used; reopen it with `Study.open`.
@@ -264,6 +264,7 @@ warning never changes a statistic or the verdict.
 | `n.few_trials` | caution | fewer than 20 successful trials, statistics are rough | `n_ok` |
 | `n.external` | info | external trials count toward raw N only | `n` |
 | `identity.uncaptured_global` | caution | the strategy reads module-level names that are not part of its `code_hash` (lists, dicts, sets, objects, project modules): changing them does not make a new trial | `names` |
+| `study.reset_drops_n` | info | the study was reset: the distinct trials in the moved folder no longer count toward N, which restarted at the carried external count. Shown on `honest().diagnostics` of the study that was reset | `n_moved`, `n_external`, `folder` |
 | `store.network_fs` | warning | the study folder is on a network filesystem: the ledger uses a rollback journal and is for one machine at a time | `fs_type`, `path` |
 | `identity.capture_drift` | warning | the strategy changed something it captures while a run executed (a memoize cache, a counter). The run's trials are recorded and returned, under the identity taken before the run; the next `run()` would see a different identity and rerun everything. The message names the variable and gives the exact `ignore_captures=[...]` | `names`, `ignore_captures` |
 

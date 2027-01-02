@@ -755,7 +755,7 @@ print("N after rerunning one version:", run(s, v1).honest().n_trials_raw)
 ValueError: reset() moves the study history aside; pass confirm=True
 rows after reset: 0
 files in the new returns folder: 0
-events: ['study reset: history moved']
+events: ['study reset: 3 distinct trials moved']
 N after rerunning one version: 3
 ```
 

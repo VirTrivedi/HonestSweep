@@ -26,6 +26,7 @@ n.external               info    external trials count toward raw N only
 identity.uncaptured_global caution the strategy reads globals that are not part of its code_hash
 identity.capture_drift   warning the strategy changed something it captures while it ran
 store.network_fs         warning the study folder is on a network filesystem: one host only, no WAL
+study.reset_drops_n      info    a reset moved trials aside: N restarted from the carried external count
 ======================== ======= =========================================================
 """
 from __future__ import annotations
@@ -52,6 +53,7 @@ __all__ = [
     "pbo_high",
     "render_cli",
     "render_warning",
+    "reset_drops_n",
     "reset_seen",
     "stats_undefined",
     "uncaptured_globals",
@@ -72,6 +74,7 @@ CODES: dict[str, tuple[str, str | None]] = {
     "identity.uncaptured_global": ("caution", None),
     "identity.capture_drift": ("warning", None),
     "store.network_fs": ("warning", "see docs/ledger-format.md, 'Network filesystems'"),
+    "study.reset_drops_n": ("info", None),
 }
 
 _SEEN: set = set()  # process-wide dedupe for warnings about things that do not change within a run
@@ -233,6 +236,14 @@ def few_trials(n_ok: int) -> Diagnostic:
 def external_trials(n: int) -> Diagnostic:
     return _make("n.external", f"{n} external trials count toward raw N only; effective N is "
                  "estimated from locally recorded trials", n=n)
+
+
+def reset_drops_n(n_moved: int, n_external: int, folder: str) -> Diagnostic:
+    return _make("study.reset_drops_n",
+                 f"this study was reset: {n_moved} distinct trials moved to {folder} no longer count toward N, "
+                 f"which restarted at the {n_external} external trials carried over. If you are continuing the "
+                 "same search, declare the old trials with add_external_trials(n, reason)",
+                 n_moved=n_moved, n_external=n_external, folder=folder)
 
 
 def uncaptured_globals(names: Iterable[str]) -> Diagnostic | None:

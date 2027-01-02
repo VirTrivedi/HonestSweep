@@ -277,7 +277,7 @@ def test_reset_moves_history_aside_and_keeps_declarations(tmp_path):
     assert s.trials().empty and list((s.root / "returns").iterdir()) == []
     assert s.external_trials()["n"].tolist() == [4] and len(s.annotations()) == 1
     msgs = [r[0] for r in store.live(s, "SELECT message FROM events")]
-    assert any(m.startswith("study reset: history moved to t.reset-") for m in msgs)
+    assert any(m.startswith("study reset: 2 distinct trials moved to t.reset-") for m in msgs)
     with hs.Study.open("t.reset-x", root=aside) as old:  # the old history opens, intact
         assert len(old.trials()) == 2 and len(list((aside / "returns").glob("*.parquet"))) == 2
         assert old.ledger.verify().ok
@@ -815,3 +815,35 @@ def test_returns_file_name_uses_a_16_digit_hash(led):
     name = store.returns_file(led, KEY).name
     assert name.removeprefix(KEY + ".").removesuffix(".parquet") == led.con.execute(
         "SELECT returns_sha256 FROM trials").fetchone()[0][:16]
+
+
+def test_reset_restarts_n_at_the_external_count_and_says_so(tmp_path):
+    s = _study(tmp_path)
+    s.run({"n": [1, 2, 3]}, n_jobs=1, progress=False)
+    s.add_external_trials(4, "notebook")
+    assert s.honest().n_trials_raw == 7
+    aside = s.reset(confirm=True)
+    msgs = [r[0] for r in store.live(s, "SELECT message FROM events")]
+    assert f"study reset: 3 distinct trials moved to {aside.name}" in msgs
+    s.run({"n": [1]}, n_jobs=1, progress=False)
+    h = s.honest()
+    assert h.n_trials_raw == 5  # 1 new trial + the 4 carried external; the 3 moved ones are gone
+    d = [x for x in h.diagnostics if x.code == "study.reset_drops_n"]
+    assert len(d) == 1 and d[0].severity == "info"
+    assert d[0].details["n_moved"] == 3 and d[0].details["n_external"] == 4
+    assert "3 distinct trials" in d[0].message and aside.name in d[0].message
+    assert "study.reset_drops_n" in [x["code"] for x in h.to_dict()["diagnostics"]]
+
+
+def test_reset_of_an_empty_study_has_no_drop_diagnostic(tmp_path):
+    s = _study(tmp_path)
+    s.reset(confirm=True)
+    msgs = [r[0] for r in store.live(s, "SELECT message FROM events")]
+    assert any(m.startswith("study reset: 0 distinct trials moved to ") for m in msgs)
+    s.run({"n": [1, 2]}, n_jobs=1, progress=False)
+    assert all(x.code != "study.reset_drops_n" for x in s.honest().diagnostics)
+
+
+def test_reset_docstring_states_that_n_restarts():
+    doc = " ".join(hs.Study.reset.__doc__.split())
+    assert "After a reset, N restarts" in doc and "add_external_trials" in doc

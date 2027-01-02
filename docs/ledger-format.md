@@ -153,7 +153,7 @@ A free-text log. `ts` defaults to `CURRENT_TIMESTAMP` (UTC, `YYYY-MM-DD HH:MM:SS
 | `ts` | TEXT | When the event was logged. |
 | `message` | TEXT | Event text. |
 
-Events written today: `study reset: history moved to <folder>`, logged by `Study.reset(confirm=True)` in the new study's log; `run N: this ledger was written under a different environment ...`, logged by a run under a changed Python or pandas (see `meta`); and
+Events written today: `study reset: <n> distinct trials moved to <folder>`, logged by `Study.reset(confirm=True)` in the new study's log; `run N: this ledger was written under a different environment ...`, logged by a run under a changed Python or pandas (see `meta`); and
 `external trials added: N (reason)`, logged by `Study.add_external_trials`. A ledger that was never reset and had no external trials added has an empty `events` table. Because
 `reset()` carries `events` over to the new study folder, this table is how you can tell that a history was
 moved aside.
