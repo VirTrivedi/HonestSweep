@@ -32,13 +32,20 @@ def check_not_emptied(con: sqlite3.Connection, root: Path, db_path: Path) -> Non
     study ever committed a trial (``first_write_done``). Before that, returns files without rows are
     only leftovers of a crash during the first trial: harmless. The connection is left open.
     """
-    if _trial_count(con):
-        return
-    files = list((root / "returns").glob("*.parquet"))
+    # Order matters. ``first_write_done`` is set only after the first row is committed, so "marker set"
+    # implies "a row existed at some earlier instant". Read the marker FIRST and count rows only if it
+    # is set: a count taken before a concurrent first write commits, then a marker read after that
+    # writer marked it, would be a false "lost history" on a fresh root that several processes open.
     try:
         done = bool(manifest.read(root).get("first_write_done"))
     except LedgerError:  # no readable manifest: files without rows are the only evidence left
-        done = bool(files)
+        if _trial_count(con):
+            return
+        done = bool(list((root / "returns").glob("*.parquet")))
+    else:
+        if not done or _trial_count(con):
+            return
+    files = list((root / "returns").glob("*.parquet"))
     if done:
         raise LedgerLostHistoryError(
             f"ledger {db_path} has no trials, but this study recorded some before ({len(files)} returns "
@@ -59,7 +66,7 @@ class Problem:
 class IntegrityReport:
     """What ``Ledger.verify()`` found. ``problems`` is empty for a healthy ledger; ``orphans`` are
     returns files without a row (harmless: a crash between the file and the row leaves one);
-    ``superseded`` are files of older rows that a forced rerun replaced (kept as history)."""
+    ``superseded`` are files of older rows that a forced rerun replaced and that are still on disk."""
     checked: int = 0
     problems: list[Problem] = field(default_factory=list)
     superseded: list[str] = field(default_factory=list)
@@ -124,7 +131,9 @@ def verify(con: sqlite3.Connection, root: Path) -> IntegrityReport:
         if is_safe_key(key):
             with contextlib.suppress(LedgerCorruptError):
                 current.add(path_for(root, key, sha).name)
-    rep.superseded = sorted(n.removesuffix(".parquet") for n in referenced - current)
+    # only files still on disk: after ``Ledger.prune`` the older rows stay but their files are gone
+    rep.superseded = sorted(n.removesuffix(".parquet") for n in referenced - current
+                            if (root / "returns" / n).exists())
     rep.orphans = sorted(p.name.removesuffix(".parquet") for p in (root / "returns").glob("*.parquet")
                          if p.name not in referenced)
     return rep

@@ -811,3 +811,23 @@ def test_robustness_does_not_load_sklearn_or_scipy_stats(tmp_path):
     r = run_py("-c", code)
     assert r.returncode == 0, r.stderr
     assert "MODE lattice []" in r.stdout
+
+
+def test_proposed_rows_are_excluded_through_the_ledgers_origin(tmp_path):
+    """include_adaptive=False leaves out rows whose derived origin is 'proposed' (a proposals row whose basis
+    predates them), not only Optuna rows; a proposal listing a config that already ran does not relabel it."""
+    s = hs.Study("prop", data=g.noise(0), root=tmp_path / "prop")
+    s.strategy(g.lag_momentum)
+    s.run({"lookback": [3, 5, 8, 10, 15], "lag": [1, 2, 3]}, n_jobs=1, progress=False)
+    res = s.results()
+    base = res.robustness()
+    assert base.n_adaptive_excluded == 0 and base.n_scoped == 15
+    tr = s.ledger.trials()
+    keys = [k for k in tr["cache_key"] if k != base.best_cache_key][:3]
+    s.ledger.add_proposal("refine", {"last_trial_id": 0}, [{"cache_key": k, "params": {}, "reason": "t"} for k in keys])
+    r = s.results().robustness()
+    assert r.n_adaptive_excluded == 3 and r.n_scoped == 12 and r is not base
+    inc = s.results().robustness(include_adaptive=True)
+    assert inc.n_adaptive_included == 3 and "robust.adaptive" in codes(inc)
+    assert s.results().honest().to_dict() == res.honest().to_dict()
+    s.ledger.close()

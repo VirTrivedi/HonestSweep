@@ -293,7 +293,7 @@ one ordered key every cell is occupied by construction, so a one-parameter study
 one-parameter random sample: it is then an *irregular lattice*, whose neighbours are the next smaller and larger
 value by rank, however far away that is. Read the step (`value` of each neighbour) next to the score there. The only
 exception is a study whose included trials are all adaptive (a pure Optuna study), which is scatter mode. Numeric
-values within a relative \(10^{-9}\) of each other (`0.1 + 0.2` and `0.3`) are one axis value; the cell keeps the higher
+values within a relative \(10^{-9}\) of each other (`0.1 + 0.2` and `0.3`) are one axis value (merging is single-linkage: a chain of values each within that tolerance of the next is one value); the cell keeps the higher
 Sharpe. A config with a non-finite value (`nan`, `inf`) in a numeric key that has at least 3 other distinct values is
 *off-lattice*: it cannot be placed on that axis, so it is left out of the analysis and counted in `n_off_lattice`. For each ordered key \(i\), with sorted distinct values
 \(v_1 < \dots < v_m\) and the best at index \(j\), the axial neighbours are the configurations equal to \(b\) in every

@@ -1,0 +1,58 @@
+"""Generate the 0.4.0-written ledger fixture and its expected outputs.
+
+Run with the PUBLISHED honestsweep 0.4.0 importable (a scratch venv with `pip install honestsweep==0.4.0`):
+    python generate.py.txt <out_dir>
+It writes <out_dir>/study (the ledger), <out_dir>/expected_honest.json, <out_dir>/expected_export.csv and
+<out_dir>/expected_report.txt (the visible text of the HTML report), all produced by 0.4.0 code.
+"""
+import json, os, shutil, socket, subprocess, sys
+from html.parser import HTMLParser
+socket.gethostname = lambda: "fixture-host"
+import numpy as np, pandas as pd
+import honestsweep as hs
+assert hs.__version__ == "0.4.0", hs.__version__
+out = sys.argv[1]
+shutil.rmtree(out, ignore_errors=True)
+os.makedirs(out)
+study = os.path.join(out, "study")
+idx = pd.bdate_range("2021-01-04", periods=60)
+data = pd.DataFrame({"ret": np.random.default_rng(7).normal(0.0005, 0.01, 60)}, index=idx)
+st = hs.Study("old040", data=data, root=study)
+@st.strategy
+def scale(data, a, b):
+    if b == 3:
+        return data["ret"] * 0.0 + 0.001  # constant: recorded as failed (undefined_vol), no traceback
+    return data["ret"] * (1 + a / 10) + b * 0.0001
+res = st.run({"a": [1, 2, 3], "b": [1, 2, 3]}, n_jobs=1, progress=False)
+st.add_external_trials(4, "fixture: tried elsewhere")
+key = res.trials["cache_key"].iloc[0]
+st.annotate(key, "fixture note", tags=["fixture"])
+st.run({"a": [1, 2, 3], "b": [1, 2, 3]}, n_jobs=1, progress=False)  # all cache hits / failed retries
+st.ledger.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+st.close()
+env = {**os.environ, "HONESTSWEEP_HOME": out}  # the CLI takes a study name under HONESTSWEEP_HOME
+cli = [sys.executable, "-c", "import sys; from honestsweep.cli import main; sys.exit(main(sys.argv[1:]))"]
+with open(os.path.join(out, "expected_honest.json"), "wb") as f:
+    subprocess.run([*cli, "show", "study", "--json"], check=True, env=env, stdout=f)
+subprocess.run([*cli, "export", "study", "--format", "csv", "--out", os.path.join(out, "expected_export.csv")],
+               check=True, env=env)
+subprocess.run([*cli, "report", "study", "-o", os.path.join(out, "report.html")], check=True, env=env)
+
+class Visible(HTMLParser):
+    def __init__(self):
+        super().__init__(); self.skip = 0; self.lines = []
+    def handle_starttag(self, tag, attrs):
+        self.skip += tag in ("script", "style")
+    def handle_endtag(self, tag):
+        self.skip -= tag in ("script", "style")
+    def handle_data(self, data):
+        if not self.skip:
+            self.lines += [" ".join(x.split()) for x in data.splitlines() if x.strip()]
+v = Visible()
+with open(os.path.join(out, "report.html"), encoding="utf-8") as f:
+    v.feed(f.read())
+os.remove(os.path.join(out, "report.html"))
+with open(os.path.join(out, "expected_report.txt"), "w", encoding="utf-8") as f:
+    f.write("\n".join(v.lines) + "\n")
+for r, d, f in os.walk(study):
+    for x in f: print(os.path.join(r, x), os.path.getsize(os.path.join(r, x)))

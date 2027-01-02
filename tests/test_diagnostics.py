@@ -53,6 +53,7 @@ BUILDERS = {
     "n.few_trials": lambda: dg.few_trials(5),
     "n.external": lambda: dg.external_trials(7),
     "store.network_fs": lambda: dg.network_fs("nfs4", "/mnt/x"),
+    "run.pool_overhead": lambda: dg.pool_overhead(4, 3e-4, 0.98, 0.24, 200),
     "identity.uncaptured_global": lambda: dg.uncaptured_globals(["CFG", "WEIGHTS"]),
     "robust.spike": lambda: dg.robust_spike(0.3, 0.6, 4, 0.5, 0.8),
     "robust.edge": lambda: dg.robust_edge(["lookback"]),

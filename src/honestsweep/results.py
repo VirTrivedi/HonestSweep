@@ -23,6 +23,7 @@ from .analysis import (
     compute_robustness,
     data_window_stats,
 )
+from .analysis.origin import ADAPTIVE_ORIGINS, derive_origin
 from .diagnostics import Channel
 from .ppy import check_periods_per_year, periods_per_year_from_meta
 from .store import is_safe_key
@@ -175,13 +176,10 @@ class Results:
                                   adaptive_keys=self._adaptive_keys())
 
     def _adaptive_keys(self) -> frozenset:
-        """Cache keys known to be adaptive beyond the ledger's ``optuna_trial`` marker. Empty until the
-        ledger records proposals (they will come through ``trial_origin``)."""
-        origin = getattr(self, "trial_origin", None)
-        if origin is None:
-            return frozenset()
-        s = origin()
-        return frozenset(s.index[s != "grid"])
+        """Cache keys whose origin is adaptive (``optuna`` or ``proposed``), derived from the ledger's trials
+        and proposals by ``derive_origin``; a ledger without a proposals table has no ``proposed`` keys."""
+        origin = derive_origin(self.snapshot().all_trials, self.study.ledger.proposals())
+        return frozenset(origin.index[origin.isin(ADAPTIVE_ORIGINS)])
 
     def report(self, path: str = "report.html") -> str:
         from .report import write_report

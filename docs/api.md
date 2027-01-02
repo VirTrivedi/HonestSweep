@@ -44,7 +44,7 @@ file; it raises `StrategyNotRegisteredError` or `MissingDataError` when either i
 |---|---|
 | `grid` | dict of parameter name to values (Cartesian product), or a list of parameter dicts |
 | `backend` | `"local"` or `"ray"` |
-| `n_jobs` | worker processes: `None` or `-1` = all CPUs, a positive `N` = N workers, `1` = in-process. `0`, `-2` and other values raise `ValueError`. For Ray, a positive `N` caps in-flight trials and `None`/`-1` mean no cap |
+| `n_jobs` | worker processes: `None` or `-1` = all CPUs, a positive `N` = N workers, `1` = in-process. An integer always means what it says. `"auto"` (local backend, no `timeout`) runs the first 3 trials in-process, records them like any other, and starts the pool for the rest only if their median time projects a serial run of more than 1.4 s (twice the pool start cost); see [Backends](guide.md#backends). `0`, `-2` and other values raise `ValueError`. For Ray, a positive `N` is a hard cap on in-flight trials and `None`/`-1` mean a window of `max(8, 4 x cluster CPUs)`; `"auto"` is rejected there and with `timeout` |
 | `periods_per_year` | annualization factor, a finite number > 0 (`ValueError` otherwise); inferred from the index frequency if `None` |
 | `force` | rerun cached configurations (never adds to N; the latest result replaces the stored one) |
 | `progress` | `None` (default): show the tqdm bar only when stderr is a TTY or notebook; `True`/`False` force it. `HONESTSWEEP_PROGRESS=0/1` applies when `None`. The bar goes to stderr |
@@ -200,7 +200,7 @@ Pure functions, no I/O. Every id is prefixed `v1-`.
 
 The storage layer. `Study`, `Results`, the Optuna adapter and the CLI use it only through the `Store`
 protocol (no SQL, no file paths); `Study.ledger` is the open store. One implementation ships,
-`SqliteParquetStore`, also importable as `Ledger`: see [the ledger format](ledger-format.md).
+`SqliteParquetStore`, also importable as `Ledger`: see [the ledger format](ledger-format.md). 0.5.0 adds two methods to `Store`, `add_proposal` and `proposals`: third-party stores must implement them (a store without them fails with `AttributeError` only when a proposal is recorded or listed).
 
 | Name | Meaning |
 |---|---|
@@ -214,9 +214,12 @@ protocol (no SQL, no file paths); `Study.ledger` is the open store. One implemen
 | `Ledger.returns_file_ok(cache_key, n_obs, sha256=None)` | `True` if the Parquet file for `cache_key` exists, has a `returns` column and as many rows as the ledger records; a failing file is re-run by `Study.run` rather than treated as a hit |
 | `Ledger.load_returns(cache_key)` | the returns of a trial, checked against the SHA-256 and row count its row recorded (`LedgerCorruptError` if the file changed) |
 | `Ledger.verify()` | an `IntegrityReport` (`.ok`, `.checked`, `.problems`, `.orphans`): every trial's newest `ok` row against its returns file |
+| `Ledger.prune(orphans=False, superseded=False, min_age=3600.0, apply=False, delete=False)` | a `PruneReport`: move (or with `delete=True` delete) returns files `verify()` lists as orphan or superseded, to `returns-pruned/<UTC timestamp>/`. A dry run by default; `apply=True` needs a category named; files younger than `min_age` seconds, and any file the newest `ok` row of a cache key refers to, are never touched; refuses a ledger with no rows. No row changes; one `events` row records it |
+| `Store.prune(...)` | `prune` is a method of the `Store` protocol since 0.5.0: a third-party store must implement it (it may raise `NotImplementedError`, and then `honestsweep prune` fails for that store) |
 | `Ledger.count_trials(external=False)`, `Ledger.count_rows()` | N (distinct `(code_hash, params)`, plus external trials if asked) and the number of rows |
 | `Ledger.has_ok_rows(code_hash, data_hash)` | whether any `ok` row exists for that code and data (an `EXISTS` query, no table load) |
 | `Ledger.add_code_version(code_hash, source)`, `Ledger.code_versions()` | record (once per `code_hash`) and list the normalized strategy source kept in the `code_versions` table |
+| `Ledger.add_proposal(kind, basis, configs, options=None, run_id=None)`, `Ledger.proposals()` | record (append-only) and list proposals, the `proposals` table added in 0.5.0: created in the write transaction of the first proposal for a 0.4.x ledger, never on open; `proposals()` is an empty frame where the table is absent |
 | `Ledger.reset()` | what `Study.reset(confirm=True)` calls: moves the study folder aside; returns the folder the old history was moved to (`<study>.reset-<timestamp>`) |
 
 ## `honestsweep.errors`
@@ -287,6 +290,7 @@ warning never changes a statistic or the verdict.
 | `robust.scope` | info | `Results.robustness()` only: other code versions exist; only the best's was used | `n_other_versions`, `n_other_trials` |
 | `robust.not_applicable` | info | `Results.robustness()` only: no ordered parameter or fewer than 6 trials (mode `none`), or the best Sharpe is not above 1e-9 per period | `reason` |
 | `identity.capture_drift` | warning | the strategy changed something it captures while a run executed (a memoize cache, a counter). The run's trials are recorded and returned, under the identity taken before the run; the next `run()` would see a different identity and rerun everything. The message names the variable and gives the exact `ignore_captures=[...]` | `names`, `ignore_captures` |
+| `run.pool_overhead` | info | a run on the local process pool took longer than the serial estimate (the trials' measured times plus the time spent recording them) and the median trial took under 1 ms: `n_jobs=N` was probably slower than `n_jobs=1`. Measured facts only, timing is machine dependent, so it is never a warning, never changes a number and is not part of `honest()`; read it from `Study.run_diagnostics` (it is also written to the ledger's event log). Not raised for `n_jobs="auto"` or a `timeout` run | `n_jobs`, `median_trial_s`, `wall_s`, `serial_estimate_s`, `n_trials` |
 
 | Name | Meaning |
 |---|---|
@@ -295,7 +299,7 @@ warning never changes a statistic or the verdict.
 | `Channel` | collects diagnostics; `emit(d, once=..., scope=..., context=..., stacklevel=2)` also raises a `UserWarning` for a `warning`-severity one, `collect(d)` only records it |
 | `render_warning(d, context="")`, `render_cli(d)` | the Python-warning text and the `honestsweep show` line |
 | `reset_seen()` | forget which once-per-process warnings were already shown |
-| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs`, `robust_spike`, `robust_edge`, `robust_thin`, `robust_adaptive`, `robust_scope`, `robust_not_applicable` | the builders: the one place each code's message is written |
+| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs`, `pool_overhead` | the builders: the one place each code's message is written, `robust_spike`, `robust_edge`, `robust_thin`, `robust_adaptive`, `robust_scope`, `robust_not_applicable` |
 
 ## `honestsweep.stats`
 
@@ -335,9 +339,11 @@ honestsweep ls
 honestsweep show <study> [--json]
 honestsweep export <study> [--format csv|json] [--out FILE]
 honestsweep verify <study> [--json]
+honestsweep prune <study> [--orphans] [--superseded] [--min-age 1h] [--apply] [--delete] [--json]
 honestsweep report <study> [-o report.html]
 ```
 
 `verify` wraps `Ledger.verify()` (`IntegrityReport`): exit 0 when clean, 1 when a returns file is
 missing, unreadable, the wrong length or fails its checksum; orphan and superseded files are listed
-as information only. See the [guide](guide.md#cli) for the output and the exit codes.
+as information only. `prune` needs `--i-know-writers-are-stopped` for a `--min-age` below 60 seconds. `prune` wraps `Ledger.prune()` (`PruneReport`) and is a dry run unless `--apply`.
+See the [guide](guide.md#cli) for the output and the exit codes.
