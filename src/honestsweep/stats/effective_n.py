@@ -7,8 +7,6 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from sklearn.cluster import KMeans
-from sklearn.metrics import silhouette_score
 
 from .core import CONST_REL_TOL
 
@@ -200,6 +198,9 @@ def effective_n_clustering(returns_df, max_trials: int = 2000, seed: int = 0):
     if off.min() > HIGH_CORR:
         return 1, ones, np.arange(N)
     D = np.sqrt(np.clip((1 - c) / 2, 0, None))
+    from sklearn.cluster import KMeans  # lazy: sklearn is slow to import
+    from sklearn.metrics import silhouette_score
+
     _prime_cpu_count()
     kmax = min(m - 1, max(2, m // 2), 50)
     best_k, best_s, best_lab = 1, -np.inf, np.zeros(m, dtype=int)

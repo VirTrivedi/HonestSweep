@@ -259,6 +259,10 @@ class SqliteParquetStore:
 
     # -- meta and events ---------------------------------------------------------
     def set_meta(self, key: str, value: Any) -> None:
+        self._writable()
+        self._check_same_file()
+        if self.get_meta(key) == str(value):  # already that value: no write transaction
+            return
         with self._txn() as con:
             con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, str(value)))
 
@@ -435,6 +439,9 @@ class SqliteParquetStore:
         """Remember the normalized source of a strategy, once per ``code_hash`` (idempotent)."""
         if self.readonly:
             return
+        self._check_same_file()
+        if self.con.execute("SELECT 1 FROM code_versions WHERE code_hash=?", (code_hash,)).fetchone():
+            return  # already recorded (append-only table): no write transaction
         with self._txn() as con:
             con.execute("INSERT OR IGNORE INTO code_versions (code_hash, source) VALUES (?, ?)",
                         (code_hash, source))
@@ -474,11 +481,18 @@ class SqliteParquetStore:
         """
         if self.readonly:
             return
+        self._check_same_file()
+        if self.con.execute("SELECT 1 FROM trials LIMIT 1").fetchone() is not None:
+            return  # a ledger with trials never records its env: no write transaction
+        env = _env.current_env()
+        have = {k for (k,) in self.con.execute("SELECT key FROM meta WHERE key LIKE 'env!_%' ESCAPE '!'")}
+        if set(env) <= have:
+            return  # every key already recorded and a key is never overwritten
         with self._txn() as con:
             if con.execute("SELECT 1 FROM trials LIMIT 1").fetchone() is not None:
                 return
             con.executemany("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
-                            list(_env.current_env().items()))
+                            list(env.items()))
 
     def env_mismatches(self) -> list[str]:
         rec = dict(self.con.execute("SELECT key, value FROM meta WHERE key LIKE 'env!_%' ESCAPE '!'"))
