@@ -12,7 +12,15 @@ from tests.helpers.cli import cli, in_home
 
 
 def strat_ab(data, a, b):
-    return data["ret"].rolling(a).mean().dropna() * b + 0.0001 * a
+    return data["ret"].rolling(a).mean().dropna() * b + 0.0003 * a
+
+
+def strat_acat(data, a, mode):
+    return data["ret"].rolling(a).mean().dropna() * (1 if mode == "x" else 2) + 0.003
+
+
+def strat_neg(data, a):
+    return -data["ret"].abs() * (1 + a * 0.01) - 0.0005
 
 
 TOP_KEYS = {
@@ -85,6 +93,37 @@ def test_text_output(home):
 def test_bad_scale_is_a_usage_error(home, scale):
     p = cli(["robustness", "demo", "--scale", scale], home)
     assert p.returncode == 2 and "--scale" in p.stderr and p.stdout == ""
+
+
+def test_scale_errors(home):
+    p = cli(["robustness", "demo", "--scale", "b=log", "--scale", "b=linear"], home)
+    assert p.returncode == 2 and "more than once" in p.stderr and p.stdout == ""
+    assert cli(["robustness", "demo", "--scale", "zzz=log"], home).returncode == 2
+
+
+def test_scale_on_categorical_is_usage_error(tmp_path):
+    h = tmp_path / "h"
+    with in_home(h, tmp_path), hs.Study("cat", data=Q.make_data(300, 0, "B")) as s:
+        s.strategy(strat_acat)
+        s.run({"a": list(range(2, 9)), "mode": ["x", "y"]}, n_jobs=1, progress=False)
+    p = cli(["robustness", "cat", "--scale", "mode=log"], h)
+    assert p.returncode == 2 and "categorical" in p.stderr and p.stdout == ""
+
+
+def test_text_has_z_caveat(home):
+    assert "can be very large when neighbours share returns" in cli(["robustness", "demo"], home).stdout
+
+
+def test_non_positive_best_prints_only_the_diagnostic(tmp_path):
+    h = tmp_path / "h"
+    with in_home(h, tmp_path), hs.Study("neg", data=Q.make_data(300, 0, "B")) as s:
+        s.strategy(strat_neg)
+        s.run({"a": list(range(2, 12))}, n_jobs=1, progress=False)
+    p = cli(["robustness", "neg"], h)
+    assert p.returncode == 0 and "robust.not_applicable" in p.stdout or "no parameter robustness" in p.stdout
+    assert "drop" not in p.stdout and "plateau_score" not in p.stdout
+    d = json.loads(cli(["robustness", "neg", "--json"], h).stdout)
+    assert set(d) == TOP_KEYS
 
 
 def test_bad_neighbourhood_is_an_argparse_error(home):

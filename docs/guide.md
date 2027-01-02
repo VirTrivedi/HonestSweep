@@ -264,8 +264,9 @@ curve; effective N versus N (with the method used); MinTRL versus the observed s
 says so when the sample is shorter); and a sortable table of all trials with code versions seen.
 
 **Parameter robustness section.** When `res.robustness()` finds a parameter neighbourhood (mode
-`lattice` or `scatter`; the section is absent for mode `none`: no ordered parameter, fewer than 6 trials or a
-best Sharpe that is not positive), the report adds it after the parameter heatmap: a summary line (plateau
+`lattice` or `scatter`; the section is absent for mode `none`: no ordered parameter, fewer than 6 trials; when the
+best Sharpe is not positive it shows only a note and the `robust.not_applicable` diagnostic, with no table or
+chart), the report adds it after the parameter heatmap: a summary line (plateau
 score, worst retention, neighbours found of slots) with the `robust.*` diagnostics; a table with each ordered
 parameter's value, Sharpe, drop and `z` one step below and above the best; one profile line chart per ordered
 parameter (at most 6, the most sensitive first; every other parameter held at the best's value); a slice
@@ -313,7 +314,8 @@ empty study exits 1.
 `plateau_score`, `median_retention`, `worst_retention`, `n_slots`, `n_found`, `axes`, `diagnostics`,
 `thresholds_version`, `options` and the rest listed in [`Robustness`](api.md#honestsweepanalysis)). It is a
 separate command on purpose: `show --json` is unchanged. Options: `--neighbourhood axial|full`,
-`--include-adaptive`, and `--scale NAME=linear|log` (repeatable); they are the arguments of
+`--include-adaptive`, and `--scale NAME=linear|log` (repeatable, once per ordered parameter; a categorical or
+unknown name is a usage error); they are the arguments of
 `Results.robustness()` and are recorded in the output's `options`. Exit 0 on success (including mode `none`),
 1 when no trial succeeded (ledger errors keep their usual exit codes), 2 for a bad option. Trying several options and keeping the
 flattering result is a forking path the library cannot count.

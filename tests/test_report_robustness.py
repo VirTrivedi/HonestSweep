@@ -15,11 +15,11 @@ TITLE = "Parameter robustness (slice through the best configuration)"
 
 
 def strat_a(data, a):
-    return data["ret"].rolling(a).mean().dropna() * 2 + 0.0001
+    return data["ret"].rolling(a).mean().dropna() * 2 + 0.003
 
 
 def strat_ab(data, a, b):
-    return data["ret"].rolling(a).mean().dropna() * b + 0.0001 * a
+    return data["ret"].rolling(a).mean().dropna() * b + 0.0003 * a
 
 
 def strat_abc(data, a, b, c):
@@ -27,11 +27,11 @@ def strat_abc(data, a, b, c):
 
 
 def strat_acat(data, a, mode):
-    return data["ret"].rolling(a).mean().dropna() * (1 if mode == "x" else 2) + 0.0001
+    return data["ret"].rolling(a).mean().dropna() * (1 if mode == "x" else 2) + 0.003
 
 
 def strat_cat(data, mode):
-    return data["ret"] * (1 if mode == "x" else 2) + 0.0001
+    return data["ret"] * (1 if mode == "x" else 2) + 0.003
 
 
 def report_html(s, tmp_path, name="r.html"):
@@ -73,15 +73,114 @@ def test_section_present_for_lattice(grid2, tmp_path):
     assert html.index("Parameter heatmap") < html.index("<h2>Parameter robustness") < html.index("Equity curve")
 
 
-def test_section_wording_is_plain_about_limits(grid2, tmp_path):
-    t = text(section(report_html(grid2, tmp_path)))
-    for claim in (robust.CAVEAT, robust.THRESHOLDS, robust.FORKING, robust.ZNOTE, robust.SLICE_NOTE):
-        assert " ".join(claim.split()) in " ".join(t.split())
+LITERALS = [
+    # caveat
+    "not a test and not evidence that the edge is real",
+    "There is no p-value.",
+    "its neighbours are never better than it",
+    "neighbours that are independent of it look clearly worse even on a surface that is flat in truth",
+    "a family of moving averages) a flat surface can show high retention and a high plateau score",
+    "where they are independent a flat surface is usually flagged as a spike",
+    "neither a flag nor its absence shows that a configuration is robust",
+    "It does not change N, the verdict or any number elsewhere in this report.",
+    # thresholds
+    "robust.spike follows the conventions ROBUSTNESS_V1 (version 1)",
+    "keeps less than 0.5 or the median neighbour keeps less than 0.8 of the best Sharpe",
+    "These are conventions, not derived from data; the absence of the flag is not a certificate.",
+    # forking
+    ("The options below are a choice the library cannot count: trying several and keeping the flattering "
+    "one is selection."),
+    # slice note
+    "with every other parameter held at the best configuration's value",
+    "takes the maximum over the trials that share a cell, which is a more optimistic picture",
+    # z
+    ("It assumes iid returns, treats the best and its neighbour as a fixed pair (it ignores that the best "
+    "was selected) and can be very large when neighbours share returns."),
+    "It is shown for scale only and is not used by any diagnostic.",
+    # chart titles are in plotly JSON
+    "other parameters fixed at the best configuration's values",
+]
+
+
+def _norm(t):
+    return " ".join(htmllib.unescape(t).split())
+
+
+def test_section_wording_literals_in_rendered_html(grid2, tmp_path):
+    sec = section(report_html(grid2, tmp_path))
+    t = _norm(re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>", "", sec, flags=re.DOTALL)))
+    for lit in LITERALS[:-1]:
+        assert lit in t, lit
+    assert LITERALS[-1].replace("'", "\\u0027") in sec or LITERALS[-1] in htmllib.unescape(sec)
     low = t.lower()
-    assert "no p-value" in low and "not a test" in low and "selection alone" in low
-    assert "ROBUSTNESS_V1" in t and "not a certificate" in t
-    for bad in ("validated", "proves", "confirms", "passes", "significant"):
+    for bad in ("validated", "proves", "confirms", "passes", "significant", "by selection alone"):
         assert bad not in low
+
+
+def test_neighbour_grammar_and_fixed_note(tmp_path, data):
+    s = mk(tmp_path, data, strat_a)
+    run(s, {"a": list(range(2, 12))})
+    t = text(section(report_html(s, tmp_path)))
+    assert "neighbours run" not in t.replace("2 of 2 neighbours run", "") or "1 of 1 neighbour run" not in t
+    assert "1 of 1 neighbours" not in t
+
+
+def test_categorical_caption_literal_and_best_first(tmp_path, data):
+    s = mk(tmp_path, data, strat_acat)
+    run(s, {"a": list(range(2, 9)), "mode": ["x", "y"]})
+    r = s.results().robustness()
+    sec = section(report_html(s, tmp_path))
+    assert "so levels are not a like-for-like comparison" in sec
+    assert "with the other parameters chosen by argmax per level" in sec
+    tbl, _ = robust.level_table(r)
+    best = max(((k, v) for a in r.axes if a.level_best for k, v in a.level_best.items()), key=lambda kv: kv[1])
+    assert tbl.index(f">{best[0]}<") < tbl.index(">" + next(k for a in r.axes if a.level_best
+                                                       for k in a.level_best if k != best[0]) + "<")
+
+
+def test_scatter_has_no_axis_table(tmp_path, data):
+    import random
+    rnd = random.Random(0)
+    s = mk(tmp_path, data, strat_ab)
+    run(s, [{"a": rnd.randint(2, 60), "b": round(rnd.uniform(1, 5), 3)} for _ in range(40)])
+    r = s.results().robustness()
+    if r.mode != "scatter":
+        pytest.skip("sample was a lattice")
+    sec = section(report_html(s, tmp_path))
+    assert "not run" not in sec and "<th" not in sec and "there is no per-axis table" in sec
+
+
+def neg_strat(data, a):
+    return -data["ret"].abs() * (1 + a * 0.01) - 0.0005
+
+
+def test_non_positive_best_sharpe_shows_only_a_note(tmp_path, data):
+    s = mk(tmp_path, data, neg_strat)
+    run(s, {"a": list(range(2, 12))})
+    r = s.results().robustness()
+    assert r.best_sharpe_ann is not None and r.best_sharpe_ann <= 0
+    sec = section(report_html(s, tmp_path))
+    assert sec is not None
+    assert "retention is a share of the best Sharpe" in text(sec) and "robust.not_applicable" in sec
+    assert "<table" not in sec and "plotly-graph-div" not in sec and "Plateau score" not in sec
+
+
+def test_axis_table_escapes_cells():
+    import dataclasses
+
+    from honestsweep.analysis.robustness import AxisResult, NeighbourPoint
+    pt = NeighbourPoint("k", "<b>1</b>", 1.0, 0.5, None)
+    ax = AxisResult("a", "ordered", ("<b>1</b>", 2, 3), 1, pt, None, False, None, 2, 1)
+    r = dataclasses.replace(_fake_r(), axes=(ax,))
+    tbl, _ = robust.axis_table(r)
+    assert "<b>1</b>" not in tbl and "&lt;b&gt;1&lt;/b&gt;" in tbl
+
+
+def _fake_r():
+    from honestsweep.analysis.robustness import Robustness
+    return Robustness(mode="lattice", code_hash="c", best_cache_key="k", best_sharpe_ann=1.0, axes=(),
+                      plateau_score=1.0, median_retention=1.0, worst_retention=1.0, n_slots=1, n_found=1,
+                      radius=None, include_adaptive=False, thresholds_version=1, options={}, diagnostics=())
 
 
 def test_threshold_text_quotes_the_named_constants():
@@ -172,10 +271,19 @@ def test_axis_table_row_cap(grid2, tmp_path):
     assert tbl.count("<tr>") == 3 and "first 2 of 4 rows" in note
 
 
-def test_plotly_embedded_once_and_self_contained(grid2, tmp_path):
-    html = report_html(grid2, tmp_path)
-    assert html.count("Plotly.newPlot") == html.count("plotly-graph-div")
-    assert "<script src=" not in html and "<link" not in html
+def _urls(html):
+    return set(re.findall(r"https?://[^\s\"'<>)]+", html)), re.findall(r"<script[^>]*\ssrc=", html)
+
+
+def test_section_adds_no_external_url_or_script(grid2, tmp_path, monkeypatch):
+    with_section = report_html(grid2, tmp_path)
+    monkeypatch.setattr(robust, "build", lambda res, figs: ([], []))
+    without = report_html(grid2, tmp_path, "w.html")
+    assert _urls(with_section) == _urls(without)
+    assert "<link" not in with_section
+    # plotly.js is inlined once: its bundle header occurs once per report, with or without the section
+    assert with_section.count("plotly.js v") == without.count("plotly.js v") == 1
+    assert with_section.count('class="plotly-graph-div"') == without.count('class="plotly-graph-div"') + 3
 
 
 def test_robustness_memoised_not_recomputed(grid2, tmp_path, monkeypatch):

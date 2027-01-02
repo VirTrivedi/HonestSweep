@@ -246,6 +246,8 @@ def _parse_scale(items: list[str]) -> dict[str, Literal["linear", "log"]]:
         name, sep, how = it.rpartition("=")
         if not sep or not name or how not in ("linear", "log"):
             raise UsageError(f"--scale {it!r}: expected NAME=linear or NAME=log")
+        if name in out:
+            raise UsageError(f"--scale {name!r} given more than once")
         out[name] = "log" if how == "log" else "linear"
     return out
 
@@ -259,11 +261,14 @@ def _robustness(a, s) -> int:
         print("no successful trials", file=sys.stderr); return 1
     res = Results(s, _ledger_ppy(s), data_hash=ok.iloc[-1]["data_hash"])
     r = res.robustness(neighbourhood=a.neighbourhood, include_adaptive=a.include_adaptive, scale=scale or None)
+    cat = sorted(ax.name for ax in r.axes if ax.kind == "categorical" and ax.name in scale)
+    if cat:
+        raise UsageError(f"--scale applies to ordered (numeric) parameters; {cat} is categorical")
     if a.json:
         _write_bytes_stdout((_dumps(r.to_dict(), indent=2) + "\n").encode("utf-8"))
         return 0
     print(f"{a.study}: parameter robustness ({r.mode} mode; a diagnostic, not a test and not part of honest())")
-    if r.mode != "none":
+    if r.mode != "none" and not any(d.code == "robust.not_applicable" for d in r.diagnostics):
         def f(x):
             return "n/a" if x is None else f"{x:.3g}"
 
@@ -271,11 +276,13 @@ def _robustness(a, s) -> int:
         print(f"plateau_score {f(r.plateau_score)}, median_retention {f(r.median_retention)}, "
               f"worst_retention {f(r.worst_retention)}, neighbours {r.n_found} of {r.n_slots}")
         for ax in r.axes:
-            if ax.kind != "ordered":
+            if ax.kind != "ordered" or r.mode == "scatter":
                 continue
             for side, p in (("below", ax.lo), ("above", ax.hi)):
                 if p is not None:
                     print(f"  {ax.name} {side}: value {p.value} Sharpe {f(p.sharpe_ann)} drop {f(p.drop)} z {f(p.z)}")
+        print("z: iid approximation; ignores that the best was selected; can be very large when neighbours "
+              "share returns; for scale only")
     for d in r.diagnostics:
         print(render_cli(d))
     return 0
