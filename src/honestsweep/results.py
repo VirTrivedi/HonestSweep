@@ -14,6 +14,7 @@ from .analysis import (
     Policy,
     Robustness,
     Snapshot,
+    Suggestion,
     autocorr_diagnostic,
     autocorr_measure,
     autocorr_message,
@@ -21,6 +22,7 @@ from .analysis import (
     build_honest,
     compute_evidence,
     compute_robustness,
+    compute_suggestion,
     data_window_stats,
 )
 from .analysis.origin import ADAPTIVE_ORIGINS, derive_origin
@@ -173,6 +175,28 @@ class Results:
         """
         return compute_robustness(self.snapshot(), neighbourhood=neighbourhood,
                                   include_adaptive=include_adaptive, scale=scale,
+                                  adaptive_keys=self._adaptive_keys())
+
+    def suggest(self, *, min_coverage: float = 0.5, max_sharpe_loss: float | None = 0.25,
+                neighbourhood: Literal["axial", "full"] = "axial", include_adaptive: bool = False,
+                S: int = 16, seed: int = 0) -> Suggestion:
+        """A selection among configurations that already ran: the one whose neighbourhood has the highest mean
+        Sharpe, with the reasons. It is in-sample and was chosen from the N trials counted by ``honest()``: it
+        is not an independent result, has no PSR or DSR of its own, and the verdict on it is the sweep's, unchanged.
+        It changes no number, adds no trial and writes nothing; it is memoised on the snapshot by its options.
+
+        Raises ``NoSuccessfulTrialsError`` when no trial succeeded. A sweep that does not survive deflation still
+        returns a pick, with the ``suggest.sweep_not_surviving`` caution. The rule is in
+        ``honestsweep.analysis.suggest`` and docs/statistics.md; trying several option values is a forking path
+        the library cannot count. ``S`` and ``seed`` only choose which cached evidence supplies ``selected_from_n``
+        and the sweep's verdict.
+        """
+        h = self.honest(S, seed, _depth=1)
+        assert h.verdict_result is not None
+        ev = self.evidence(S, seed)
+        return compute_suggestion(self.snapshot(), ev, h.verdict_result, min_coverage=min_coverage,
+                                  max_sharpe_loss=max_sharpe_loss, neighbourhood=neighbourhood,
+                                  include_adaptive=include_adaptive, S=S, seed=seed,
                                   adaptive_keys=self._adaptive_keys())
 
     def _adaptive_keys(self) -> frozenset:

@@ -61,6 +61,9 @@ BUILDERS = {
     "robust.adaptive": lambda: dg.robust_adaptive(5, 20, "requested"),
     "robust.scope": lambda: dg.robust_scope(1, 5),
     "robust.not_applicable": lambda: dg.robust_not_applicable("no ordered parameter"),
+    "suggest.sweep_not_surviving": lambda: dg.suggest_sweep_not_surviving("likely_overfit", 240),
+    "suggest.is_edge": lambda: dg.suggest_is_edge(["lookback"]),
+    "suggest.low_coverage": lambda: dg.suggest_low_coverage(0, "no smoothing was possible"),
 }
 
 

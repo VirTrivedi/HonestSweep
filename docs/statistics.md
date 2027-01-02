@@ -378,6 +378,67 @@ neighbourhood in parameter space looks like the winner. A wide plateau is expect
 because neighbouring configurations are highly correlated; that explains why N overstates the independent bets and is
 not extra evidence. Robustness is not an input to DSR, effective N or PBO, and a plateau does not allow a smaller N.
 
+
+## Suggest: a selection among trials already run
+
+`Results.suggest()` answers "I would not use the argmax of a noisy surface; which observed configuration is the centre
+of the good region?" It is a **selection**, made from the same trials that produced the Sharpe it reports. That Sharpe
+is therefore in-sample and selected. The pick has no PSR, DSR or verdict of its own (`Suggestion.independent` is
+`False`), the verdict stays the sweep's (`Suggestion.sweep_verdict`, the default policy's, unchanged), and calling it
+changes no number, adds no trial and writes nothing: N is the same before and after. Every trial in the neighbourhood
+was already counted in N; the pick is one of them. The only test of the pick is new data (a fresh study on a holdout).
+
+**The rule.** Scope, parameter kinds, lattice or scatter mode and neighbours are the ones `robustness()` uses, with the
+same `neighbourhood` and `include_adaptive` options. Let \(b\) be the scoped configuration with the highest own Sharpe
+(ties: lower `trial_id`, then smaller `cache_key`).
+
+1. A **candidate** is a scoped trial with a finite Sharpe whose neighbour slots are filled, by trials with a finite Sharpe,
+   to at least `min_coverage` (default 0.5). Lattice mode: the axial (or full) lattice neighbours of its cell, with
+   categorical parameters held at its own values; a slot is an in-bounds neighbour position, so a cell on an edge has
+   fewer slots. Scatter mode: the \(k = \max(4, 2d)\) nearest trials with the same categorical values in the rescaled
+   space; a slot is one of the \(k\).
+2. If `max_sharpe_loss` is not `None` (default 0.25) and the best Sharpe is positive, a candidate must also have
+   own Sharpe \(\ge (1 - \text{max\_sharpe\_loss}) \cdot S_b\).
+3. Its **smoothed Sharpe** \(m(c)\) is the mean of the annualised Sharpe of \(c\) and its found neighbours.
+4. The **pick** is the candidate with the largest \(m(c)\); ties go to the higher own Sharpe, then to the lower
+   `trial_id`, then to the smaller `cache_key`.
+5. If there is no candidate (or no parameter neighbourhood at all, mode `none`), the pick is \(b\) itself,
+   `is_argmax` is `True`, `smoothed_sharpe_ann` is its own Sharpe and `suggest.low_coverage` says no smoothing
+   was possible. It does not raise.
+
+The pick is always a configuration that is in the ledger, so its Sharpe is observed, never interpolated.
+
+**Worked example.** One parameter `x` on the grid 0 to 6 with per-period Sharpes
+`[0.02, 0.07, 0.08, 0.08, 0.08, 0.01, 0.09]` (annualised: multiply by \(\sqrt{252}\)). The best is `x = 6` (0.09),
+a lone spike: its one neighbour, `x = 5`, is 0.01. Its slot count is 1 and it is found, so it is a candidate with
+\(m = (0.09 + 0.01)/2 = 0.05\). The cell `x = 3` has two slots, both found, and \(m = (0.08 + 0.08 + 0.08)/3 = 0.08\);
+its own Sharpe is 89 percent of the best's, within the default 25 percent bound. `x = 4` gives
+\((0.08 + 0.08 + 0.01)/3 \approx 0.057\), `x = 2` gives \((0.07 + 0.08 + 0.08)/3 \approx 0.077\). The pick is
+`x = 3`, `is_argmax` is `False`, `rank_by_sharpe` is 2 (only `x = 6` has a higher own Sharpe), `retention_of_best` is
+0.89 and `steps_from_best` is `{"x": -3}`.
+
+**What it does not say.**
+
+1. The pick is selected from the same trials as its Sharpe; its number is optimistic and in-sample. The verdict on the
+   sweep is the verdict on the pick's search, not a verdict on the pick.
+2. A mean over a small window does not protect against every spike. Own Sharpe is one cell of the window, so a
+   cell whose window mean is still the highest is picked: on an otherwise flat surface the spike is the centre of
+   the best window, because no plateau exists to prefer. `robust.spike` and the surface plots are the check.
+3. A pick on the edge of the grid (`suggest.is_edge`) says the better region may lie outside what was tried.
+4. Rows chosen adaptively (Optuna, proposed) are left out of the neighbourhood unless `include_adaptive=True`; the
+   verdict and N still count them.
+5. **Calling it with different options is a choice the library cannot count.** `min_coverage`, `max_sharpe_loss`,
+   `neighbourhood` and `include_adaptive` are recorded on `Suggestion.options`, the method is deterministic, and trying
+   several and keeping the one you like is selection that N does not include.
+
+| Code | Severity | Raised when |
+|---|---|---|
+| `suggest.sweep_not_surviving` | caution | the sweep's verdict is not `survives` (`likely_overfit` or `undefined`) |
+| `suggest.is_edge` | info | the pick sits at the first or last value of an ordered axis |
+| `suggest.low_coverage` | info | no candidate (the pick is the best cell itself), or fewer than 3 candidates |
+
+These codes appear on `Suggestion.diagnostics` only, never on `Evidence`, `Honest.diagnostics` or `Honest.flags`.
+
 ## References
 
 - Bailey, D. and López de Prado, M. (2012). The Sharpe Ratio Efficient Frontier. *Journal of

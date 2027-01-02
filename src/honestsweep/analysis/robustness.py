@@ -50,6 +50,7 @@ __all__ = [
     "Robustness",
     "RobustnessThresholds",
     "compute_robustness",
+    "scatter_space",
 ]
 
 _ABSENT = "\x00absent"        # identity token of "this key is not in the trial's params"; not valid JSON
@@ -422,6 +423,24 @@ def _classify(cfgs: list[_Cfg], th: RobustnessThresholds = ROBUSTNESS_V1) -> lis
     return out
 
 
+def scatter_space(columns: list, names: list, scale_map: Mapping, th: RobustnessThresholds) -> np.ndarray:
+    """The ordered keys rescaled to [0, 1] (one column per key, one row per config): min-max of the raw value, or of
+    its base-10 log when ``scale`` says so or all values are positive and span more than ``log_decades`` decades.
+    Shared by the robustness scatter mode and ``suggest``, so both see the same space."""
+    xs = np.empty((len(columns[0]) if columns else 0, len(columns)))
+    for k, (col, name) in enumerate(zip(columns, names, strict=True)):
+        raw = np.array(col, dtype=float)
+        how = scale_map.get(name)
+        lo_v, hi_v = float(np.min(raw)), float(np.max(raw))
+        if how == "log" or (how is None and lo_v > 0 and hi_v / lo_v > 10 ** th.log_decades):
+            if lo_v <= 0:
+                raise UsageError(f"scale[{name!r}]='log' needs every value to be positive, "
+                                 f"but {name!r} has {lo_v:g}")
+            raw = np.log10(raw)
+        xs[:, k] = (raw - np.min(raw)) / (np.max(raw) - np.min(raw))
+    return xs
+
+
 def _compute(snap: Snapshot, neighbourhood: str, include_adaptive: bool, scale_opt: tuple,
              adaptive_keys: frozenset, th: RobustnessThresholds) -> Robustness:
     ok = snap.ok
@@ -606,17 +625,8 @@ def _compute(snap: Snapshot, neighbourhood: str, include_adaptive: bool, scale_o
     else:
         mode = "scatter"
         pos = {c.cache_key: i for i, c in enumerate(cfgs)}
-        xs = np.empty((n, d))
-        for k, a in enumerate(ordered):
-            raw = np.array([float(c.params[a.name]) for c in cfgs])
-            how = scale_map.get(a.name)
-            lo_v, hi_v = float(np.min(raw)), float(np.max(raw))
-            if how == "log" or (how is None and lo_v > 0 and hi_v / lo_v > 10 ** th.log_decades):
-                if lo_v <= 0:
-                    raise UsageError(f"scale[{a.name!r}]='log' needs every value to be positive, "
-                                     f"but {a.name!r} has {lo_v:g}")
-                raw = np.log10(raw)
-            xs[:, k] = (raw - np.min(raw)) / (np.max(raw) - np.min(raw))
+        xs = scatter_space([[float(c.params[a.name]) for c in cfgs] for a in ordered],
+                           [a.name for a in ordered], scale_map, th)
         k_near = max(th.k_min, th.k_per_axis * d)
         cand = [c for c in cfgs if c.cache_key != best.cache_key and idents[c.cache_key][d:] == ctoks]
         n_slots = k_near

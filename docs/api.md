@@ -120,6 +120,7 @@ Returned by `Study.run`. A view of the study's trials on the current data.
 | `evidence(S=16, seed=0)` | the measured numbers as a frozen `Evidence`, computed once from one ledger `snapshot()` (cached until the ledger changes) |
 | `honest(S=16, seed=0, policy=...)` | an `Honest` summary: the `Evidence` plus the policy's `Verdict` (default policy `threshold` v1; cached until the ledger changes) |
 | `robustness(*, neighbourhood="axial", include_adaptive=False, scale=None)` | a frozen `Robustness`: how the best configuration's Sharpe falls away when its parameters move one step. A diagnostic only: not in `honest()`, never changes a number. Memoised on the snapshot by its options; raises `NoSuccessfulTrialsError` only when no trial succeeded. See [`honestsweep.analysis`](#honestsweepanalysis) and [How the statistics work](statistics.md#parameter-robustness) |
+| `suggest(*, min_coverage=0.5, max_sharpe_loss=0.25, neighbourhood="axial", include_adaptive=False, S=16, seed=0)` | a frozen `Suggestion`: the configuration, among those that already ran, whose neighbourhood has the highest mean Sharpe, with reasons. **A selection, not a result**: in-sample, chosen from the N trials `honest()` counts, with no PSR or DSR of its own; `sweep_verdict` is the sweep's verdict, unchanged. It changes no number, adds no trial and writes nothing. A sweep that does not survive deflation still returns a pick, with the `suggest.sweep_not_surviving` caution. Memoised on the snapshot by its options; raises `NoSuccessfulTrialsError` only when no trial succeeded. The rule is in [How the statistics work](statistics.md#suggest-a-selection-among-trials-already-run) |
 | `snapshot()` | the immutable `Snapshot` (ledger table, current-data trials, external count) everything above reads; the ledger table is loaded once and each returns file at most once |
 | `n_trials()` | N, the one definition: distinct (code hash, params) ever run plus external trials |
 | `report(path="report.html")` | writes the HTML report and returns its absolute path; if all trials failed, a failures-only page; raises `AnalysisError` (a `ValueError`) if there are no trials |
@@ -178,6 +179,16 @@ calls) returns a frozen `Robustness`: `mode` (`"lattice"`, `"scatter"` or `"none
 (JSON-ready). The thresholds are `ROBUSTNESS_V1`, a `RobustnessThresholds(version=1, spike_worst=0.5, spike_median=0.8, ...)`
 kept apart from the verdict policy. `neighbourhood="full"` needs at most 3 ordered parameters and raises a
 `UsageError` beyond that.
+
+**Suggestion.** `compute_suggestion(snapshot, evidence, verdict, min_coverage=, max_sharpe_loss=, neighbourhood=, include_adaptive=, S=, seed=)`
+(what `Results.suggest` calls) returns a frozen `Suggestion`: `params` (read-only), `cache_key`, `is_argmax`, `sharpe_ann` (the
+pick's own in-sample Sharpe), `smoothed_sharpe_ann`, `retention_of_best` (None when the best Sharpe is not positive),
+`rank_by_sharpe`, `steps_from_best` (ordered parameter to index steps from the argmax), `n_neighbours`, `selected_from_n`
+(raw N as `honest()` counts it, external trials included), `selected_from_n_effective`, `sweep_verdict` (the default
+policy's `Verdict`, unchanged), `mode`, `reasons`, `options` (the forking-path record), `diagnostics` (the three
+`suggest.*` codes plus the `robust.scope`, `robust.adaptive` and `robust.not_applicable` ones that apply) and
+`independent`, always `False`. It has no `psr`, `dsr` or `survives`; to put a number on the pick, take
+`results.snapshot().returns(pick.cache_key)` knowing it is in-sample and selected, and test it on new data. `to_dict()` is JSON-ready.
 
 ## `honestsweep.identity`
 
@@ -290,6 +301,9 @@ warning never changes a statistic or the verdict.
 | `robust.scope` | info | `Results.robustness()` only: other code versions exist; only the best's was used | `n_other_versions`, `n_other_trials` |
 | `robust.not_applicable` | info | `Results.robustness()` only: no ordered parameter or fewer than 6 trials (mode `none`), or the best Sharpe is not above 1e-9 per period | `reason` |
 | `identity.capture_drift` | warning | the strategy changed something it captures while a run executed (a memoize cache, a counter). The run's trials are recorded and returned, under the identity taken before the run; the next `run()` would see a different identity and rerun everything. The message names the variable and gives the exact `ignore_captures=[...]` | `names`, `ignore_captures` |
+| `suggest.sweep_not_surviving` | caution | `Results.suggest()` only: the sweep the pick was selected from does not survive deflation (`likely_overfit` or `undefined`), so the pick describes where the in-sample surface is highest and nothing more | `verdict_status`, `selected_from_n` |
+| `suggest.is_edge` | info | `Results.suggest()` only: the pick sits at the first or last value of an ordered parameter; extend the grid first | `axes` |
+| `suggest.low_coverage` | info | `Results.suggest()` only: fewer than 3 configurations had enough neighbours to smooth, or none did (the pick is then the highest-Sharpe configuration itself) | `n_candidates`, `reason` |
 | `run.pool_overhead` | info | a run on the local process pool took longer than the serial estimate (the trials' measured times plus the time spent recording them) and the median trial took under 1 ms: `n_jobs=N` was probably slower than `n_jobs=1`. Measured facts only, timing is machine dependent, so it is never a warning, never changes a number and is not part of `honest()`; read it from `Study.run_diagnostics` (it is also written to the ledger's event log). Not raised for `n_jobs="auto"` or a `timeout` run | `n_jobs`, `median_trial_s`, `wall_s`, `serial_estimate_s`, `n_trials` |
 
 | Name | Meaning |
@@ -299,7 +313,7 @@ warning never changes a statistic or the verdict.
 | `Channel` | collects diagnostics; `emit(d, once=..., scope=..., context=..., stacklevel=2)` also raises a `UserWarning` for a `warning`-severity one, `collect(d)` only records it |
 | `render_warning(d, context="")`, `render_cli(d)` | the Python-warning text and the `honestsweep show` line |
 | `reset_seen()` | forget which once-per-process warnings were already shown |
-| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs`, `pool_overhead` | the builders: the one place each code's message is written, `robust_spike`, `robust_edge`, `robust_thin`, `robust_adaptive`, `robust_scope`, `robust_not_applicable` |
+| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs`, `pool_overhead` | the builders: the one place each code's message is written, `robust_spike`, `robust_edge`, `robust_thin`, `robust_adaptive`, `robust_scope`, `robust_not_applicable`, `suggest_sweep_not_surviving`, `suggest_is_edge`, `suggest_low_coverage` |
 
 ## `honestsweep.stats`
 
