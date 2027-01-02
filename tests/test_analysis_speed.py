@@ -302,7 +302,7 @@ def _values_of(series):
     def load(k):
         t = pa.Table.from_pandas(series[k].rename("returns").to_frame())
         meta = json.dumps(json.loads(t.schema.metadata[b"pandas"])["index_columns"])
-        return t.column("returns").to_numpy(zero_copy_only=False), meta, t.select([n for n in t.schema.names if n != "returns"])
+        return t.column("returns").to_numpy(), meta, t.select([n for n in t.schema.names if n != "returns"])
     return load
 
 

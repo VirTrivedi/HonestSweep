@@ -138,7 +138,7 @@ def read_checked_values(path: Path, n_obs: int | None, sha256: str | None):
     except ValueError:
         return None
     rest = table.select([n for n in table.schema.names if n != "returns"])
-    return col.to_numpy(zero_copy_only=False), index_meta, rest
+    return col.to_numpy(), index_meta, rest
 
 
 def _bad(path: Path, what: str) -> LedgerCorruptError:
