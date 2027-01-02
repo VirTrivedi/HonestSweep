@@ -537,16 +537,15 @@ NEW = {"lookback": [7, 8], "hold": [1]}
 
 @pytest.mark.parametrize("partial", [False, True], ids=["parquet-enospc", "parquet-enospc-partial-file"])
 def test_enospc_writing_parquet_leaves_ledger_consistent(root, monkeypatch, partial):
-    real = pd.DataFrame.to_parquet
+    from honestsweep.store import returns as rmod
 
-    def to_parquet(self, path, *a, **k):
+    def write_file(path, data):
         if partial:
-            real(self, path, *a, **k)
-            Path(path).write_bytes(Path(path).read_bytes()[:40])   # a torn file stays behind
+            Path(path).write_bytes(data[:40])   # a torn file stays behind
         raise OSError(errno.ENOSPC, "No space left on device")
 
     s = open_study(root)
-    monkeypatch.setattr(pd.DataFrame, "to_parquet", to_parquet)
+    monkeypatch.setattr(rmod, "_write_file", write_file)
     with pytest.raises(OSError) as ei:
         s.run(NEW, n_jobs=1, progress=False)
     assert ei.value.errno == errno.ENOSPC

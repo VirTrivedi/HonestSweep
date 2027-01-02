@@ -67,7 +67,24 @@ def moments(returns) -> tuple[float, float]:
         return float("nan"), float("nan")
     if r.size < 3 or _is_constant(r, r.std()):
         return 0.0, 3.0
-    return float(_st.skew(r)), float(_st.kurtosis(r, fisher=False))
+    return _biased_moments(r)
+
+
+def _biased_moments(r: np.ndarray) -> tuple[float, float]:
+    """Biased skewness m3 / m2**1.5 and non-excess kurtosis m4 / m2**2 of a 1-D float array.
+
+    The same operations as ``scipy.stats.skew`` / ``kurtosis(fisher=False)`` (central moments as means
+    of powers of the demeaned data; NaN when m2 <= (eps * mean)**2), without their per-call wrapper
+    overhead (about 0.4 ms for 1,000 values, 10x the arithmetic). Agrees with scipy to round-off.
+    NumPy scalars under ``errstate`` keep scipy's NaN (not an exception) on overflow or underflow.
+    """
+    mean = r.mean()
+    d = r - mean
+    m2, m3, m4 = np.mean(d ** 2), np.mean(d ** 3), np.mean(d ** 4)
+    with np.errstate(all="ignore"):
+        if m2 <= (np.finfo(m2.dtype).eps * mean) ** 2:
+            return float("nan"), float("nan")
+        return float(m3 / m2 ** 1.5), float(m4 / m2 ** 2.0)
 
 
 def _denom_sq(sr: float, skew: float, kurt: float) -> float:

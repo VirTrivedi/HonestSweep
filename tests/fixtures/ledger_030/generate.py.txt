@@ -1,0 +1,21 @@
+"""Generate the 0.3.0-written ledger fixture. Run with honestsweep 0.3.0 importable."""
+import socket, sys, shutil, os
+socket.gethostname = lambda: "fixture-host"
+import numpy as np, pandas as pd
+import honestsweep as hs
+assert hs.__version__ == "0.3.0", hs.__version__
+out = sys.argv[1]
+shutil.rmtree(out, ignore_errors=True)
+idx = pd.bdate_range("2021-01-04", periods=60)
+data = pd.DataFrame({"ret": np.random.default_rng(7).normal(0.0005, 0.01, 60)}, index=idx)
+st = hs.Study("old030", data=data, root=out)
+@st.strategy
+def scale(data, a, b):
+    if b == 3:
+        return data["ret"] * 0.0 + 0.001  # constant: recorded as failed (undefined_vol), no traceback
+    return data["ret"] * (1 + a / 10) + b * 0.0001
+st.run({"a": [1, 2, 3], "b": [1, 2, 3]}, n_jobs=1, progress=False)
+st.ledger.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+st.close()
+for r, d, f in os.walk(out):
+    for x in f: print(os.path.join(r, x), os.path.getsize(os.path.join(r, x)))

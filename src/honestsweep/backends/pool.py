@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 
 import cloudpickle
@@ -151,22 +151,42 @@ def run_with_timeout(fn: Callable, data, tasks: list[Task], n_jobs: int, timeout
             kill(w)
 
 
+_WINDOW_PER_WORKER = 4
+_MIN_WINDOW = 8
+
+
 def run_pool(fn: Callable, data, tasks: list[Task], n_jobs: int) -> Iterator[TrialOutcome]:
-    with ProcessPoolExecutor(max_workers=min(n_jobs, len(tasks)), initializer=_init,
+    """Run ``tasks`` on a process pool, yielding each outcome as it finishes.
+
+    Only a bounded window of tasks is in flight (a few per worker), so finished results are handed to
+    the caller and released instead of piling up until the whole sweep is done: memory stays flat
+    however many trials there are, and closing the generator cancels at most a window of queued trials.
+    """
+    workers = min(n_jobs, len(tasks))
+    window = max(_MIN_WINDOW, _WINDOW_PER_WORKER * workers)
+    with ProcessPoolExecutor(max_workers=workers, initializer=_init,
                              initargs=(cloudpickle.dumps(fn), cloudpickle.dumps(data))) as ex:
-        futs = []
+        inflight: set[Future] = set()
+        todo = iter(tasks)
         try:
-            try:
-                for idx, p in tasks:
-                    futs.append(ex.submit(_work, idx, p))
-            except BrokenProcessPool as e:  # pool died while still submitting
-                raise _pool_error(e) from e
-            for f in as_completed(futs):
+            while True:
                 try:
-                    res = f.result()
-                except BrokenProcessPool as e:
+                    while len(inflight) < window:
+                        task = next(todo, None)
+                        if task is None:
+                            break
+                        inflight.add(ex.submit(_work, task[0], task[1]))
+                except BrokenProcessPool as e:  # pool died while still submitting
                     raise _pool_error(e) from e
-                yield res
+                if not inflight:
+                    return
+                done, inflight = wait(inflight, return_when=FIRST_COMPLETED)
+                for f in done:
+                    try:
+                        res = f.result()
+                    except BrokenProcessPool as e:
+                        raise _pool_error(e) from e
+                    yield res
         finally:
-            for f in futs:
+            for f in inflight:
                 f.cancel()
