@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Literal
+
 import numpy as np
 import pandas as pd
 
@@ -9,6 +12,7 @@ from .analysis import (
     Evidence,
     Honest,
     Policy,
+    Robustness,
     Snapshot,
     autocorr_diagnostic,
     autocorr_measure,
@@ -16,6 +20,7 @@ from .analysis import (
     best_trial,
     build_honest,
     compute_evidence,
+    compute_robustness,
     data_window_stats,
 )
 from .diagnostics import Channel
@@ -155,6 +160,28 @@ class Results:
         if key not in self._honest:
             self._honest[key] = build_honest(ev, policy.decide(ev))
         return self._honest[key]
+
+    def robustness(self, *, neighbourhood: Literal["axial", "full"] = "axial", include_adaptive: bool = False,
+                   scale: Mapping[str, Literal["linear", "log"]] | None = None) -> Robustness:
+        """How fast the best configuration's Sharpe falls away when its parameters move: a diagnostic, never
+        a correction (it is not in ``honest()`` and changes no number there).
+
+        Memoised on the snapshot by these options, and dropped when the ledger changes. Raises
+        ``NoSuccessfulTrialsError`` only when no trial succeeded; a study without a parameter
+        neighbourhood returns mode ``"none"`` with a ``robust.not_applicable`` diagnostic.
+        """
+        return compute_robustness(self.snapshot(), neighbourhood=neighbourhood,
+                                  include_adaptive=include_adaptive, scale=scale,
+                                  adaptive_keys=self._adaptive_keys())
+
+    def _adaptive_keys(self) -> frozenset:
+        """Cache keys known to be adaptive beyond the ledger's ``optuna_trial`` marker. Empty until the
+        ledger records proposals (they will come through ``trial_origin``)."""
+        origin = getattr(self, "trial_origin", None)
+        if origin is None:
+            return frozenset()
+        s = origin()
+        return frozenset(s.index[s != "grid"])
 
     def report(self, path: str = "report.html") -> str:
         from .report import write_report

@@ -54,6 +54,12 @@ BUILDERS = {
     "n.external": lambda: dg.external_trials(7),
     "store.network_fs": lambda: dg.network_fs("nfs4", "/mnt/x"),
     "identity.uncaptured_global": lambda: dg.uncaptured_globals(["CFG", "WEIGHTS"]),
+    "robust.spike": lambda: dg.robust_spike(0.3, 0.6, 4, 0.5, 0.8),
+    "robust.edge": lambda: dg.robust_edge(["lookback"]),
+    "robust.thin": lambda: dg.robust_thin(1, 4),
+    "robust.adaptive": lambda: dg.robust_adaptive(5, 20, "requested"),
+    "robust.scope": lambda: dg.robust_scope(1, 5),
+    "robust.not_applicable": lambda: dg.robust_not_applicable("no ordered parameter"),
 }
 
 
