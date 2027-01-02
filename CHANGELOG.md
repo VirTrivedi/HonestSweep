@@ -59,6 +59,7 @@ unchanged; a golden test compares the numbers of eight seeded sweeps before and 
 ### Fixed
 - A `kill -9` during the first trial no longer leaves a study that is reported as lost history; the 0.2 check waited for a 3-second heuristic. (#96)
 - `Honest.to_dict()` returns an independent deep copy. (#85, #93)
+- The CLI no longer aborts at exit ("terminate called without an active exception", SIGABRT) on old dependency versions under heavy parallel load. The crash is an exit-time teardown of Arrow's CPU thread pool; the CLI now runs Arrow single-threaded (`pyarrow.set_cpu_count(1)`). Raising dependency minimums did not help, so no minimum changed. If you call the library from your own process on old pins and see it, call `pyarrow.set_cpu_count(1)` or set `OMP_NUM_THREADS=1` (see Troubleshooting). Tested on Linux with Python 3.11 only. (#100)
 - A lost or unusable ledger gives a clean error in `ls`, `show`, `report`, `export` and `verify`, not a traceback. (#85, #98)
 - Docs: the `progress` default in `docs/api.md` is `None`; the README and docs no longer say hashes depend on the Python minor version. (#84, #97)
 
