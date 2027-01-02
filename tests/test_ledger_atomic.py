@@ -52,10 +52,10 @@ def test_failed_write_cleans_temp_and_keeps_old_file(led, monkeypatch):
     led.add(_row(), _ret())
     old = store.returns_file(led, KEY).read_bytes()
 
-    def boom(self, path, *a, **k):
+    def boom(path, data):
         Path(path).write_bytes(b"half")  # a partial file exists in the temp name when it fails
         raise RuntimeError("disk full")
-    monkeypatch.setattr(pd.DataFrame, "to_parquet", boom)
+    monkeypatch.setattr(rmod, "_write_file", boom)
     with pytest.raises(RuntimeError, match="disk full"):
         rmod.write_atomic(led.root, KEY, _ret(5))
     assert _files(led) == [_name(led)]

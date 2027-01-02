@@ -63,6 +63,34 @@ def _fsync_dir(folder: Path) -> None:
             os.close(fd)
 
 
+def encode(returns: pd.Series) -> bytes:
+    """The Parquet bytes of a trial's returns: one float64 column ``returns`` plus the pandas index.
+
+    The same Arrow table and pandas metadata as ``returns.rename("returns").to_frame().to_parquet(path)``
+    (so any Parquet reader, and ``pd.read_parquet``, sees the same values and index as in a 0.3.0 file),
+    Snappy-compressed, but with dictionary encoding off: the values are almost all distinct, so the
+    dictionary costs time and bytes for nothing (files are about 13% smaller). Encoded into memory so the
+    file is written with one ``write`` and the SHA-256 is taken from the bytes that are written.
+    The output is deterministic: the same series gives the same bytes (and so the same file name).
+    """
+    frame = returns.rename("returns").to_frame()
+    if frame.attrs:  # pandas stores DataFrame.attrs in the file metadata: let pandas do it
+        buf = io.BytesIO()
+        frame.to_parquet(buf, compression="snappy", use_dictionary=False)
+        return buf.getvalue()
+    sink = pa.BufferOutputStream()
+    pq.write_table(pa.Table.from_pandas(frame), sink, compression="snappy", use_dictionary=False)
+    return sink.getvalue().to_pybytes()
+
+
+def _write_file(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` and flush it to disk (before a rename publishes it)."""
+    with open(path, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
 def write_atomic(root: Path, cache_key: str, returns: pd.Series) -> str:
     """Write the returns file atomically under its content-addressed name; return the SHA-256.
 
@@ -72,10 +100,9 @@ def write_atomic(root: Path, cache_key: str, returns: pd.Series) -> str:
     path_for(root, cache_key)  # validates the key
     tmp = folder / f".{cache_key}.{os.getpid()}-{uuid.uuid4().hex}.tmp"
     try:
-        returns.rename("returns").to_frame().to_parquet(tmp)
-        with open(tmp, "rb+") as f:  # flush the data to disk before the rename publishes it
-            os.fsync(f.fileno())
-        digest = sha256_of(tmp)
+        data = encode(returns)
+        _write_file(tmp, data)
+        digest = hashlib.sha256(data).hexdigest()  # of the bytes just written
         final = path_for(root, cache_key, digest)
         retry_permission(os.replace, tmp, final)  # Windows: the target may be briefly open elsewhere
         _fsync_dir(folder)
