@@ -183,6 +183,10 @@ What it is, and what it is not:
 - **Some drop is expected.** The best of many tries is an argmax, so its neighbours look worse by selection alone, even
   on a surface that is flat in truth. `robust.spike` (worst neighbour below half, or median below 80 percent, of the
   best) marks a surface that is markedly peaked in the sample; its absence is not a certificate.
+- **One parameter is an irregular lattice.** With a single ordered parameter the neighbours are the next smaller and
+  larger value by rank, so `robust.spike` works for a one-parameter grid (and for `N` values times a bool). For a
+  one-parameter random sample the neighbours can be far apart; the result does not flag that, so compare the
+  neighbours' `value`s with the best's.
 - **Read it with the step size.** A very fine grid makes everything look like a plateau, a very coarse one makes
   everything look like a spike. The neighbours' `value`s show the step that was measured.
 - **A plateau and a low effective N go together.** Adjacent configurations share returns, so they cluster. That is a
@@ -197,7 +201,7 @@ What it is, and what it is not:
 
 | Plateau or spike | PBO | Reading |
 |---|---|---|
-| plateau | low | the usual good case; the verdict still decides |
+| plateau | low | the usual case in which the verdict decides; the plateau adds no evidence of an edge |
 | plateau | high | the winner is not a fluke cell, but the whole region may be fitted to the same period |
 | spike | low | rare: a narrow optimum that also ranks well across splits; look at the grid step |
 | spike | high | consistent with overfitting; the verdict already says so |

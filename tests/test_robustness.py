@@ -206,10 +206,10 @@ def test_absent_key_is_its_own_level_and_not_a_string():
     assert r.n_found == 2
 
 
-def test_non_finite_and_bool_numbers_never_form_an_ordered_axis():
+def test_non_finite_rows_are_off_lattice_and_bools_never_form_an_ordered_axis():
     rows = [{"params": {"x": x, "f": {"$f": "nan"} if x == 1 else 0.5 * x}, "sharpe": 0.05} for x in range(8)]
     r = compute_robustness(make(rows))
-    assert all(a.name != "f" or a.kind == "categorical" for a in r.axes)
+    assert r.n_off_lattice == 1 and {a.name: a.kind for a in r.axes}["f"] == "ordered"   # the NaN row is off-lattice
     r2 = compute_robustness(make([{"params": {"b": bool(i % 2), "c": i % 3 == 0}, "sharpe": 0.05} for i in range(8)]))
     assert r2.mode == "none"
 
@@ -318,12 +318,93 @@ def test_best_in_a_later_code_version_scopes_to_that_version():
 
 
 # ---------------------------------------------------------------- lattice vs scatter
-def test_one_parameter_grid_is_scatter_by_the_one_third_rule():
-    """Pinned reading of the design's rule: 10 values among 10 trials is more than 1/3 distinct, so
-    a one-parameter grid (and random search) is scatter mode, where no spike diagnostic is raised."""
-    r = compute_robustness(make([{"params": {"x": i}, "sharpe": 0.1 - 0.001 * (i - 5) ** 2} for i in range(10)]))
-    assert r.mode == "scatter" and r.n_slots == 4 and r.n_found == 4
-    assert r.radius == pytest.approx(2 / 9)          # the nearest four of x=5 are 4, 6, 3, 7
+def test_one_parameter_grid_is_a_lattice_and_can_raise_spike():
+    """One parameter: always lattice mode (neighbours are one step in rank order), so the most common
+    plateau question can raise robust.spike. 10 values x 1 bool is the same."""
+    bowl1 = compute_robustness(make([{"params": {"x": i}, "sharpe": 0.1 - 0.001 * (i - 5) ** 2} for i in range(10)]))
+    assert bowl1.mode == "lattice" and (bowl1.n_slots, bowl1.n_found) == (2, 2) and codes(bowl1) == []
+    for n in (10, 20, 200):
+        one = compute_robustness(make([{"params": {"x": i}, "sharpe": 0.10 if i == n // 2 else 0.01} for i in range(n)]))
+        assert one.mode == "lattice" and one.plateau_score == pytest.approx(0.1) and codes(one) == ["robust.spike"]
+    for n in (10, 20):
+        rows = [{"params": {"x": i, "flag": f}, "sharpe": 0.10 if (i == n // 2 and f) else 0.01}
+                for i in range(n) for f in (True,)]
+        assert compute_robustness(make(rows)).mode == "lattice"
+        two = [{"params": {"x": i, "flag": f}, "sharpe": 0.10 if (i == n // 2 and f) else 0.01}
+               for i in range(n) for f in (True, False)]
+        assert "robust.spike" in codes(compute_robustness(make(two)))
+
+
+def test_one_parameter_random_sample_is_an_irregular_lattice_by_rank():
+    rng = np.random.default_rng(5)
+    xs = np.sort(rng.uniform(0, 100, 30))
+    rows = [{"params": {"x": float(x)}, "sharpe": 0.1 - 0.001 * abs(x - 50) / 10} for x in xs]
+    r = compute_robustness(make(rows))
+    assert r.mode == "lattice" and (r.n_slots, r.n_found) == (2, 2)
+    i = int(np.argmax([row["sharpe"] for row in rows]))
+    ax = r.axes[0]
+    assert ax.lo.value == float(xs[i - 1]) and ax.hi.value == float(xs[i + 1])    # rank neighbours, uneven steps
+    # a one-parameter study made only of adaptive trials is still scatter
+    ad = [{**row, "optuna": k} for k, row in enumerate(rows)]
+    assert compute_robustness(make(ad)).mode == "scatter"
+
+
+def test_two_parameter_random_sample_is_scatter_not_a_lattice():
+    rng = np.random.default_rng(6)
+    for n in (6, 12, 40):
+        pts = rng.uniform(0, 1, (n, 2))
+        rows = [{"params": {"x": float(x), "y": float(y)}, "sharpe": 0.05} for x, y in pts]
+        assert compute_robustness(make(rows)).mode == "scatter"
+
+
+def test_float_values_within_1e9_are_one_axis_value():
+    xs = [0.1, 0.2, 0.1 + 0.2, 0.3, 0.4, 0.5, 0.6]       # 0.30000000000000004 and 0.3
+    rows = [{"params": {"x": x, "y": y}, "sharpe": 0.1 - 0.001 * ((round(x, 3) - 0.3) ** 2 * 100 + (y - 1) ** 2)}
+            for x in xs for y in (0, 1, 2)]
+    rows = [r if r["params"]["x"] != 0.3 else {**r, "sharpe": r["sharpe"] - 0.0005} for r in rows]
+    r = compute_robustness(make(rows))
+    x = next(a for a in r.axes if a.name == "x")
+    assert len(x.values) == 6 and r.mode == "lattice"
+    assert x.values[x.best_index] == pytest.approx(0.3) and (x.lo.value, x.hi.value) == (0.2, 0.4)   # not its twin
+    # and a twin is never a neighbour of itself: the cell keeps the higher of the two
+    assert r.n_found == 4
+
+
+def test_non_finite_value_in_a_numeric_key_is_off_lattice_not_a_demotion():
+    rows = grid(SEVEN, bowl)
+    rows = [{"params": {"x": {"$f": "nan"} if r["params"] == {"x": 0, "y": 6} else r["params"]["x"],
+                        "y": r["params"]["y"]}, "sharpe": r["sharpe"]} for r in rows]
+    rows.append({"params": {"x": {"$f": "inf"}, "y": 3}, "sharpe": 0.2})        # the overall best, off-lattice
+    r = compute_robustness(make(rows))
+    assert {a.name: a.kind for a in r.axes} == {"x": "ordered", "y": "ordered"} and r.mode == "lattice"
+    assert r.n_off_lattice == 2 and r.n_scoped == 48
+    assert r.best_is_overall_best is False and r.plateau_score == pytest.approx(0.99)
+    assert r.to_dict()["n_off_lattice"] == 2
+    # fewer than 3 finite values left: nothing to place them on, the key is categorical as before
+    few = [{"params": {"x": v, "y": y}, "sharpe": 0.05} for v in (1, 2, {"$f": "nan"}) for y in range(5)]
+    assert {a.name: a.kind for a in compute_robustness(make(few)).axes}["x"] == "categorical"
+
+
+def test_tiny_positive_best_sharpe_has_no_retention():
+    r = compute_robustness(make(grid(SEVEN, lambda x, y: 1e-12 if (x, y) == (3, 3) else -0.01)))
+    assert r.plateau_score is None and r.median_retention is None and r.worst_retention is None
+    assert "robust.not_applicable" in codes(r) and "robust.spike" not in codes(r)
+    assert "not above 1e-09" in next(d for d in r.diagnostics if d.code == "robust.not_applicable").message
+
+
+def test_scatter_ties_at_the_kth_place_go_to_the_smaller_cache_key():
+    """Five trials at distances .125 (x3) and .25 (x2, equidistant): only one of the two farther ones fits in k=4."""
+    pts = {"b": (0.5, 0.5, 0.10), "A": (0.375, 0.5, 0.09), "B": (0.625, 0.5, 0.08), "C": (0.5, 0.375, 0.07),
+           "D": (0.25, 0.5, 0.06), "E": (0.75, 0.5, 0.02), "F": (0.0, 0.0, 0.01), "G": (1.0, 1.0, 0.01)}
+    rows = [{"params": {"x": x, "y": y}, "sharpe": s} for x, y, s in pts.values()]
+    snap = make(rows)
+    r = compute_robustness(snap)
+    assert r.mode == "scatter" and r.n_found == 4
+    key = {canon(row["params"]): k for row, k in zip(rows, snap.ok["cache_key"], strict=True)}
+    dk, ek = key[canon(rows[4]["params"])], key[canon(rows[5]["params"])]
+    expect = 0.06 if dk < ek else 0.02
+    assert r.worst_retention == pytest.approx(expect / 0.10)
+    assert compute_robustness(make(rows[::-1])).worst_retention == r.worst_retention
 
 
 def test_lattice_needs_half_the_product_cells():
@@ -332,15 +413,6 @@ def test_lattice_needs_half_the_product_cells():
     assert len(half) == 32 and compute_robustness(make(half)).mode == "lattice"
     fewer = [r for r in half if r["params"] != {"x": 0, "y": 0}]                        # 31 of 64: below
     assert compute_robustness(make(fewer)).mode == "scatter"
-
-
-def test_lattice_needs_each_key_at_most_a_third_as_many_distinct_values_as_trials():
-    # 2 x 9 complete grid has a key with 9 distinct values among 18 trials: more than a third
-    rows = grid({"x": list(range(9)), "y": [0, 1, 2]}, lambda x, y: bowl(x, y))
-    assert compute_robustness(make(rows)).mode == "lattice"                              # 9 <= 27 / 3
-    thin = grid({"x": list(range(9)), "y": [0, 1, 2]}, lambda x, y: bowl(x, y))
-    two = [r for r in thin if r["params"]["y"] < 1]                                      # 9 trials, 9 distinct x
-    assert compute_robustness(make(two)).mode == "scatter"
 
 
 def test_random_search_is_scatter_and_reports_a_radius():
@@ -581,6 +653,7 @@ def test_a_worse_far_away_trial_does_not_change_the_score():
 def test_thresholds_are_one_versioned_named_set():
     assert ROBUSTNESS_V1.version == 1 and ROBUSTNESS_V1.spike_worst == 0.5 and ROBUSTNESS_V1.spike_median == 0.8
     assert ROBUSTNESS_V1.lattice_fill == 0.5 and ROBUSTNESS_V1.min_trials == 6
+    assert ROBUSTNESS_V1.merge_rel_tol == 1e-9 and ROBUSTNESS_V1.min_best_sharpe == 1e-9
     with pytest.raises(AttributeError):
         ROBUSTNESS_V1.spike_worst = 0.1        # type: ignore[misc]
     strict = rb.RobustnessThresholds(version=2, spike_worst=0.995, spike_median=0.995)

@@ -170,7 +170,7 @@ calls) returns a frozen `Robustness`: `mode` (`"lattice"`, `"scatter"` or `"none
 `best_sharpe_ann`, `axes` (a tuple of `AxisResult`), `plateau_score`, `median_retention`, `worst_retention`, `n_slots`,
 `n_found`, `radius` (scatter), `include_adaptive`, `thresholds_version`, `options` (the forking-path record),
 `diagnostics` (the six `robust.*` codes, never copied into `Honest`), and `n_scoped`, `n_adaptive_included`,
-`n_adaptive_excluded`, `best_is_overall_best`. An `AxisResult` has `name`, `kind` (`"ordered"` or `"categorical"`),
+`n_adaptive_excluded`, `n_off_lattice`, `best_is_overall_best`. An `AxisResult` has `name`, `kind` (`"ordered"` or `"categorical"`),
 `values`, `best_index`, `lo` and `hi` (`NeighbourPoint`: `cache_key`, `value`, `sharpe_ann`, `drop`, `z`), `at_edge`,
 `level_best` (categorical: level to best annualised Sharpe at that level) and `n_slots`, `n_found`. Methods:
 `to_frame()` (one row per axis and side), `profile(name)` (Sharpe along one axis, others held at the best's values),
@@ -285,7 +285,7 @@ warning never changes a statistic or the verdict.
 | `robust.thin` | info | `Results.robustness()` only: fewer than half of the neighbour slots have a usable trial, or (scatter) the neighbourhood is wider than 0.25 of an axis range | `n_found`, `n_slots`, `radius`, `radius_max`, `n_failed` |
 | `robust.adaptive` | caution | `Results.robustness()` only: adaptively chosen trials (Optuna) are in the neighbourhood, so one step is not the same size everywhere | `n_adaptive`, `n_scoped`, `reason` |
 | `robust.scope` | info | `Results.robustness()` only: other code versions exist; only the best's was used | `n_other_versions`, `n_other_trials` |
-| `robust.not_applicable` | info | `Results.robustness()` only: no ordered parameter or fewer than 6 trials (mode `none`), or the best Sharpe is not positive | `reason` |
+| `robust.not_applicable` | info | `Results.robustness()` only: no ordered parameter or fewer than 6 trials (mode `none`), or the best Sharpe is not above 1e-9 per period | `reason` |
 | `identity.capture_drift` | warning | the strategy changed something it captures while a run executed (a memoize cache, a counter). The run's trials are recorded and returned, under the identity taken before the run; the next `run()` would see a different identity and rerun everything. The message names the variable and gives the exact `ignore_captures=[...]` | `names`, `ignore_captures` |
 
 | Name | Meaning |

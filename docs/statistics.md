@@ -287,10 +287,15 @@ for every neighbour; when the overall best was an excluded adaptive row, `best_c
 Levels are compared by canonical JSON, so `True`, `1`, `1.0` and `"true"` are four different levels.
 
 **Lattice mode** (what `Study.run(grid)` produces). Decided once. Let the *cells* be the product of the ordered keys'
-distinct values. Lattice mode applies when (a) at least 50 percent of the cells hold a trial and (b) every ordered key
-has at most 1/3 as many distinct values as there are trials. Condition (b) is what stops random search and Optuna
-samples, where almost every value is distinct, from being called a lattice; it also means that a grid over a single
-parameter (10 values among 10 trials) is scatter mode. For each ordered key \(i\), with sorted distinct values
+distinct values. With two or more ordered keys, lattice mode applies when at least 50 percent of the cells hold a trial;
+a random sample in \(d \ge 2\) dimensions fills about \(1/n\) of the cells, so this separates grids from samples. With
+one ordered key every cell is occupied by construction, so a one-parameter study is always a lattice, including a
+one-parameter random sample: it is then an *irregular lattice*, whose neighbours are the next smaller and larger
+value by rank, however far away that is. Read the step (`value` of each neighbour) next to the score there. The only
+exception is a study whose included trials are all adaptive (a pure Optuna study), which is scatter mode. Numeric
+values within a relative \(10^{-9}\) of each other (`0.1 + 0.2` and `0.3`) are one axis value; the cell keeps the higher
+Sharpe. A config with a non-finite value (`nan`, `inf`) in a numeric key that has at least 3 other distinct values is
+*off-lattice*: it cannot be placed on that axis, so it is left out of the analysis and counted in `n_off_lattice`. For each ordered key \(i\), with sorted distinct values
 \(v_1 < \dots < v_m\) and the best at index \(j\), the axial neighbours are the configurations equal to \(b\) in every
 other key (categorical ones included) with key \(i\) at \(v_{j-1}\) and \(v_{j+1}\). A neighbour that was not run, failed,
 or has a non-finite Sharpe is **missing**, not imputed. The step is one index on the sorted distinct values, so a
@@ -306,7 +311,8 @@ does not depend on row order). There are \(k\) slots. The `radius` is the larges
 of those neighbours, in units of the axis's range. Scatter mode has no per-axis drop, only the pooled numbers.
 
 **The numbers.** For each available neighbour \(n\), the retention is \(r_n = S_n / S_b\), defined only when
-\(S_b > 0\) (otherwise every ratio is `None` and `robust.not_applicable` says so).
+\(S_b\) is above \(10^{-9}\) per period (otherwise every ratio is `None`, a tiny denominator giving meaningless ratios,
+and `robust.not_applicable` says so).
 
 | Field | Definition |
 |---|---|
@@ -338,7 +344,7 @@ version, not an edit.
 | `robust.thin` | info | fewer than half of the neighbour slots have a usable trial, or (scatter) the radius is above 0.25 |
 | `robust.adaptive` | caution | adaptive rows are in the neighbourhood |
 | `robust.scope` | info | other code versions exist |
-| `robust.not_applicable` | info | mode `none` (no ordered key, or fewer than 6 scoped trials), or \(S_b \le 0\) |
+| `robust.not_applicable` | info | mode `none` (no ordered key, or fewer than 6 scoped trials), or \(S_b\) not above \(10^{-9}\) per period |
 
 These codes appear on `Robustness.diagnostics` only. They are never added to `Evidence.diagnostics`,
 `Honest.diagnostics` or `Honest.flags`.

@@ -13,12 +13,13 @@ Definitions (the same text is in docs/statistics.md):
   (so ``r_n <= 1``), which can differ from ``Results.best()`` when that was an adaptive row.
 * Kinds. Per parameter name: constant (one value), ordered (finite int/float, not bool, at least 3
   distinct values), categorical (everything else, including a key absent from some trials).
-* Lattice mode: after dropping constant and categorical keys, at least 50 percent of the cells of the
-  product of the ordered keys' distinct values hold a trial, and every ordered key has at most 1/3 as
-  many distinct values as there are trials. Neighbours are the configs one index step away on one axis
-  (axial) or in any subset of axes (full, at most 3 axes), with every other key, categorical ones
-  included, equal to the best's. Otherwise scatter mode: the ``k = max(4, 2d)`` nearest trials in the
-  rescaled ordered space among those with the best's categorical values.
+* Lattice mode: with one ordered key always (its cells are its own values, neighbours are one step in rank
+  order); with two or more, when at least 50 percent of the cells of the product of the ordered keys' distinct
+  values hold a trial. Numeric values within a relative 1e-9 are one axis value. Neighbours are the configs one
+  index step away on one axis (axial) or in any subset of axes (full, at most 3 axes), with every other key,
+  categorical ones included, equal to the best's. Otherwise (or when every included row is adaptive) scatter
+  mode: the ``k = max(4, 2d)`` nearest trials in the rescaled ordered space among those with the best's
+  categorical values.
 * Retention ``r_n = S_n / S_b`` (per-period Sharpes; only defined when ``S_b > 0``); ``median_retention``,
   ``worst_retention`` (the minimum), ``plateau_score = clip(median_retention, 0, 1)``.
 * ``robust.spike`` (lattice mode, at least 2 neighbours found): worst < 0.5 or median < 0.8
@@ -66,8 +67,9 @@ class RobustnessThresholds:
     version: int
     spike_worst: float          # robust.spike when worst retention is below this ...
     spike_median: float         # ... or median retention is below this
-    lattice_fill: float = 0.5   # lattice mode needs this share of the product's cells to hold a trial
-    lattice_max_distinct: float = 1 / 3   # ... and at most this share of the trial count as distinct values per key
+    lattice_fill: float = 0.5   # lattice mode needs this share of the product's cells to hold a trial (d >= 2)
+    merge_rel_tol: float = 1e-9  # numeric axis values this close (relative) are one value: 0.1 + 0.2 and 0.3
+    min_best_sharpe: float = 1e-9   # per-period; retention is undefined when the best Sharpe is not above this
     min_trials: int = 6         # fewer scoped ok trials: mode "none"
     thin_fraction: float = 0.5  # robust.thin when fewer than this share of the neighbour slots were found
     scatter_radius: float = 0.25   # robust.thin when the neighbourhood reaches this far on an axis (scatter)
@@ -139,6 +141,7 @@ class Robustness:
     n_scoped: int = 0              # trials the analysis used (the best's code version, adaptive rows per options)
     n_adaptive_included: int = 0
     n_adaptive_excluded: int = 0
+    n_off_lattice: int = 0         # configs with a non-finite value in a numeric key, left out of the neighbour logic
     best_is_overall_best: bool = True   # False when the overall best was an excluded adaptive row
     thresholds: Mapping = field(default_factory=dict)
     # the scoped table behind profile() and surface(): (cache_key, sharpe_ann or None, identities, labels),
@@ -230,7 +233,7 @@ class Robustness:
                 "options": _json(dict(self.options)), "n_scoped": self.n_scoped,
                 "n_adaptive_included": self.n_adaptive_included,
                 "n_adaptive_excluded": self.n_adaptive_excluded,
-                "best_is_overall_best": self.best_is_overall_best,
+                "best_is_overall_best": self.best_is_overall_best, "n_off_lattice": self.n_off_lattice,
                 "diagnostics": [d.to_dict() for d in self.diagnostics]}
 
 
@@ -322,6 +325,7 @@ class _Axis:
     kind: str
     vals: list                    # ordered: sorted list of (float, native); categorical: sorted tokens
     labels: dict = field(default_factory=dict)   # categorical: token -> label
+    rep: dict = field(default_factory=dict)      # ordered: every float seen -> the axis value it merged into
 
 
 def _scale_names(scale) -> tuple:
@@ -355,20 +359,60 @@ def compute_robustness(snap: Snapshot, *, neighbourhood: str = "axial", include_
     return snap.memo(key, lambda: _compute(snap, neighbourhood, bool(include_adaptive), scale_key, extra, thresholds))
 
 
-def _classify(cfgs: list[_Cfg]) -> list[_Axis]:
+def _groups(values, rel_tol: float) -> dict[float, float]:
+    """float -> representative: sorted values closer than ``rel_tol`` (relative) to the previous one merge."""
+    rep: dict[float, float] = {}
+    last = None
+    for v in sorted(set(values)):
+        if last is not None and math.isclose(v, last, rel_tol=rel_tol, abs_tol=0.0):
+            rep[v] = rep[last]
+        else:
+            rep[v] = v
+        last = v
+    return rep
+
+
+def _nonfinite_marker(v) -> bool:
+    """A non-finite number as the ledger stores it (``{"$f": "nan"|"inf"|"-inf"}``) or as a raw float."""
+    if isinstance(v, float):
+        return not math.isfinite(v)
+    return isinstance(v, dict) and len(v) == 1 and v.get("$f") in ("nan", "inf", "-inf")
+
+
+def _drop_off_lattice(cfgs: list[_Cfg], th: RobustnessThresholds) -> tuple[list[_Cfg], int]:
+    """Configs with a non-finite value in an otherwise numeric key (at least 3 distinct finite values, every
+    trial has the key) cannot be placed on that axis: they are dropped from the neighbour logic and counted,
+    instead of demoting the whole key to categorical."""
+    drop: set[str] = set()
+    for name in sorted({k for c in cfgs for k in c.params}):
+        if any(name not in c.params for c in cfgs):
+            continue
+        vals = [c.params[name] for c in cfgs]
+        bad = [_nonfinite_marker(v) for v in vals]
+        good = [v for v, b in zip(vals, bad, strict=True) if not b]
+        if not any(bad) or not all(_is_num(v) for v in good):
+            continue
+        if len(set(_groups([float(v) for v in good], th.merge_rel_tol).values())) >= 3:
+            drop.update(c.cache_key for c, b in zip(cfgs, bad, strict=True) if b)
+    return [c for c in cfgs if c.cache_key not in drop], len(drop)
+
+
+def _classify(cfgs: list[_Cfg], th: RobustnessThresholds = ROBUSTNESS_V1) -> list[_Axis]:
     """The non-constant parameters as ordered or categorical axes (each key classified once)."""
     out: list[_Axis] = []
     for name in sorted({k for c in cfgs for k in c.params}):
         toks = [_ABSENT if name not in c.params else _token(c.params[name]) for c in cfgs]
         present = [c.params[name] for c in cfgs if name in c.params]
         if len(present) == len(cfgs) and all(_is_num(v) for v in present):
-            uniq: dict[float, Any] = {}
+            rep = _groups([float(v) for v in present], th.merge_rel_tol)
+            uniq: dict[float, Any] = {}      # axis value -> its native spelling (every representative is a seen value)
             for v in present:
-                uniq.setdefault(float(v), v)
+                if float(v) == rep[float(v)]:
+                    uniq.setdefault(float(v), v)
             if len(uniq) == 1:
                 continue
             if len(uniq) >= 3:
-                out.append(_Axis(name, "ordered", sorted(uniq.items())))
+                out.append(_Axis(name, "ordered", sorted(uniq.items()), rep=rep))
                 continue
         elif len(set(toks)) == 1:
             continue
@@ -412,6 +456,7 @@ def _compute(snap: Snapshot, neighbourhood: str, include_adaptive: bool, scale_o
             continue
         if isinstance(p, dict):
             cfgs.append(_Cfg(cache_keys[i], float(sharpes[i]), p, adaptive[i]))
+    cfgs, n_off_lattice = _drop_off_lattice(cfgs, th)
     unknown = [n for n, _ in scale_opt if n not in {k for c in cfgs for k in c.params}]
     if unknown:
         raise UsageError(f"scale names {unknown[0]!r}, which is not a parameter of the best's code version")
@@ -438,7 +483,7 @@ def _compute(snap: Snapshot, neighbourhood: str, include_adaptive: bool, scale_o
             n_slots=n_slots, n_found=n_found, radius=radius, include_adaptive=include_adaptive,
             thresholds_version=th.version, options=options, diagnostics=tuple(diags), n_scoped=len(cfgs),
             n_adaptive_included=n_adaptive_included, n_adaptive_excluded=n_adaptive_excluded,
-            best_is_overall_best=b_key == cache_keys[overall],
+            best_is_overall_best=b_key == cache_keys[overall], n_off_lattice=n_off_lattice,
             thresholds=MappingProxyType(th.to_dict()), _points=tuple(points))
 
     fin = [c for c in cfgs if math.isfinite(c.sharpe)]
@@ -447,7 +492,7 @@ def _compute(snap: Snapshot, neighbourhood: str, include_adaptive: bool, scale_o
     best = fin[int(np.argmax([c.sharpe for c in fin]))]   # first maximum: best_trial's tie rule
     sb = best.sharpe
 
-    axes_def = _classify(cfgs)
+    axes_def = _classify(cfgs, th)
     ordered = sorted((a for a in axes_def if a.kind == "ordered"), key=lambda a: a.name)
     cats = [a for a in axes_def if a.kind == "categorical"]
     axes_order = [*ordered, *cats]
@@ -455,7 +500,7 @@ def _compute(snap: Snapshot, neighbourhood: str, include_adaptive: bool, scale_o
 
     def ident(c: _Cfg, a: _Axis):
         if a.kind == "ordered":
-            return float(c.params[a.name])
+            return a.rep[float(c.params[a.name])]
         return _ABSENT if a.name not in c.params else _token(c.params[a.name])
 
     idents = {c.cache_key: tuple(ident(c, a) for a in axes_order) for c in cfgs}
@@ -491,11 +536,13 @@ def _compute(snap: Snapshot, neighbourhood: str, include_adaptive: bool, scale_o
 
     # lattice detection, decided once
     idx_maps = [{v: i for i, (v, _) in enumerate(a.vals)} for a in ordered]
-    oidx = {c.cache_key: tuple(m[float(c.params[a.name])] for m, a in zip(idx_maps, ordered))
+    oidx = {c.cache_key: tuple(m[a.rep[float(c.params[a.name])]] for m, a in zip(idx_maps, ordered))
             for c in cfgs}
     occupied, cells_total = len(set(oidx.values())), math.prod(len(a.vals) for a in ordered)
-    lattice = (not all(c.adaptive for c in cfgs) and occupied >= th.lattice_fill * cells_total
-               and all(len(a.vals) <= th.lattice_max_distinct * n for a in ordered))
+    # at least half the product's cells must hold a trial: that separates a grid from a random sample when there are
+    # two or more ordered keys. With one key every cell is occupied by construction, so a one-parameter study is
+    # always a lattice (its neighbours are one step in rank order); only an all-adaptive study is scatter.
+    lattice = not all(c.adaptive for c in cfgs) and occupied >= th.lattice_fill * cells_total
 
     ctoks = tuple(bid[d:])
     found: list[_Cfg] = []
@@ -589,7 +636,7 @@ def _compute(snap: Snapshot, neighbourhood: str, include_adaptive: bool, scale_o
     median = worst = plateau = None
     reason = None
     tail: list[Diagnostic] = []
-    if sb > 0:
+    if sb > th.min_best_sharpe:
         if found:
             r = [c.sharpe / sb for c in found]
             median, worst = float(np.median(r)), float(np.min(r))
@@ -597,7 +644,8 @@ def _compute(snap: Snapshot, neighbourhood: str, include_adaptive: bool, scale_o
             if lattice and n_found >= 2 and (worst < th.spike_worst or median < th.spike_median):
                 tail.append(dg.robust_spike(worst, median, n_found, th.spike_worst, th.spike_median))
     else:
-        reason = f"the best Sharpe is not positive ({sb * root:.2f} annualised), so retention is undefined"
+        reason = (f"the best Sharpe ({sb * root:.2f} annualised) is not above {th.min_best_sharpe:g} per period, "
+                  "so retention is undefined")
     edge_axes = [a.name for a in axis_out if a.kind == "ordered" and a.at_edge]
     if edge_axes:
         tail.append(dg.robust_edge(edge_axes))
