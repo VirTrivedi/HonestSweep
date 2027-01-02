@@ -40,6 +40,7 @@ from types import MappingProxyType
 from typing import Any, ClassVar
 
 import numpy as np
+import pandas as pd
 
 from .. import diagnostics as dg
 from ..diagnostics import Diagnostic
@@ -164,7 +165,9 @@ def _build(snap: Snapshot, ev: Evidence, verdict: Verdict, min_coverage: float, 
     fin = [p for p in pts if p.s is not None]
     if not fin:
         raise NoSuccessfulTrialsError("no trial has a finite Sharpe")
-    best = min(fin, key=lambda p: (-p.s, order(p.key)))    # type: ignore[operator]
+    best = next((p for p in fin if p.key == r.best_cache_key), None)   # the robustness best: honest()'s tie rule
+    if best is None:
+        raise NoSuccessfulTrialsError("no trial has a finite Sharpe")
     sb = float(best.s)                                      # type: ignore[arg-type]
     root = math.sqrt(snap.ppy)
     sb_positive = sb > float(th.get("min_best_sharpe", 1e-9)) * root
@@ -238,7 +241,10 @@ def _build(snap: Snapshot, ev: Evidence, verdict: Verdict, min_coverage: float, 
     def smooth(p: _P, got: list) -> float:
         return math.fsum(sorted([p.s, *(q.s for q in got)])) / (1 + len(got))   # type: ignore[arg-type,type-var]
 
-    cands: list[tuple[_P, float, list]] = []
+    def tie_key(m: float) -> float:
+        return float(f"{m:.12g}")      # a mean of 3 to 5 equal values can differ by one ulp; ties are decided on 12 digits
+
+    covered: list[tuple[_P, float, list]] = []       # enough neighbours, before the Sharpe-loss bound
     best_mean: float | None = None
     for p in cand_pool:
         slots, got = finder(p)
@@ -247,20 +253,29 @@ def _build(snap: Snapshot, ev: Evidence, verdict: Verdict, min_coverage: float, 
         m = smooth(p, got)
         if p.key == best.key:
             best_mean = m
-        if max_loss is not None and sb_positive and p.s < (1.0 - max_loss) * sb:      # type: ignore[operator]
-            continue
-        cands.append((p, m, got))
+        covered.append((p, m, got))
+
+    def rank_key(c: tuple) -> tuple:
+        return (-tie_key(c[1]), -c[0].s, order(c[0].key))
+
+    cands = [c for c in covered
+             if not (max_loss is not None and sb_positive and c[0].s < (1.0 - max_loss) * sb)]   # type: ignore[operator]
+    top_covered = min(covered, key=rank_key) if covered else None
+    bound_dropped = top_covered is not None and bool(cands) and top_covered[0].key != min(cands, key=rank_key)[0].key
 
     fallback_reason = None
     if not cands:
         pick, pick_m, got = best, float(sb), []
-        fallback_reason = ("there is no parameter neighbourhood to smooth over" if r.mode == "none" else
-                           f"no configuration has at least {min_coverage:g} of its neighbour slots filled"
-                           + ("" if max_loss is None or not sb_positive else
-                              f" within {max_loss:g} of the best Sharpe")
-                           + ", so no smoothing was possible")
+        if r.mode == "none":
+            fallback_reason = "there is no parameter neighbourhood to smooth over"
+        elif covered:
+            fallback_reason = (f"no configuration with at least {min_coverage:g} of its neighbour slots filled has an "
+                               f"own Sharpe within {max_loss:g} of the best's, so no smoothing was possible")
+        else:
+            fallback_reason = (f"no configuration has at least {min_coverage:g} of its neighbour slots filled, "
+                               "so no smoothing was possible")
     else:
-        pick, pick_m, got = min(cands, key=lambda c: (-c[1], -c[0].s, order(c[0].key)))   # type: ignore[operator]
+        pick, pick_m, got = min(cands, key=rank_key)
 
     s_pick = float(pick.s)                                  # type: ignore[arg-type]
     retention = s_pick / sb if sb_positive else None
@@ -274,41 +289,57 @@ def _build(snap: Snapshot, ev: Evidence, verdict: Verdict, min_coverage: float, 
         diags.append(dg.suggest_sweep_not_surviving(verdict.status.value, ev.n_trials_raw))
     if edge_axes:
         diags.append(dg.suggest_is_edge(edge_axes))
-    if fallback_reason is not None or len(cands) < LOW_COVERAGE_CANDIDATES:
-        diags.append(dg.suggest_low_coverage(len(cands), fallback_reason or
+    if fallback_reason is not None or len(covered) < LOW_COVERAGE_CANDIDATES:
+        diags.append(dg.suggest_low_coverage(len(covered), fallback_reason or
                                              f"fewer than {LOW_COVERAGE_CANDIDATES} configurations had enough neighbours"))
     diags.extend(x for x in r.diagnostics if x.code in _ROBUST_CODES)
 
     n_raw = ev.n_trials_raw
+
+    def params_of(key: str):
+        return json.loads(ok.loc[ok["cache_key"] == key, "params"].iloc[0])
+
+    tail = f"In-sample and selected from N = {n_raw} trials; not an independent result."
     reasons: list[str] = []
     if fallback_reason is None:
-        reasons.append(
-            f"Centre of the region where the mean annualised Sharpe is highest ({pick_m:.2f} over "
-            f"{1 + len(got)} configs); its own Sharpe {s_pick:.2f} is "
-            + (f"{100 * retention:.0f} percent of the best's. " if retention is not None else
-               "not comparable to the best's (the best Sharpe is not positive). ")
-            + f"In-sample and selected from N = {n_raw} trials; not an independent result.")
+        share = (f"{100 * retention:.0f} percent of the best's" if retention is not None else
+                 "not comparable to the best's (the best Sharpe is not positive)")
+        region = ("the region where the mean annualised Sharpe is highest" if not bound_dropped else
+                  "the region with the highest mean annualised Sharpe among those whose own Sharpe is within "
+                  f"{100 * max_loss:g} percent of the best's")          # type: ignore[operator]
+        reasons.append(f"Centre of {region} ({pick_m:.2f} over {1 + len(got)} configs); its own Sharpe "
+                       f"{s_pick:.2f} is {share}. {tail}")
     else:
-        reasons.append(f"The configuration with the highest own Sharpe ({s_pick:.2f} annualised): "
-                       f"{fallback_reason}. In-sample and selected from N = {n_raw} trials; not an independent result.")
+        reasons.append(f"The configuration with the highest own Sharpe in this scope ({s_pick:.2f} annualised): "
+                       f"{fallback_reason}. {tail}")
+    if bound_dropped and top_covered is not None:
+        tp, tm, _ = top_covered
+        reasons.append(f"The region with the highest mean ({tm:.2f}, centred on {params_of(tp.key)!r}) was set aside "
+                       f"because its own Sharpe {tp.s:.2f} is below {100 * (1 - max_loss):g} percent of the best's "  # type: ignore[operator]
+                       f"({sb:.2f}); max_sharpe_loss=None removes that bound.")
     if pick.key == best.key:
         if fallback_reason is None:
-            reasons.append("It is also the configuration with the highest own Sharpe among those that were run.")
+            reasons.append("It is also the configuration with the highest own Sharpe in this scope.")
     else:
         moved = ", ".join(f"{n} by {v:+d} step(s)" for n, v in steps.items() if v) or "a categorical level"
         cost = (f"it gives up {100 * (1 - retention):.0f} percent of the best's own Sharpe ({sb:.2f})"
                 if retention is not None else f"the best's own Sharpe is {sb:.2f}")
         why = (f"whose own neighbourhood mean is {best_mean:.2f}" if best_mean is not None else
-               "which did not qualify as a candidate (too few neighbours or too large a Sharpe gap)")
-        reasons.append(f"It is not the highest-Sharpe cell (rank {rank_by} by own Sharpe; moved {moved} from it); "
-                       f"{cost}. The highest-Sharpe cell was passed over, {why}.")
-    scope_txt = (f"Chosen among the {r.n_scoped} run configurations of the best's code version "
-                 f"(mode {r.mode}); N = {n_raw} counts every trial that ran"
-                 + (f", {ev.n_trials_external} external" if ev.n_trials_external else "") + ".")
-    reasons.append(scope_txt)
+               "which has too few neighbours to be smoothed")
+        reasons.append(f"It is not the highest-Sharpe configuration (rank {rank_by} by own Sharpe; moved {moved} "
+                       f"from it); {cost}. The highest-Sharpe configuration was passed over, {why}.")
+    reasons.append(f"Chosen among the {r.n_scoped} run configurations of the best's code version "
+                   f"(mode {r.mode}); N = {n_raw} counts every trial that ran"
+                   + (f", {ev.n_trials_external} external" if ev.n_trials_external else "") + ".")
     if not r.best_is_overall_best:
-        reasons.append("The overall best trial was chosen adaptively and is outside this scope "
-                       "(include_adaptive=False); retention and rank refer to the best of the scope.")
+        sh = pd.to_numeric(ok["sharpe"], errors="coerce").to_numpy(dtype=float)
+        ov = int(np.argmax(np.where(np.isfinite(sh), sh, -np.inf)))
+        adaptive_ov = ("optuna_trial" in ok.columns and bool(ok["optuna_trial"].notna().iat[ov])) \
+            or ok["cache_key"].iat[ov] in extra
+        why_out = ("was chosen adaptively (include_adaptive=False)" if adaptive_ov and not include_adaptive else
+                   "has a non-finite value in a numeric parameter, so it is off the parameter lattice")
+        reasons.append(f"The highest-Sharpe trial of the whole ledger {why_out} and is outside this scope; "
+                       "retention, rank and steps refer to the best of the scope.")
     if not verdict.survives:
         reasons.append(f"The sweep does not survive deflation (verdict: {verdict.text}), so this says where "
                        "the in-sample surface is highest, not where a real edge is.")

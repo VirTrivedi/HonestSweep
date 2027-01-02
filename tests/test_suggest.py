@@ -65,7 +65,7 @@ def test_a_spike_higher_than_the_plateau_centre_is_not_picked():
     assert dict(s.steps_from_best) == {"x": -2, "y": 2}                  # the argmax is (5, 1)
     assert s.retention_of_best == pytest.approx(0.08 / 0.09)
     assert s.sharpe_ann < max(0.09 * math.sqrt(252), 0) and s.smoothed_sharpe_ann < s.sharpe_ann
-    assert any("not the highest-Sharpe cell" in r and "passed over" in r for r in s.reasons)
+    assert any("not the highest-Sharpe configuration" in r and "passed over" in r for r in s.reasons)
 
 
 def test_worked_example_of_the_rule_in_one_dimension():
@@ -89,6 +89,42 @@ def test_max_sharpe_loss_bounds_what_is_given_up_and_none_removes_the_bound():
     assert dict(free.params) == {"x": 3} and free.retention_of_best == pytest.approx(0.08 / 0.12)
     assert suggest(snap, max_sharpe_loss=0.5).params == free.params
     assert suggest(snap, max_sharpe_loss=0.5).options["max_sharpe_loss"] == 0.5
+
+
+def test_reasons_and_low_coverage_tell_the_truth_when_the_loss_bound_sets_the_best_region_aside():
+    v = [0.02, 0.05, 0.08, 0.08, 0.08, 0.01, 0.12]
+    snap = make([{"params": {"x": i}, "sharpe": val} for i, val in enumerate(v)])
+    s = suggest(snap)                                                         # the plateau's mean 0.08 is set aside
+    assert dict(s.params) == {"x": 6}
+    assert "highest mean annualised Sharpe among those whose own Sharpe is within 25 percent" in s.reasons[0]
+    assert "Centre of the region where the mean annualised Sharpe is highest" not in s.reasons[0]
+    aside = next(r for r in s.reasons if "was set aside" in r)
+    assert "{'x': 3}" in aside and "75 percent" in aside and "max_sharpe_loss=None" in aside and "0.08" in aside or "1.27" in aside
+    assert "suggest.low_coverage" not in codes(s)                             # 7 configurations had enough neighbours
+    free = suggest(snap, max_sharpe_loss=None)
+    assert "Centre of the region where the mean annualised Sharpe is highest" in free.reasons[0]
+    assert not any("was set aside" in r for r in free.reasons)
+
+
+def test_low_coverage_counts_covered_configurations_before_the_bound():
+    spike = suggest(make(grid(SEVEN, lambda x, y: 0.2 if (x, y) == (3, 3) else 0.02)))
+    assert "suggest.low_coverage" not in codes(spike)                           # all 49 have full coverage
+    board = [r for r in grid(SEVEN, bowl) if (r["params"]["x"] + r["params"]["y"]) % 2 == 0]   # no axial neighbours at all
+    none_covered = suggest(make(board))
+    d = next(d for d in none_covered.diagnostics if d.code == "suggest.low_coverage")
+    assert d.details["n_covered"] == 0 and none_covered.is_argmax and none_covered.n_neighbours == 0
+    assert "no configuration has at least 0.5" in d.details["reason"]
+    one = suggest(make([*board, {"params": {"x": 3, "y": 2}, "sharpe": 0.095}]))   # one cell with all four neighbours
+    d1 = next(d for d in one.diagnostics if d.code == "suggest.low_coverage")
+    assert d1.details["n_covered"] == 1 and dict(one.params) == {"x": 3, "y": 2} and one.n_neighbours == 4
+    bounded = suggest(make([*board, {"params": {"x": 3, "y": 2}, "sharpe": 0.05}]))   # covered, but 50 percent of the best
+    d2 = next(d for d in bounded.diagnostics if d.code == "suggest.low_coverage")
+    assert d2.details["n_covered"] == 1 and bounded.is_argmax and "own Sharpe within 0.25" in d2.details["reason"]
+
+
+def test_fallback_wording_names_the_scope_not_everything_that_was_run():
+    s = suggest(make([{"params": {"m": m}, "sharpe": 0.01 * (i + 1)} for i, m in enumerate("ab")]))
+    assert "in this scope" in s.reasons[0] and "among those that were run" not in " ".join(s.reasons)
 
 
 def test_a_tall_enough_spike_still_wins_the_neighbourhood_mean():
@@ -117,7 +153,18 @@ def test_flat_surface_tie_goes_to_the_smallest_cache_key_and_is_order_independen
         shuffled = rows[:]
         random.Random(seed).shuffle(shuffled)
         t = suggest(make(shuffled))
-        assert t.cache_key == s.cache_key and t.to_dict() == s.to_dict()
+        assert t.cache_key == s.cache_key and dict(t.params) == dict(s.params)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_flat_ties_are_not_decided_by_float_noise(seed):
+    """Corner, edge and interior cells average 3, 4 and 5 equal values; fsum(n * a) / n is not always a, so the
+    tie must be judged on 12 digits. Many flat levels, the winner is always the smallest cache key."""
+    rng = random.Random(seed)
+    for _ in range(50):
+        level = rng.uniform(-0.05, 0.12)
+        snap = make(grid(SEVEN, lambda x, y, v=level: v))
+        assert suggest(snap, max_sharpe_loss=None).cache_key == min(snap.ok["cache_key"]), level
 
 
 def test_tie_on_smoothed_mean_goes_to_the_higher_own_sharpe():
@@ -133,7 +180,7 @@ def test_tie_on_smoothed_mean_goes_to_the_higher_own_sharpe():
 
 def test_trial_id_breaks_the_last_tie_when_the_table_has_it():
     snap = make(grid(SEVEN, lambda x, y: 0.05))
-    ids = {k: i for i, k in enumerate(reversed(sorted(snap.ok["cache_key"])))}     # the largest key gets id 0
+    ids = {k: i for i, k in enumerate(sorted(snap.ok["cache_key"], reverse=True))}     # the largest key gets id 0
     for df in (snap.trials, snap.all_trials):
         df["trial_id"] = df["cache_key"].map(ids)
     s = suggest(snap)
@@ -146,7 +193,7 @@ def test_pick_and_reasons_are_invariant_to_row_order(seed):
     base = suggest(make(rows))
     shuffled = rows[:]
     random.Random(seed).shuffle(shuffled)
-    assert suggest(make(shuffled)).to_dict() == base.to_dict()
+    assert suggest(make(shuffled)).to_dict() == base.to_dict()         # a unique argmax: the whole result is the same
 
 
 def test_idempotent_and_memoised_on_the_snapshot_by_options():
@@ -256,13 +303,6 @@ def test_best_sharpe_not_positive_still_picks_and_has_no_retention():
     assert any("not positive" in r for r in s.reasons)
 
 
-def test_few_candidates_raise_low_coverage_info():
-    v = [0.01, 0.02, 0.05, 0.02, 0.01, 0.0]
-    s = suggest(make([{"params": {"x": i}, "sharpe": val} for i, val in enumerate(v)]), min_coverage=1.0,
-                max_sharpe_loss=0.0)
-    assert "suggest.low_coverage" in codes(s)
-
-
 # ---------------------------------------------------------------- verdicts and failures
 @pytest.mark.parametrize("verdict, present", [(SURVIVES, False), (LIKELY, True), (UNDEFINED, True)])
 def test_sweep_not_surviving_is_a_caution_and_never_an_error(verdict, present):
@@ -301,10 +341,20 @@ def test_adaptive_rows_follow_include_adaptive_semantics_of_robustness():
     snap = make(rows)
     out = suggest(snap)
     assert dict(out.params) != {"x": 3, "y": 3} and "robust.adaptive" not in codes(out)
-    assert any("chosen adaptively and is outside this scope" in r for r in out.reasons)
+    assert any("was chosen adaptively (include_adaptive=False) and is outside this scope" in r for r in out.reasons)
+    assert not any("among those that were run" in r for r in out.reasons)
     inc = suggest(snap, include_adaptive=True)
     assert dict(inc.params) == {"x": 3, "y": 3} and "robust.adaptive" in codes(inc)
     assert inc.options["include_adaptive"] is True
+
+
+def test_an_off_lattice_overall_best_is_named_as_such_not_as_adaptive():
+    rows = grid(SEVEN, bowl)
+    rows.append({"params": {"x": {"$f": "inf"}, "y": 3}, "sharpe": 0.2})        # the overall best, off the lattice
+    s = suggest(make(rows))
+    text = " ".join(s.reasons)
+    assert "off the parameter lattice" in text and "chosen adaptively" not in text
+    assert dict(s.params) == {"x": 3, "y": 3}
 
 
 def test_other_code_versions_are_out_of_scope_and_reported():
@@ -351,7 +401,7 @@ def test_suggest_does_not_change_the_robustness_result():
 def test_diagnostic_builders_and_codes():
     assert dg.CODES["suggest.sweep_not_surviving"][0] == "caution"
     assert dg.CODES["suggest.is_edge"][0] == "info" and dg.CODES["suggest.low_coverage"][0] == "info"
-    assert dg.suggest_low_coverage(0, "why").details == {"n_candidates": 0, "reason": "why"}
+    assert dg.suggest_low_coverage(0, "why").details == {"n_covered": 0, "reason": "why"}
 
 
 # ---------------------------------------------------------------- through Results on real studies
@@ -551,3 +601,41 @@ def test_docs_example_in_statistics_is_what_the_code_computes():
     s = suggest(make([{"params": {"x": i}, "sharpe": val} for i, val in enumerate(v)]))
     assert dict(s.params) == {"x": 3} and s.rank_by_sharpe == 2 and not s.is_argmax
     assert round(s.retention_of_best, 2) == 0.89 and dict(s.steps_from_best) == {"x": -3}
+
+
+# ---------------------------------------------------------------- a 0.4.0 ledger, and a ledger that moves under the call
+def test_suggest_on_the_040_fixture_changes_neither_counts_nor_signature_nor_tables(tmp_path, monkeypatch):
+    import shutil
+    import sqlite3
+    from pathlib import Path
+
+    from honestsweep import cli
+
+    shutil.copytree(Path(__file__).parent / "fixtures" / "ledger_040" / "study", tmp_path / "study")
+    s = hs.Study.open("study", root=tmp_path / "study")
+    t = s.trials()
+    latest = t[t.status == "ok"].iloc[-1]["data_hash"]
+    res = Results(s, cli._ledger_ppy(s), data_hash=latest)
+    before = (s.ledger.signature(), s.ledger.count_rows(), s.ledger.count_trials(), s.ledger.external_total())
+    tables = lambda: {r[0] for r in sqlite3.connect(tmp_path / "study" / "ledger.sqlite").execute(
+        "SELECT name FROM sqlite_master WHERE type='table'")}
+    names = tables()
+    h = res.honest().to_dict()
+    sug = res.suggest()
+    assert sug.selected_from_n == res.n_trials() == h["n_trials_raw"] and sug.cache_key
+    assert res.honest().to_dict() == h
+    assert (s.ledger.signature(), s.ledger.count_rows(), s.ledger.count_trials(), s.ledger.external_total()) == before
+    assert tables() == names
+    s.ledger.close()
+
+
+def test_suggest_never_pairs_a_stale_evidence_with_a_newer_snapshot(tmp_path):
+    s = hs.Study("mv", data=g.noise(0), root=tmp_path / "mv")
+    s.strategy(g.lag_momentum)
+    s.run({"lookback": [3, 5, 8, 10], "lag": [1, 2, 3]}, n_jobs=1, progress=False)
+    res = s.results()
+    res.honest()                                     # a cached evidence for the old ledger
+    s.run({"lookback": [15, 20], "lag": [1, 2, 3]}, n_jobs=1, progress=False)   # the ledger moves
+    sug = res.suggest()
+    assert sug.selected_from_n == 18 == res.n_trials() == res.honest().n_trials_raw
+    s.ledger.close()

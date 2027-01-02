@@ -34,7 +34,7 @@ robust.scope             info    other code versions exist; only the best's vers
 robust.not_applicable    info    no parameter neighbourhood to measure, or the best Sharpe is not positive
 suggest.sweep_not_surviving caution the sweep the pick was selected from does not survive deflation
 suggest.is_edge          info    the pick sits at the first or last value of a parameter's axis
-suggest.low_coverage     info    few candidates had enough neighbours; the pick may be the best cell itself
+suggest.low_coverage     info    few configurations had enough neighbours; the pick may be the best one itself
 run.pool_overhead        info    a pooled run was probably slower than n_jobs=1 for trials this cheap
 ======================== ======= =========================================================
 
@@ -382,7 +382,7 @@ def suggest_is_edge(axes: Iterable[str]) -> Diagnostic:
                  "reading anything into it", axes=axes)
 
 
-def suggest_low_coverage(n_candidates: int, reason: str) -> Diagnostic:
+def suggest_low_coverage(n_covered: int, reason: str) -> Diagnostic:
     return _make("suggest.low_coverage",
-                 f"few configurations could be smoothed ({n_candidates} candidate(s)): {reason}",
-                 n_candidates=n_candidates, reason=reason)
+                 f"few configurations could be smoothed ({n_covered} had enough neighbours): {reason}",
+                 n_covered=n_covered, reason=reason)

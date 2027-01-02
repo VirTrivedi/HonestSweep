@@ -421,9 +421,12 @@ its own Sharpe is 89 percent of the best's, within the default 25 percent bound.
 
 1. The pick is selected from the same trials as its Sharpe; its number is optimistic and in-sample. The verdict on the
    sweep is the verdict on the pick's search, not a verdict on the pick.
-2. A mean over a small window does not protect against every spike. Own Sharpe is one cell of the window, so a
-   cell whose window mean is still the highest is picked: on an otherwise flat surface the spike is the centre of
-   the best window, because no plateau exists to prefer. `robust.spike` and the surface plots are the check.
+2. A mean over a small window does not protect against every spike. Own Sharpe is one cell of the window, so a cell
+   whose window mean is still the highest is picked: on an otherwise flat surface the spike is the centre of the best
+   window, because no plateau exists to prefer. And the default `max_sharpe_loss=0.25` works against the plateau:
+   a plateau whose own Sharpe is below 75 percent of the best's (the best is more than about 1.33 times as high) is
+   not a candidate, so a spike that high wins even when a plateau exists. `reasons` then names the region that was set
+   aside, and `max_sharpe_loss=None` removes the bound. `robust.spike` and the surface plots are the check.
 3. A pick on the edge of the grid (`suggest.is_edge`) says the better region may lie outside what was tried.
 4. Rows chosen adaptively (Optuna, proposed) are left out of the neighbourhood unless `include_adaptive=True`; the
    verdict and N still count them.
@@ -435,7 +438,7 @@ its own Sharpe is 89 percent of the best's, within the default 25 percent bound.
 |---|---|---|
 | `suggest.sweep_not_surviving` | caution | the sweep's verdict is not `survives` (`likely_overfit` or `undefined`) |
 | `suggest.is_edge` | info | the pick sits at the first or last value of an ordered axis |
-| `suggest.low_coverage` | info | no candidate (the pick is the best cell itself), or fewer than 3 candidates |
+| `suggest.low_coverage` | info | no candidate (the pick is the best configuration itself), or fewer than 3 configurations had enough neighbours (counted before the `max_sharpe_loss` bound) |
 
 These codes appear on `Suggestion.diagnostics` only, never on `Evidence`, `Honest.diagnostics` or `Honest.flags`.
 

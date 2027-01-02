@@ -271,8 +271,8 @@ in parameter space do about as well in the same sample. It says nothing about re
 search you did not log, and a plateau of noise scores high.
 
 **"`suggest()` picked it, so it is the parameter set to use."** No. It is chosen from the same trials as its Sharpe,
-so that Sharpe is in-sample and selected, and the sweep's verdict is the only verdict there is. It is a better
-candidate to test on new data than the argmax of a noisy surface, not a tested one.
+so that Sharpe is in-sample and selected, and the sweep's verdict is the only verdict there is. It is
+a different candidate to test on new data, not a tested one.
 
 **"No flags, so the research is clean."** The flags only test what the ledger knows. They do not
 detect lookahead, survivorship, costs, or selection done outside the study.
