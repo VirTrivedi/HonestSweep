@@ -134,6 +134,16 @@ res = study.run(grid, backend="ray", ray_address=None)  # needs honestsweep[ray]
 initializer, not once per task. `n_jobs=-1` uses all CPUs and `n_jobs=1` runs in-process.
 Workers only compute; the parent writes the ledger.
 
+A pool costs about 0.7 s to start and the parent writes every trial to the ledger either way, so
+a strategy that takes well under a millisecond per trial is usually faster with `n_jobs=1`. An
+integer `n_jobs` always means what it says; when a pooled run was probably slower than running
+in-process, honestsweep records the info diagnostic `run.pool_overhead` (in `study.run_diagnostics` and the
+ledger's event log; it never changes a number and is not part of `honest()`). `n_jobs="auto"` is the opt-in that decides for you: it runs the first 3 trials
+in-process (recorded like any other trial, so every one of them counts toward N), times them, and
+starts the pool for the rest only if the projected serial time is more than twice the pool start
+cost. It needs the local backend and no `timeout`. Because the rule compares against the whole
+pool start, it stays serial a little beyond the break-even point.
+
 !!! warning "Scripts need an `if __name__ == \"__main__\":` guard"
     With `n_jobs > 1`, put `study.run(...)` under the guard or the workers die. See
     [the guard](troubleshooting.md#missing-if-__name__-__main__-guard) for why and what the
@@ -269,6 +279,8 @@ honestsweep show momentum                        # ledger rows, distinct trials,
 honestsweep show momentum --json                 # the honest() statistics as JSON
 honestsweep export momentum --format csv --out runs/momentum.csv   # every ledger row, failed trials included
 honestsweep verify momentum                        # check every ledger row against its returns file (exit 1 if damaged; --json for machines)
+honestsweep prune momentum                       # dry run: list orphan and superseded returns files (nothing changes)
+honestsweep prune momentum --orphans --superseded --apply   # move them to returns-pruned/<timestamp>/
 honestsweep report momentum -o report.html       # write the report from the ledger alone
 ```
 
@@ -290,6 +302,40 @@ lists each one). Returns files no row refers to (`orphan`, a crash between the f
 leaves one) and files of older rows a forced rerun replaced (`superseded`) are reported separately
 as information and never change the exit status. `--json` prints
 `{"ok", "checked", "problems": [{"kind", "cache_key", "detail"}], "orphans", "superseded"}`.
+
+`prune` cleans up the returns files `verify` reports as `orphan` and `superseded`. It is a dry run
+unless you add `--apply`, and `--apply` needs `--orphans` and/or `--superseded` (nothing is applied by
+default). Applying **moves** the files into `returns-pruned/<UTC timestamp>/` inside the study folder;
+`--delete` (only with `--apply`) removes them for good. Only those two kinds of file are ever
+candidates: a file the newest successful row of any trial refers to is never touched, so `verify`
+stays clean and every result reads as before. Superseded files are the returns of an older run that a
+`force=True` rerun replaced: the older *row* stays in the ledger (and in the trial count), only its
+returns file goes, so keep them if you want them for audit. Files younger than `--min-age` (default
+`1h`; `90`, `30m`, `2h`, `1d`) are skipped, because another process may have written a file and not yet
+its row. A `--min-age` below 60 seconds is refused (exit 2) unless you add
+`--i-know-writers-are-stopped`: only use it when no sweep is writing to the study. `prune` refuses a ledger with no rows (the
+returns files may be all that is left of a lost history) and a read-only ledger. It is safe to run
+while sweeps write to the study and safe to repeat or interrupt. `--json` prints the plan or the
+result. Exit 0 when every planned file was handled, 1 if some could not be moved (for example on Windows
+a file another process holds open; the rest are still moved), 2 for a usage error
+(`--apply` without a category, `--delete` without `--apply`, a bad `--min-age`).
+
+**What counts as an orphan.** Any `*.parquet` file directly in `returns/` that no row refers to, including a
+file you put there yourself. Moving is recoverable (copy the file back from `returns-pruned/<timestamp>/`);
+`--delete` is not, so prefer `--apply` alone. File names are compared exactly as written, and a
+case-insensitive filesystem is not specially handled (cache keys are hash-like, so this should not matter).
+
+**Clocks and network filesystems.** The age guard compares the local clock with each file's modification
+time, and it is the only protection against a writer that has written a file but not yet its row. On NFS or
+SMB with a skewed server clock, or with Ray workers on other hosts whose clocks differ, that comparison can be
+wrong (a file dated in the future counts as young and is safe; one dated far in the past does not). SQLite's
+write lock is also unreliable on network filesystems. Run `prune` there only when no sweep is running, or keep a
+generous `--min-age` (for example `1d`).
+
+The keys of the `--json` output (`applied`, `deleted`, `min_age_seconds`, `orphans`, `superseded`, `done`,
+`skipped_young`, `failed`, `bytes`, `destination`) are stable: new keys may be added, none is renamed or removed
+in 0.5.x. `orphans`, `superseded` and `done` are lists of `{"name", "bytes"}`, `failed` a list of
+`{"name", "error"}`, and `destination` is the folder name inside `returns-pruned/` (or `null`).
 
 Exit codes: 0 success; 2 a usage error (an invalid study name, bad arguments); 1 everything else
 (no such study, an unusable ledger, nothing to report, a corrupt ledger from `verify`). Errors

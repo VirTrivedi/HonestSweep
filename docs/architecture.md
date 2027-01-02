@@ -33,6 +33,7 @@ repository root.
 | `src/honestsweep/store/connection.py` | Bounded-wait connect, the `BEGIN IMMEDIATE` write transaction, the read-only (`immutable=1`) open. |
 | `src/honestsweep/store/returns.py` | The Parquet returns files: atomic write, footer check, checksummed read. |
 | `src/honestsweep/store/integrity.py` | Lost-history detection at open, and `verify` (rows against returns files and SHA-256). |
+| `src/honestsweep/store/prune.py` | `Ledger.prune`: plan and move (or delete) orphan and superseded returns files under the write lock. |
 | `src/honestsweep/store/manifest.py` | `manifest.json`: written at creation, updated once (`first_write_done`), read and validated on open. |
 | `src/honestsweep/store/layout.py` | File names, `home()`, `is_safe_key`. |
 | `src/honestsweep/store/fs.py` | Network-filesystem detection (decides WAL versus rollback journal). |
