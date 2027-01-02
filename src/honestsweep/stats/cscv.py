@@ -6,7 +6,6 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.stats import rankdata
 
 from .core import is_constant
 
@@ -77,6 +76,8 @@ def cscv(returns_df, S: int = 16, max_combinations: int = 5000, seed: int = 0) -
         while len(seen) < max_combinations:
             seen.add(tuple(sorted(rng.choice(S, size=half, replace=False).tolist())))
         combos = sorted(seen)
+
+    from scipy.stats import rankdata  # lazy: scipy.stats is slow to import
 
     all_idx = np.arange(S)
     logit_list: list[float] = []

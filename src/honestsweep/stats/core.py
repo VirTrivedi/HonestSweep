@@ -3,10 +3,23 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
-from scipy import stats as _st
+
+if TYPE_CHECKING:
+    from scipy import stats as _st
+else:
+
+    class _LazyScipyStats:
+        """Defers `import scipy.stats` (about 0.5 s) to the first attribute access."""
+
+        def __getattr__(self, name):
+            from scipy import stats
+
+            return getattr(stats, name)
+
+    _st = _LazyScipyStats()
 
 EULER_GAMMA = 0.5772156649015329
 
