@@ -70,7 +70,25 @@ def _ledger_ppy(s):
     return resolve_ppy(s.ledger, s.data)
 
 
+def _limit_arrow_threads() -> None:
+    """Run Arrow's CPU thread pool with one thread for this CLI process.
+
+    The CLI reads small parquet ledgers, so extra threads buy nothing. At the oldest supported
+    dependency pins the pool's exit-time teardown intermittently aborts the process (SIGABRT,
+    "terminate called without an active exception"); one thread avoids it. It is a tuning call
+    and must never break the CLI, so any failure is ignored. Only the CLI process is touched,
+    never library calls. See docs/troubleshooting.md ("honestsweep exits with SIGABRT").
+    """
+    try:
+        import pyarrow as pa
+
+        pa.set_cpu_count(1)
+    except Exception:  # noqa: BLE001, S110 - best-effort tuning call
+        pass
+
+
 def main(argv=None) -> int:
+    _limit_arrow_threads()
     try:
         return _main(argv)
     except BrokenPipeError:

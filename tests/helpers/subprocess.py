@@ -10,8 +10,10 @@ def child_env(env=None) -> dict:
     Linux CI experiment at the oldest pins (numpy 1.23.2, pandas 1.5.0, scipy 1.9.2, scikit-learn
     1.1.3, pyarrow 14.0.1, py3.11): ``python -m honestsweep.cli show`` aborted at interpreter exit
     with SIGABRT ("terminate called without an active exception") in about 5% of runs under 4x
-    parallel load (1/300 serially) and in 0 of 900 runs with OMP_NUM_THREADS=1. This is a test-only
-    workaround; whether the library should limit threads itself is a separate decision.
+    parallel load (1/300 serially) and in 0 of 900 runs with OMP_NUM_THREADS=1. The CLI now
+    limits Arrow threads itself (``pyarrow.set_cpu_count(1)``, see ``cli._limit_arrow_threads``), so
+    this is defense in depth for the other child processes (library/strategy code runs in the test's
+    own process and is not limited). ``tests/test_cli_arrow_threads.py`` runs without it on purpose.
     An explicit OMP_NUM_THREADS in ``env`` wins.
     """
     out = dict(os.environ if env is None else env)
