@@ -153,6 +153,9 @@ def _assign_to_reps(cols: np.ndarray, reps: np.ndarray) -> np.ndarray:
     return out
 
 
+_PRECOMPUTE_MAX = 3000  # 3000^2 floats = 72 MB; below scikit-learn's single-chunk limit for the distance matrix
+
+
 def _prime_cpu_count() -> None:
     """Probe the physical core count once, silently.
 
@@ -206,18 +209,27 @@ def effective_n_clustering(returns_df, max_trials: int = 2000, seed: int = 0):
         return 1, ones, np.arange(N)
     D = np.sqrt(np.clip((1 - c) / 2, 0, None))
     from sklearn.cluster import KMeans  # lazy: sklearn is slow to import
-    from sklearn.metrics import silhouette_score
+    from sklearn.metrics import pairwise_distances, silhouette_score
+    from threadpoolctl import threadpool_limits
 
     _prime_cpu_count()
     kmax = min(m - 1, max(2, m // 2), 50)
     best_k, best_s, best_lab = 1, -np.inf, np.zeros(m, dtype=int)
-    for k in range(2, kmax + 1):
-        lab = KMeans(n_clusters=k, n_init=3, random_state=seed).fit_predict(D)
-        if len(set(lab)) < 2:
-            continue
-        s = silhouette_score(D, lab)
-        if s > best_s:
-            best_k, best_s, best_lab = k, s, lab
+    # The silhouette of every k is computed from the same Euclidean distances between the rows of D:
+    # compute them once (the value is the one silhouette_score gets for itself: one chunk, same
+    # routine) instead of 49 times. Only while they fit one chunk and a modest amount of memory.
+    E = pairwise_distances(D) if m <= _PRECOMPUTE_MAX else None
+    # threadpoolctl is a scikit-learn requirement (>=2.0.0 at scikit-learn 1.1.3), so no new dependency.
+    # KMeans runs on OpenMP threads, which on matrices this small cost far more CPU (spinning) than they save;
+    # one thread gives the same labels. The limit is the calling thread's own setting and is undone on exit.
+    with threadpool_limits(limits=1, user_api="openmp"):
+        for k in range(2, kmax + 1):
+            lab = KMeans(n_clusters=k, n_init=3, random_state=seed).fit_predict(D)
+            if len(set(lab)) < 2:
+                continue
+            s = silhouette_score(D, lab) if E is None else silhouette_score(E, lab, metric="precomputed")
+            if s > best_s:
+                best_k, best_s, best_lab = k, s, lab
     if best_s == -np.inf:
         return 1, ones, np.arange(N)
     labels = np.zeros(N, dtype=int)
