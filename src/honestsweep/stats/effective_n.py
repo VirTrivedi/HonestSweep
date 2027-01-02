@@ -36,6 +36,7 @@ def _corr(returns_df) -> np.ndarray:
     return np.clip(c, -1.0, 1.0)
 
 
+_TIE_TOL = 1e-12  # correlations this close are re-decided with np.corrcoef (matmul rounding is ~1e-16)
 _BLOCK_COLS = 2048  # columns standardised at a time: bounds temporaries to T x 2048 floats
 
 
@@ -127,7 +128,9 @@ def _assign_to_reps(cols: np.ndarray, reps: np.ndarray) -> np.ndarray:
     One matrix product per block of columns. The rare non-zero columns (or representatives) that are
     constant have a correlation that is decided by how their mean rounds (``np.corrcoef`` sums a
     contiguous column pairwise, the block product does not); those few are computed with
-    ``np.corrcoef`` per pair, as before, so the label is unchanged."""
+    ``np.corrcoef`` per pair, as before, so the label is unchanged. So are columns whose two best
+    correlations are within ``_TIE_TOL`` (exact duplicates split over identical clusters), whose
+    first-on-ties choice would otherwise depend on matmul rounding."""
     zr, rok, rflat = _standardised(reps)
     out = np.empty(cols.shape[1], dtype=int)
     for lo in range(0, cols.shape[1], _BLOCK_COLS):
@@ -142,6 +145,10 @@ def _assign_to_reps(cols: np.ndarray, reps: np.ndarray) -> np.ndarray:
         for j in np.flatnonzero(rflat):
             for i in np.flatnonzero(~flat):
                 c[i, j] = _corr_with_reps(block[:, i], reps[:, [j]])[0]
+        if c.shape[1] > 1:  # a tie (or near tie) between representatives is decided by rounding: recompute
+            top2 = np.partition(c, -2, axis=1)[:, -2:]
+            for i in np.flatnonzero((top2[:, 1] - top2[:, 0] <= _TIE_TOL) & (top2[:, 1] > -2.0) & ~flat):
+                c[i, :] = _corr_with_reps(block[:, i], reps)
         out[lo:lo + _BLOCK_COLS] = c.argmax(axis=1)
     return out
 

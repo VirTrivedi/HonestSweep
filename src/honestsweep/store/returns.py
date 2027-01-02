@@ -152,9 +152,11 @@ def read_checked_values(path: Path, n_obs: int | None, sha256: str | None):
                    "truncated after it was written)")
     try:
         table = pq.read_table(io.BytesIO(raw))
-        col = table.column("returns")
-    except (KeyError, ValueError, pa.ArrowException) as e:
+    except (ValueError, pa.ArrowException) as e:
         raise _bad(path, f"cannot be read as returns ({type(e).__name__}: {e})") from None
+    if "returns" not in table.schema.names:  # the text pd.read_parquet(...)["returns"] gives
+        raise _bad(path, "cannot be read as returns (KeyError: 'returns')")
+    col = table.column("returns")
     if n_obs is not None and len(col) != n_obs:
         raise _bad(path, f"has {len(col)} rows but the ledger recorded {n_obs}")
     if col.type != pa.float64():

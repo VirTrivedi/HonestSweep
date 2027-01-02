@@ -516,3 +516,52 @@ def test_flat_nonzero_columns_are_assigned_as_before():
             for r in (reps, reps2):
                 bad += int((en._assign_to_reps(cols, r) != ref_assign(cols, r)).any())
     assert bad == 0
+
+
+def _tie_case(seed: int):
+    """Exact duplicate strategies whose representatives are identical: every column ties."""
+    r = np.random.default_rng(seed)
+    T = int(r.choice([64, 128, 252, 300]))
+    H = r.choice([-1.0, 1.0], (T, 4))
+    H -= H.mean(0)
+    sc = r.uniform(0.001, 0.05, 4)
+    base = [H[:, i] * sc[i] for i in range(4)]
+    cols = [base[int(i)].copy() for i in r.integers(0, 4, 80)]
+    for _ in range(40):
+        i, j = r.choice(4, 2, replace=False)
+        cols.append(base[i] / sc[i] + base[j] / sc[j])
+    X = np.column_stack(cols)[:, r.permutation(120)]
+    reps = np.column_stack([base[0], base[0], base[1], base[1], base[2], base[3], base[3]])  # identical pairs
+    return X, reps
+
+
+def test_assignment_ties_break_as_the_corrcoef_loop_does():
+    for seed in range(40):
+        X, reps = _tie_case(seed)
+        np.testing.assert_array_equal(en._assign_to_reps(X, reps), ref_assign(X, reps), err_msg=f"seed {seed}")
+
+
+def test_missing_returns_column_has_the_pandas_path_message(tmp_path):
+    from honestsweep.errors import LedgerCorruptError
+    from honestsweep.store import returns as R
+    p = tmp_path / "f.parquet"
+    pd.DataFrame({"x": [1.0, 2.0]}).to_parquet(p)
+    with pytest.raises(LedgerCorruptError) as old:
+        R.read_checked(p, None, None)
+    with pytest.raises(LedgerCorruptError) as new:
+        R.read_checked_values(p, None, None)
+    assert str(new.value) == str(old.value) and "KeyError: 'returns'" in str(new.value)
+
+
+def test_shared_matrix_is_read_only_but_returns_matrix_is_a_writable_copy(tmp_path):
+    s, _S, _seed = g.build("tiny_grid", tmp_path)
+    res = s.results()
+    snap = res.snapshot()
+    shared = snap.matrix()
+    with pytest.raises(ValueError):
+        shared.to_numpy()[0, 0] = 1.0            # the backing array is not writeable
+    before = shared.to_numpy().copy()
+    mine = res.returns_matrix()
+    mine.iloc[0, 0] = 99.0                       # a copy: writable, and the shared one is untouched
+    np.testing.assert_array_equal(snap.matrix().to_numpy(), before)
+    assert mine.iloc[0, 0] == 99.0

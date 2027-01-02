@@ -131,6 +131,7 @@ class Snapshot:
             arr = np.empty((len(keys), len(common)), dtype=np.float64)
             for j, row in enumerate(raw.rows):
                 arr[j] = row[where[raw.gid[j]]]
+        arr.setflags(write=False)  # the matrix is shared by the memoised analyses: no in-place edits
         return pd.DataFrame(arr.T, index=common, columns=pd.Index(keys), copy=False).dropna()
 
     def _read_block(self, keys: list):
