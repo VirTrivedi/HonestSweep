@@ -119,6 +119,7 @@ Returned by `Study.run`. A view of the study's trials on the current data.
 | `best_returns()` | the best configuration's returns |
 | `evidence(S=16, seed=0)` | the measured numbers as a frozen `Evidence`, computed once from one ledger `snapshot()` (cached until the ledger changes) |
 | `honest(S=16, seed=0, policy=...)` | an `Honest` summary: the `Evidence` plus the policy's `Verdict` (default policy `threshold` v1; cached until the ledger changes) |
+| `robustness(*, neighbourhood="axial", include_adaptive=False, scale=None)` | a frozen `Robustness`: how the best configuration's Sharpe falls away when its parameters move one step. A diagnostic only: not in `honest()`, never changes a number. Memoised on the snapshot by its options; raises `NoSuccessfulTrialsError` only when no trial succeeded. See [`honestsweep.analysis`](#honestsweepanalysis) and [How the statistics work](statistics.md#parameter-robustness) |
 | `snapshot()` | the immutable `Snapshot` (ledger table, current-data trials, external count) everything above reads; the ledger table is loaded once and each returns file at most once |
 | `n_trials()` | N, the one definition: distinct (code hash, params) ever run plus external trials |
 | `report(path="report.html")` | writes the HTML report and returns its absolute path; if all trials failed, a failures-only page; raises `AnalysisError` (a `ValueError`) if there are no trials |
@@ -163,6 +164,20 @@ measurement diagnostics; `compute_evidence`) -> `Verdict` (`status`, `reasons`, 
 decided by a `Policy`. `ThresholdPolicyV1` is the only policy and `DEFAULT_POLICY`; its two thresholds are
 `DSR_MIN = 0.95` and `PBO_MAX = 0.5`. `render_verdict` is the one place verdict text is written;
 `n_trials` is the one definition of N. `Evidence.best_params` is a read-only mapping (`thaw` gives a mutable copy); `Honest.best_params` is a plain dict. `Results.honest(S, seed, policy)` caches per policy object, so two different policies never share an entry; changing `Results.ppy` rebuilds the snapshot.
+
+**Robustness.** `compute_robustness(snapshot, neighbourhood=, include_adaptive=, scale=)` (what `Results.robustness`
+calls) returns a frozen `Robustness`: `mode` (`"lattice"`, `"scatter"` or `"none"`), `code_hash`, `best_cache_key`,
+`best_sharpe_ann`, `axes` (a tuple of `AxisResult`), `plateau_score`, `median_retention`, `worst_retention`, `n_slots`,
+`n_found`, `radius` (scatter), `include_adaptive`, `thresholds_version`, `options` (the forking-path record),
+`diagnostics` (the six `robust.*` codes, never copied into `Honest`), and `n_scoped`, `n_adaptive_included`,
+`n_adaptive_excluded`, `n_off_lattice`, `best_is_overall_best`. An `AxisResult` has `name`, `kind` (`"ordered"` or `"categorical"`),
+`values`, `best_index`, `lo` and `hi` (`NeighbourPoint`: `cache_key`, `value`, `sharpe_ann`, `drop`, `z`), `at_edge`,
+`level_best` (categorical: level to best annualised Sharpe at that level) and `n_slots`, `n_found`. Methods:
+`to_frame()` (one row per axis and side), `profile(name)` (Sharpe along one axis, others held at the best's values),
+`surface(x, y)` (a pivot of the slice through the best; not the report heatmap's max-projection) and `to_dict()`
+(JSON-ready). The thresholds are `ROBUSTNESS_V1`, a `RobustnessThresholds(version=1, spike_worst=0.5, spike_median=0.8, ...)`
+kept apart from the verdict policy. `neighbourhood="full"` needs at most 3 ordered parameters and raises a
+`UsageError` beyond that.
 
 ## `honestsweep.identity`
 
@@ -269,6 +284,12 @@ warning never changes a statistic or the verdict.
 | `identity.uncaptured_global` | caution | the strategy reads module-level names that are not part of its `code_hash` (lists, dicts, sets, objects, project modules): changing them does not make a new trial | `names` |
 | `study.reset_drops_n` | info | the study was reset: the distinct trials in the moved folder no longer count toward N, which restarted at the carried external count. Shown on `honest().diagnostics` of the study that was reset | `n_moved`, `n_external`, `folder` |
 | `store.network_fs` | warning | the study folder is on a network filesystem: the ledger uses a rollback journal and is for one machine at a time | `fs_type`, `path` |
+| `robust.spike` | caution | `Results.robustness()` only: the best configuration's neighbours keep little of its Sharpe (worst retention below 0.5 or median below 0.8, lattice mode, at least 2 neighbours). Describes the sample surface; not a test | `worst_retention`, `median_retention`, `n_found`, `spike_worst`, `spike_median` |
+| `robust.edge` | info | `Results.robustness()` only: the best sits at the first or last value of an ordered parameter, so the optimum may lie outside the grid | `axes` |
+| `robust.thin` | info | `Results.robustness()` only: fewer than half of the neighbour slots have a usable trial, or (scatter) the neighbourhood is wider than 0.25 of an axis range | `n_found`, `n_slots`, `radius`, `radius_max`, `n_failed` |
+| `robust.adaptive` | caution | `Results.robustness()` only: adaptively chosen trials (Optuna) are in the neighbourhood, so one step is not the same size everywhere | `n_adaptive`, `n_scoped`, `reason` |
+| `robust.scope` | info | `Results.robustness()` only: other code versions exist; only the best's was used | `n_other_versions`, `n_other_trials` |
+| `robust.not_applicable` | info | `Results.robustness()` only: no ordered parameter or fewer than 6 trials (mode `none`), or the best Sharpe is not above 1e-9 per period | `reason` |
 | `identity.capture_drift` | warning | the strategy changed something it captures while a run executed (a memoize cache, a counter). The run's trials are recorded and returned, under the identity taken before the run; the next `run()` would see a different identity and rerun everything. The message names the variable and gives the exact `ignore_captures=[...]` | `names`, `ignore_captures` |
 | `run.pool_overhead` | info | a run on the local process pool took longer than the serial estimate (the trials' measured times plus the time spent recording them) and the median trial took under 1 ms: `n_jobs=N` was probably slower than `n_jobs=1`. Measured facts only, timing is machine dependent, so it is never a warning, never changes a number and is not part of `honest()`; read it from `Study.run_diagnostics` (it is also written to the ledger's event log). Not raised for `n_jobs="auto"` or a `timeout` run | `n_jobs`, `median_trial_s`, `wall_s`, `serial_estimate_s`, `n_trials` |
 
@@ -279,7 +300,7 @@ warning never changes a statistic or the verdict.
 | `Channel` | collects diagnostics; `emit(d, once=..., scope=..., context=..., stacklevel=2)` also raises a `UserWarning` for a `warning`-severity one, `collect(d)` only records it |
 | `render_warning(d, context="")`, `render_cli(d)` | the Python-warning text and the `honestsweep show` line |
 | `reset_seen()` | forget which once-per-process warnings were already shown |
-| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs`, `pool_overhead` | the builders: the one place each code's message is written |
+| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs`, `pool_overhead` | the builders: the one place each code's message is written, `robust_spike`, `robust_edge`, `robust_thin`, `robust_adaptive`, `robust_scope`, `robust_not_applicable` |
 
 ## `honestsweep.stats`
 
