@@ -22,7 +22,7 @@ unchanged; a golden test compares the numbers of eight seeded sweeps before and 
 - `honestsweep.analysis`: `Results.honest()` is built from a frozen `Evidence` (measured numbers) and a named, versioned `Policy` that returns a structured `Verdict`. New `Honest.verdict_result` (status `survives`, `likely_overfit` or `undefined`, reason codes, policy `threshold` version 1), `Honest.evidence` and `Honest.survives`. `Honest.to_dict()` adds `verdict_status` and `policy`. New `Results.evidence()`, `Results.snapshot()`, `Results.n_trials()` and `Results.autocorrelation()`. (#93, #98)
 - `honestsweep.stats.SharpeSE` and `IIDSharpeSE`; `psr()` and `dsr()` take `se_model=` (default iid). Only the iid model exists in 0.3.0. (#93)
 - Storage format 1 (`honestsweep.store`): `manifest.json` plus `PRAGMA user_version = 1`, `trials` rows that cannot be updated or deleted, new `trials` columns `writer_id`, `seq`, `failure_kind` (`strategy`, `timeout`, `infra`, `undefined_vol`) and `returns_sha256`, and content-addressed returns files with checksums. New `Study.close()` and `with Study(...) as s:`. Network filesystems are detected (rollback-journal fallback plus a `store.network_fs` diagnostic). (#96)
-- `honestsweep verify <study> [--json]`: checks every ledger row against its returns file. Exit 0 if clean, 1 if any file is missing, unreadable, of the wrong length or fails its checksum; orphan and superseded files are listed for information only. (#98)
+- `honestsweep verify <study> [--json]`: checks the newest `ok` row of each cache key against its returns file. Exit 0 if clean, 1 if any file is missing, unreadable, of the wrong length or fails its checksum; orphan and superseded files are listed for information only. (#98)
 - `honestsweep ls --all` also lists `<study>.reset-<timestamp>` folders. (#96)
 - `Study.run_proposed(configs, ...)`: the supported entry point for optimizer adapters (local backend). (#98)
 - `honestsweep.adapters.optuna.run(study, optuna_study, space, n_trials, ...)`. (#98)
@@ -39,26 +39,24 @@ unchanged; a golden test compares the numbers of eight seeded sweeps before and 
 - The data-window warning is shown once per `Study` object instead of once per process. The `env.mismatch` warning text was reworded. (#86, #91)
 - `Results.honest()` reads the ledger once per snapshot (it was about 4 table loads and 61 Parquet reads for 60 trials; now 1 and 60). (#93)
 - Report: the cluster heatmap shows at most 60 clusters and the trial-level heatmap at most 300 trials (evenly spaced in cluster order), with a note; the trial table is paginated at 200 rows per page; table cells are truncated. Verdict colour comes from `Honest.verdict_result.status`, not from the verdict text. On a 10,000-trial benchmark the report went from 1.35 GB to 7.8 MB and from 5.5 GB to 3.1 GB peak memory. The report is a package with `string.Template` templates and CSS/JS as package data; no new dependency. (#94)
-- A Ray worker lost mid-trial is recorded with `failure_kind="infra"` (it was `strategy`). (#97)
-- `Study.run` has an explicit signature (no `**kwargs` catch-all). (#98)
-- `Study.reset(confirm=True)` moves the study folder aside instead of deleting it, and returns the new path (see Behaviour changes). (#96)
+- A Ray worker lost mid-trial (including `SystemExit` in the strategy) is recorded with `failure_kind="infra"`. (#97)
+- `Study.reset(confirm=True)` moves the study folder aside instead of deleting it, and returns the path of the moved folder (see Behaviour changes). (#96)
 - Locked-database waits are bounded (30 s per write, 60 s to open) and raise `LedgerBusyError`. A zero-row ledger is reported as lost history only after a first trial was committed (the old 3-second heuristic is gone). (#96)
 - Internal: mypy checks every module (the `ignore_errors` overrides are removed); `tests/test_import_rules.py` enforces the layering with no allowlist; `__version__` lives in `honestsweep/_version.py` and `honestsweep.__version__` is unchanged. (#86, #99)
 
 ### Removed
 - `Study.run(sampler=, n_trials=)`. Passing either raises `TypeError` that names `honestsweep.adapters.optuna.run`. (#97, #98)
-- `Study.run(_run_id=, _refresh=, _optuna_trials=)` (private, never documented). (#98)
+- `Study.run(_run_id=)` (private, never documented); optimizer adapters use `Study.run_proposed`. (#98)
 - `honestsweep.hashing` (use `honestsweep.identity`, or `Study.code_hash` / `Study.trial_key`). (#91)
 - `honestsweep.ledger`: the module is now `honestsweep.store`; `Ledger` is still exported there. Removed `Ledger.seen_pair` and `Results._cache` (unused). (#85, #96)
 - Migration code for 0.1 and 0.2 ledgers. Those ledgers are refused (see Behaviour changes). (#96)
 - `honestsweep.stats.effective_n.onc_clusters` and its helpers: moved to `benchmarks/onc_reference.py`. It was documented as a reference port and not used by `honest()`. `effective_n_clustering` and `effective_n_fallback` are unchanged. (#84)
-- `Honest.flags` as a constructor argument (it is a derived property). `Capabilities.needs_pickling` and `Backend.max_in_flight` (backend authors). `backends.local.evaluate` (now `backends.worker.evaluate`); `run_local` and `run_ray` yield `TrialOutcome`, a 5-field NamedTuple, so 4-way unpacking fails; the private `study._infer_ppy`, `_resolve_progress`, `_failure_kind` and `resolve_ppy` moved to `honestsweep.ppy`, `progress` and `recording`. `Results._autocorrelation` is now public `Results.autocorrelation`. (#86, #97, #98)
+- `Honest.flags` as a constructor argument (it is a derived property). `backends.local.evaluate` is now `backends.worker.evaluate`, and `run_local` and `run_ray` yield a 5-field `TrialOutcome` instead of 4-tuples (internal API). (#86, #97)
 
 ### Deprecated
 - `honestsweep.adapters.optuna.run_optuna` is an alias of `run` that emits a `DeprecationWarning`. It will be removed in the next release. (#98)
 
 ### Fixed
-- A backend that yields an `ok` outcome without returns is recorded as a failed `infra` trial instead of raising `KeyError`. (#98)
 - A `kill -9` during the first trial no longer leaves a study that is reported as lost history; the 0.2 check waited for a 3-second heuristic. (#96)
 - `Honest.to_dict()` returns an independent deep copy. (#85, #93)
 - A lost or unusable ledger gives a clean error in `ls`, `show`, `report`, `export` and `verify`, not a traceback. (#85, #98)
@@ -68,11 +66,11 @@ unchanged; a golden test compares the numbers of eight seeded sweeps before and 
 - Returns files are written once under a name that includes a SHA-256 prefix and are never overwritten, so a race loser or a forced rerun cannot change the bytes another row refers to. `load_returns` checks the checksum and length. A stale `Study` handle is refused after the folder was reset or moved ("reset or moved while this handle was open"), so a write cannot end up in the wrong folder. (#96)
 
 ### Behaviour changes users must know
-- **0.1 and 0.2 ledgers are not readable.** Opening one (API or CLI) raises `LedgerVersionError`. Nothing is migrated and nothing is modified. Start a new study folder (for example with a new study name or `HONESTSWEEP_HOME`), or keep using honestsweep 0.2.1 to read the old one. Strategies are re-run under the new hashes; that is a new study, so its N starts at 0.
+- **0.1 and 0.2 ledgers are not readable.** Opening one (API or CLI) raises `LedgerVersionError`. Nothing is migrated, and opening one does not change any file in the folder (checked by file hashes). Start a new study folder (for example with a new study name or `HONESTSWEEP_HOME`), or keep using honestsweep 0.2.1 to read the old one. Strategies are re-run under the new hashes; that is a new study, so its N starts at 0.
 - **Every identity changes.** `code_hash`, `data_hash` and `cache_key` now carry a `v1-` prefix and are computed differently, so no old key matches. Within 0.3.x they are stable across Python 3.11 to 3.13 (tested), pandas versions and operating systems, so upgrading Python or pandas no longer re-runs or re-counts trials. `int` width no longer affects `data_hash`; `data_hash` now includes categorical order, a DatetimeIndex `freq` and the columns' name, so the same frame with and without its `freq` (for example after a CSV round trip) hashes differently. That is a cache miss, not extra N.
-- **Fail-loud identity.** Params with no stable form (for example an object with a default repr) raise `UnstableParamError` instead of hashing `repr`; dict keys must be `str`; a user dict with a `$`-prefixed key is wrapped so it cannot collide with the internal encodings. A captured closure variable, default or global with no stable hash raises `UnstableCaptureError` at registration (fix: pass it as a param, build it inside the function, or list it in `ignore_captures`; an `ignore_captures` name that matches nothing is an error). Data with unsupported cell types raises `IdentityError`. A source file edited after import raises `StrategySourceError` ("restart your session").
-- **What counts as code changed.** Called helpers, decorator layers, project classes, simple module constants and global arrays or DataFrames now count as code, so editing them creates new trials. Other globals (lists, dicts, sets, objects, project-module attributes) are not hashed; they are reported by `identity.uncaptured_global`. Unchanged limit: `os.environ`, files, RNG state and network reads are not hashed.
-- **`Study.reset(confirm=True)` no longer deletes.** It moves the study folder to `<study>.reset-<timestamp>` next to it, starts a new empty study, and returns a `Path` (it returned `None`). Run ids restart. External trials, annotations and the event log are carried into the new folder. `honestsweep ls` hides the moved folders; `ls --all` shows them. Nothing is pruned, so disk use is yours to manage.
+- **Fail-loud identity.** Params with no stable form (for example an instance of your own class, whose `repr` was hashed before) raise `UnstableParamError` instead of hashing `repr`; dict keys must be `str`; a user dict with a `$`-prefixed key is wrapped so it cannot collide with the internal encodings. A closure variable or default the strategy captures that has no stable hash (a lock, logger, client) raises `UnstableCaptureError` at registration (fix: pass it as a param, build it inside the function, or list it in `ignore_captures`; an `ignore_captures` name that matches nothing is an error). Data with unsupported cell types raises `IdentityError`. A source file edited after import raises `StrategySourceError` ("restart your session").
+- **What counts as code changed.** Called helpers, decorator layers, project classes, simple module constants and global arrays or DataFrames now count as code, so editing them creates new trials. Other module-level globals (locks, lists, dicts, sets, objects, project-module attributes) are not hashed and do not raise; a strategy that reads one gets the `identity.uncaptured_global` caution. Unchanged limit: `os.environ`, files, RNG state and network reads are not hashed.
+- **`Study.reset(confirm=True)` no longer deletes.** It moves the study folder to `<study>.reset-<timestamp>` next to it, starts a new empty study, and returns the `Path` the old history was moved to (it returned `None`). Run ids restart. External trials, annotations and the event log are carried into the new folder. `honestsweep ls` hides the moved folders; `ls --all` shows them. Nothing is pruned, so disk use is yours to manage.
 - **Returns file names** are `returns/<cache_key>.<sha256[:16]>.parquet`. Code that reads `returns/<cache_key>.parquet` directly must use the row's `returns_sha256`. A forced rerun adds a file and keeps the old one (listed as `superseded` by `Ledger.verify()`); 0.3.0 does not prune.
 - **Ledger rows are append-only.** `trials` rejects `UPDATE` and `DELETE`. `force=True` still appends a new `ok` row and replaces the result; N does not grow.
 - **Errors.** Exceptions are `HonestSweepError` subclasses; catch the builtin you caught before and it still works in 0.3, but plan to catch the new class. `except LedgerError` still catches the old cases and the new ones.
@@ -89,7 +87,7 @@ unchanged; a golden test compares the numbers of eight seeded sweeps before and 
    from honestsweep.adapters.optuna import run
    run(study, optuna_study, space, n_trials=50, n_jobs=4)
    ```
-   If you called `honestsweep.adapters.optuna.run_optuna(...)`, rename it to `run` (the old name still works once and warns).
+   If you called `honestsweep.adapters.optuna.run_optuna(...)`, rename it to `run` (the old name still works throughout 0.3.x and warns; it is removed in the next release).
 3. **`reset`.**
    ```python
    old = study.reset(confirm=True)   # 0.3: a Path to the moved folder; 0.2 returned None and deleted the rows
@@ -97,7 +95,7 @@ unchanged; a golden test compares the numbers of eight seeded sweeps before and 
 4. **Imports.** `honestsweep.hashing` becomes `honestsweep.identity` (or `study.code_hash`, `study.trial_key(params)`); `honestsweep.ledger` becomes `honestsweep.store`.
 5. **`n_jobs`.** Replace `n_jobs=0` or `-2` (they ran serially) with `n_jobs=1`.
 6. **Scripts that parse `honestsweep ls`** must accept `N distinct trials, M ledger rows`.
-7. **Strategies** that capture an object with no stable hash (a lock, logger, client, RNG) now fail at `@study.strategy`; the message names the variable and the exact `ignore_captures=[...]` to use.
+7. **Strategies** whose closure or defaults hold an object with no stable hash (a lock, logger, client, RNG) now fail at `@study.strategy`; the message names the variable and the exact `ignore_captures=[...]` to use.
 
 ## [0.2.1] - 2026-12-31
 
