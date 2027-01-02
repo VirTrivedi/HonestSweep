@@ -196,3 +196,12 @@ def test_study_interrupt_cancels_ray_tasks(ray_up, data, tmp_path, monkeypatch):
     ends = sorted(p.name for p in marks.glob("end*"))
     assert ends == ["end0"], f"tasks were not cancelled: {ends}"
     del excinfo
+
+
+def test_unset_n_jobs_runs_everything_in_a_cluster_sized_window(ray_up, data):
+    """n_jobs None and -1 use max(8, 4 x CPUs) in flight; every task still completes."""
+    assert rb.cluster_window(ray) == max(8, 4 * int(ray.cluster_resources()["CPU"]))
+    tasks = _tasks([{"a": i} for i in range(30)])
+    for n_jobs in (None, -1):
+        out = list(rb.run_ray(S.flaky, data, tasks, n_jobs=n_jobs))
+        assert sorted(o.idx for o in out) == list(range(30))

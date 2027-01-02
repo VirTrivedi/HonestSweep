@@ -164,3 +164,111 @@ def test_function_is_put_once_and_shared_by_every_task(fake_ray, data, monkeypat
     assert sorted(o.idx for o in res) == list(range(6))
     assert fake_ray.calls["put"] == 2  # data + fn, independent of the number of tasks
     assert seen == [S.flaky] * 6
+
+
+# -- the in-flight window: n_jobs None/-1 = max(8, 4 x cluster CPUs), a positive n_jobs is a hard cap ----
+class _Cluster:
+    """Wraps the fake ray: a settable CPU count, and a record of how many refs were in flight."""
+
+    def __init__(self, ray, cpus):
+        self.cpus, self.reads, self.inflight, self.cancelled, self.completed = cpus, 0, [], 0, 0
+        self.fail = False
+        real_wait = ray.wait
+
+        def cluster_resources():
+            self.reads += 1
+            if self.fail:
+                raise RuntimeError("no cluster view")
+            return {"CPU": self.cpus} if self.cpus is not None else {}
+
+        def wait(refs, num_returns=1):
+            self.inflight.append(len(refs))
+            self.completed += 1
+            return real_wait(refs, num_returns)
+
+        def cancel(ref):
+            self.cancelled += 1
+
+        ray.cluster_resources, ray.wait, ray.cancel = cluster_resources, wait, cancel
+
+
+def _quick(_data, a):
+    return pd.Series([0.0, 0.01, -0.01])
+
+
+@pytest.mark.parametrize("n_jobs", [None, -1])
+@pytest.mark.parametrize("cpus, window", [(1, 8), (2, 8), (4, 16), (16, 64), (None, 8)])
+def test_unset_n_jobs_uses_a_cluster_sized_window(fake_ray, data, n_jobs, cpus, window):
+    from honestsweep.backends.ray import run_ray
+    cl = _Cluster(fake_ray, cpus)
+    res = list(run_ray(_quick, data, _tasks([{"a": i} for i in range(100)]), n_jobs=n_jobs))
+    assert sorted(o.idx for o in res) == list(range(100))  # every task ran, refilled as others finished
+    assert max(cl.inflight) == window  # reached, never exceeded
+    assert cl.reads == 1
+
+
+def test_positive_n_jobs_is_a_hard_cap_even_on_a_big_cluster(fake_ray, data):
+    from honestsweep.backends.ray import run_ray
+    cl = _Cluster(fake_ray, 100)
+    res = list(run_ray(_quick, data, _tasks([{"a": i} for i in range(40)]), n_jobs=3))
+    assert len(res) == 40 and max(cl.inflight) == 3
+    assert cl.reads == 0  # a fixed cap never asks the cluster
+
+
+def test_n_jobs_above_the_cluster_cpu_count_is_allowed(fake_ray, data):
+    from honestsweep.backends.ray import run_ray
+    cl = _Cluster(fake_ray, 2)  # window would be 8
+    list(run_ray(_quick, data, _tasks([{"a": i} for i in range(60)]), n_jobs=30))
+    assert max(cl.inflight) == 30
+
+
+def test_fewer_tasks_than_the_window(fake_ray, data):
+    from honestsweep.backends.ray import run_ray
+    cl = _Cluster(fake_ray, 8)
+    assert len(list(run_ray(_quick, data, _tasks([{"a": i} for i in range(5)])))) == 5
+    assert max(cl.inflight) == 5
+
+
+def test_cluster_resources_failing_falls_back_to_8(fake_ray, data):
+    from honestsweep.backends.ray import cluster_window, run_ray
+    cl = _Cluster(fake_ray, 64)
+    cl.fail = True
+    assert cluster_window(fake_ray) == 8
+    assert len(list(run_ray(_quick, data, _tasks([{"a": i} for i in range(30)])))) == 30
+    assert max(cl.inflight) == 8
+
+
+def test_window_is_reread_every_200_completions(fake_ray, data):
+    from honestsweep.backends.ray import run_ray
+    cl = _Cluster(fake_ray, 2)  # window 8
+    gen = run_ray(_quick, data, _tasks([{"a": i} for i in range(450)]))
+    n = 0
+    for _ in gen:
+        n += 1
+        if n == 150:
+            cl.cpus = 10  # the cluster autoscales; the next read is at 200 completions
+    assert n == 450
+    assert cl.reads == 3  # at the start, and after 200 and 400 completions
+    assert max(cl.inflight[:199]) == 8
+    assert max(cl.inflight) == 40  # 4 x 10 once the window was re-read
+
+
+def test_window_can_shrink_on_reread(fake_ray, data):
+    from honestsweep.backends.ray import run_ray
+    cl = _Cluster(fake_ray, 10)  # window 40
+    n = 0
+    for _ in run_ray(_quick, data, _tasks([{"a": i} for i in range(450)])):
+        n += 1
+        if n == 100:
+            cl.cpus = 1
+    assert max(cl.inflight[:150]) == 40 and max(cl.inflight[-100:]) == 8
+
+
+def test_closing_the_generator_cancels_at_most_a_window(fake_ray, data):
+    from honestsweep.backends.ray import run_ray
+    cl = _Cluster(fake_ray, 1)  # window 8
+    gen = run_ray(_quick, data, _tasks([{"a": i} for i in range(100)]))
+    next(gen)
+    gen.close()
+    assert 0 < cl.cancelled <= 8
+    assert fake_ray.calls["shutdown"] == 1
