@@ -43,7 +43,11 @@ class LocalBackend:
         if n <= 1 or len(tasks) <= 1:
             yield from run_serial(fn, data, tasks)
             return
-        yield from run_pool(fn, data, tasks, n, share_data=share_data, on_fallback=self._fallback)
+        yield from run_pool(fn, data, tasks, n, **_share_kw(share_data, self._fallback))
+
+
+def _share_kw(share_data: bool, on_fallback) -> dict:
+    return {"share_data": True, "on_fallback": on_fallback} if share_data else {}
 
 
 def _run_auto(fn: Callable, data, tasks: list[Task], share_data: bool = False,
@@ -59,7 +63,7 @@ def _run_auto(fn: Callable, data, tasks: list[Task], share_data: bool = False,
         return
     cpus = os.cpu_count() or 1
     if auto_uses_pool(durations, len(rest), cpus):
-        yield from run_pool(fn, data, rest, cpus, share_data=share_data, on_fallback=on_fallback)
+        yield from run_pool(fn, data, rest, cpus, **_share_kw(share_data, on_fallback))
     else:
         yield from run_serial(fn, data, rest)
 

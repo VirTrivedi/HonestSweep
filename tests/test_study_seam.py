@@ -18,7 +18,7 @@ def test_run_signature_is_honest():
     sig = inspect.signature(hs.Study.run)
     assert not any(p.kind is p.VAR_KEYWORD for p in sig.parameters.values())
     assert list(sig.parameters) == ["self", "grid", "backend", "n_jobs", "periods_per_year", "force",
-                                    "progress", "timeout", "ray_address"]
+                                    "progress", "timeout", "ray_address", "share_data"]
     assert sig.parameters["progress"].default is None
 
 
