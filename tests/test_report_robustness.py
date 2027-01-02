@@ -66,7 +66,7 @@ def test_section_present_for_lattice(grid2, tmp_path):
     assert sec is not None and html.count("<h2>Parameter robustness") == 1
     t = text(sec)
     assert "Mode: lattice" in t and "Plateau score" in t and "neighbours run" in t
-    assert "<table class='t'>" in sec
+    assert "<table class='rob'" in sec and "<table class='t'>" not in sec
     # two ordered axes: two profiles and one slice
     assert sec.count("plotly-graph-div") == 3
     # after the parameter heatmap, before the equity curve

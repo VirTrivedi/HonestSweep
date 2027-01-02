@@ -53,6 +53,9 @@ ZNOTE = (
 )
 
 
+_TD = "border-bottom:1px solid #ddd;padding:.25rem .5rem;text-align:left;"
+
+
 def _fmt(x, nd: int = 2) -> str:
     return "n/a" if x is None or not math.isfinite(x) else f"{x:.{nd}f}"
 
@@ -107,13 +110,13 @@ def axis_table(r: Robustness, max_rows: int = DEFAULT_PAGE_SIZE) -> tuple[str, s
         note = f"Robustness axis table shows the first {max_rows} of {len(rows)} rows."
         rows = rows[:max_rows]
     head = ["parameter", "best value", "neighbour", "value", "Sharpe (ann.)", "drop", "z"]
-    th = "".join(f"<th>{esc(h)}</th>" for h in head)
+    th = "".join(f"<th style='{_TD}background:#f5f5f5'>{esc(h)}</th>" for h in head)
     body = ""
     for row in rows:
         cells = "".join(
-            ("<td style='color:#999'>" if i == 6 else "<td>") + esc(c) + "</td>" for i, c in enumerate(row))
+            (f"<td style='{_TD}color:#999'>" if i == 6 else f"<td style='{_TD}'>") + esc(c) + "</td>" for i, c in enumerate(row))
         body += f"<tr>{cells}</tr>"
-    return f"<table class='t'><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>", note
+    return f"<table class='rob' style='border-collapse:collapse;font-size:.85rem'><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>", note
 
 
 def level_table(r: Robustness, max_rows: int = DEFAULT_PAGE_SIZE) -> tuple[str, str | None]:
@@ -129,11 +132,12 @@ def level_table(r: Robustness, max_rows: int = DEFAULT_PAGE_SIZE) -> tuple[str, 
     if len(rows) > max_rows:
         note = f"Categorical level table shows the first {max_rows} of {len(rows)} rows."
         rows = rows[:max_rows]
-    th = "".join(f"<th>{esc(h)}</th>" for h in ("parameter", "level", "best Sharpe at level (ann.)"))
-    body = "".join("<tr>" + "".join(f"<td>{esc(c)}</td>" for c in row) + "</tr>" for row in rows)
+    th = "".join(f"<th style='{_TD}background:#f5f5f5'>{esc(h)}</th>"
+                 for h in ("parameter", "level", "best Sharpe at level (ann.)"))
+    body = "".join("<tr>" + "".join(f"<td style='{_TD}'>{esc(c)}</td>" for c in row) + "</tr>" for row in rows)
     cap = ("<p class='muted'>Each level's Sharpe is the best of the trials at that level, with the other "
            "parameters chosen by argmax per level, so levels are not a like-for-like comparison.</p>")
-    return cap + f"<table class='t'><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>", note
+    return cap + f"<table class='rob' style='border-collapse:collapse;font-size:.85rem'><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>", note
 
 
 def _ticks(labels: list) -> dict:
