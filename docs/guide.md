@@ -268,6 +268,8 @@ honestsweep show momentum                        # ledger rows, distinct trials,
 honestsweep show momentum --json                 # the honest() statistics as JSON
 honestsweep export momentum --format csv --out runs/momentum.csv   # every ledger row, failed trials included
 honestsweep verify momentum                        # check every ledger row against its returns file (exit 1 if damaged; --json for machines)
+honestsweep prune momentum                       # dry run: list orphan and superseded returns files (nothing changes)
+honestsweep prune momentum --orphans --superseded --apply   # move them to returns-pruned/<timestamp>/
 honestsweep report momentum -o report.html       # write the report from the ledger alone
 ```
 
@@ -289,6 +291,22 @@ lists each one). Returns files no row refers to (`orphan`, a crash between the f
 leaves one) and files of older rows a forced rerun replaced (`superseded`) are reported separately
 as information and never change the exit status. `--json` prints
 `{"ok", "checked", "problems": [{"kind", "cache_key", "detail"}], "orphans", "superseded"}`.
+
+`prune` cleans up the returns files `verify` reports as `orphan` and `superseded`. It is a dry run
+unless you add `--apply`, and `--apply` needs `--orphans` and/or `--superseded` (nothing is applied by
+default). Applying **moves** the files into `returns-pruned/<UTC timestamp>/` inside the study folder;
+`--delete` (only with `--apply`) removes them for good. Only those two kinds of file are ever
+candidates: a file the newest successful row of any trial refers to is never touched, so `verify`
+stays clean and every result reads as before. Superseded files are the returns of an older run that a
+`force=True` rerun replaced: the older *row* stays in the ledger (and in the trial count), only its
+returns file goes, so keep them if you want them for audit. Files younger than `--min-age` (default
+`1h`; `90`, `30m`, `2h`, `1d`) are skipped, because another process may have written a file and not yet
+its row; do not lower it to `0` while a sweep is running. `prune` refuses a ledger with no rows (the
+returns files may be all that is left of a lost history) and a read-only ledger. It is safe to run
+while sweeps write to the study and safe to repeat or interrupt. `--json` prints the plan or the
+result. Exit 0 when every planned file was handled, 1 if some could not be moved (for example on Windows
+a file another process holds open; the rest are still moved), 2 for a usage error
+(`--apply` without a category, `--delete` without `--apply`, a bad `--min-age`).
 
 Exit codes: 0 success; 2 a usage error (an invalid study name, bad arguments); 1 everything else
 (no such study, an unusable ledger, nothing to report, a corrupt ledger from `verify`). Errors

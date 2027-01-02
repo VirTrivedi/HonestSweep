@@ -21,6 +21,7 @@ $HONESTSWEEP_HOME/
     ledger.sqlite-shm       <- SQLite shared-memory index for the WAL
     returns/
       <cache_key>.<sha256[:16]>.parquet   <- one file per successful trial row
+    returns-pruned/         <- only after `honestsweep prune --apply` (0.5.0): <UTC timestamp>/ folders of moved files
 ```
 
 `Study(name, root=...)` can put a study at any path; the layout inside that folder is the same.
@@ -315,7 +316,7 @@ file is never overwritten with different bytes: a forced rerun, or the loser of 
 writes a new file, and only the row that was inserted points at it. (A row without a hash, such as one merged in
 from elsewhere, uses `<cache_key>.parquet`.)
 
-**Disk growth.** Every forced rerun (`force=True`) of an `ok` configuration adds one returns file and nothing deletes the old one (about 25 KB each for a daily series of a few thousand points), and a lost race or a crash between the file and its row leaves one more. `Ledger.verify()` reports them: `superseded` for files of older rows that a forced rerun replaced, `orphans` for files no row refers to; neither is an error. Versions 0.3.0 and 0.4.0 have no pruning; delete them by hand if you must, only those `verify()` lists. The file holds what
+**Disk growth.** Every forced rerun (`force=True`) of an `ok` configuration adds one returns file and nothing deletes the old one (about 25 KB each for a daily series of a few thousand points), and a lost race or a crash between the file and its row leaves one more. `Ledger.verify()` reports them: `superseded` for files of older rows that a forced rerun replaced, `orphans` for files no row refers to; neither is an error. Since 0.5.0, `honestsweep prune <study>` (`Ledger.prune`) moves them to `returns-pruned/<UTC timestamp>/` inside the study folder (outside `returns/`, so the lost-history check, which counts `returns/*.parquet`, is unaffected), or deletes them with `--delete`; no row is changed and a file the newest `ok` row of any cache key refers to is never touched. Moving a superseded file discards the returns of the older run (its row stays, append-only); the moved folder can be copied back to `returns/` to restore them. `verify()` lists a superseded file only while it is still in `returns/`. Versions 0.3.0 and 0.4.0 have no pruning; delete them by hand if you must, only those `verify()` lists. The file holds what
 `returns.rename("returns").to_frame().to_parquet(path)` gives (0.3.0 wrote it that way; 0.4.0 builds the same schema and pandas metadata in memory), except that 0.4.0 turns dictionary encoding off (see below). So:
 
 * one data column, named `returns`, of type `double` (float64);

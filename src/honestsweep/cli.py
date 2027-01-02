@@ -12,7 +12,7 @@ from pathlib import Path
 from ._version import __version__
 from .analysis import autocorr_diagnostic, data_window_stats
 from .diagnostics import data_windows, render_cli
-from .errors import HonestSweepError, LedgerError, exit_code_for
+from .errors import HonestSweepError, LedgerError, UsageError, exit_code_for
 from .ppy import resolve_ppy
 from .results import Results
 from .store import DB_NAME, home, is_reset_folder
@@ -117,6 +117,16 @@ def _main(argv=None) -> int:
     vf = sub.add_parser("verify", help="check every ledger row against its returns file (exit 1 if any is damaged)")
     vf.add_argument("study")
     vf.add_argument("--json", action="store_true", help="print the integrity report as JSON")
+    pr = sub.add_parser("prune", help="move orphan and superseded returns files aside (dry run unless --apply)")
+    pr.add_argument("study")
+    pr.add_argument("--orphans", action="store_true", help="consider returns files no ledger row refers to")
+    pr.add_argument("--superseded", action="store_true", help="consider returns files of older runs a forced rerun replaced")
+    pr.add_argument("--min-age", default="1h", metavar="AGE",
+                    help="skip files younger than this (default 1h; a number of seconds, or with s/m/h/d)")
+    pr.add_argument("--apply", action="store_true",
+                    help="move the files to returns-pruned/<timestamp>/ (needs --orphans and/or --superseded)")
+    pr.add_argument("--delete", action="store_true", help="with --apply: delete the files for good instead of moving them")
+    pr.add_argument("--json", action="store_true", help="print the plan or result as JSON")
     rp = sub.add_parser("report", help="write the self-contained HTML report for a study"); rp.add_argument("study"); rp.add_argument("-o", "--output", default="report.html")
     a = ap.parse_args(argv)
     if a.cmd == "ls":
@@ -166,7 +176,55 @@ def _verify(a, s) -> int:
     return 0 if rep.ok else 1
 
 
+def _parse_age(text: str) -> float:
+    """``90``, ``30m``, ``1h``, ``2d`` -> seconds (a bare number is seconds)."""
+    t = text.strip().lower()
+    mult = {"s": 1, "m": 60, "h": 3600, "d": 86400}.get(t[-1:], None)
+    try:
+        v = float(t[:-1] if mult else t) * (mult or 1)
+    except ValueError:
+        v = math.nan
+    if not math.isfinite(v) or v < 0:
+        raise UsageError(f"--min-age {text!r}: expected a number of seconds or a duration like 30m, 1h, 2d")
+    return v
+
+
+def _size(n: int) -> str:
+    return f"{n} byte(s)" if n < 1024 else f"{n / 1024:.1f} KiB" if n < 1 << 20 else f"{n / (1 << 20):.1f} MiB"
+
+
+def _prune(a, s) -> int:
+    if a.delete and not a.apply:
+        raise UsageError("--delete needs --apply (a dry run deletes nothing)")
+    if a.apply and not (a.orphans or a.superseded):
+        raise UsageError("say what to prune: add --orphans and/or --superseded (nothing is applied by default)")
+    rep = s.ledger.prune(orphans=a.orphans, superseded=a.superseded, min_age=_parse_age(a.min_age),
+                         apply=a.apply, delete=a.delete)
+    if a.json:
+        _write_bytes_stdout((_dumps(rep.to_dict(), indent=2) + "\n").encode("utf-8"))
+        return 0 if rep.ok else 1
+    shown = rep.done if rep.applied else rep.items
+    verb = ("deleted" if rep.deleted else "moved") if rep.applied else ("would delete" if rep.deleted else "would move")
+    for i in shown:
+        print(f"{i.kind}\t{i.name}\t{i.bytes}")
+    no = sum(i.kind == "orphan" for i in shown)
+    head = f"{'prune' if rep.applied else 'prune (dry run)'}: {verb} {no} orphan and {len(shown) - no} superseded file(s), {_size(rep.bytes)}"
+    if rep.destination is not None:
+        head += f", to returns-pruned/{rep.destination.name}"
+    print(head)
+    if rep.skipped_young:
+        print(f"skipped {len(rep.skipped_young)} file(s) younger than {a.min_age} (a writer may be mid-trial): "
+              + ", ".join(rep.skipped_young))
+    for name, err in rep.failed:
+        print(f"could not process {name}: {err}", file=sys.stderr)
+    if not rep.applied and rep.items:
+        print("nothing was changed; add --apply with --orphans and/or --superseded to move these files")
+    return 0 if rep.ok else 1
+
+
 def _command(a, s) -> int:
+    if a.cmd == "prune":
+        return _prune(a, s)
     if a.cmd == "verify":
         return _verify(a, s)
     if a.cmd == "export":
