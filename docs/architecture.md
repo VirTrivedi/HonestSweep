@@ -73,6 +73,7 @@ repository root.
 | `src/honestsweep/report/panels.py` | The headline, effective-N and MinTRL panels. |
 | `src/honestsweep/report/render.py` | Loads `templates/*.tmpl` and fills them with `string.Template`. |
 | `src/honestsweep/report/tables.py` | The paginated, sortable trial table and the failures-only table. |
+| `src/honestsweep/report/robust.py` | The "Parameter robustness" section: wording, axis and level tables, profile and slice charts over a `Robustness` (presentation only). |
 | `src/honestsweep/cli.py` | The `honestsweep` console script (`ls`, `show`, `report`). |
 
 Dependencies point one way: `stats` imports nothing from the rest of the package; `results` and

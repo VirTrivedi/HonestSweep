@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 
 from ..analysis import autocorr_message
+from ..analysis.origin import derive_origin, n_adaptive
 from ..errors import AnalysisError
-from . import charts
+from . import charts, robust
 from .adapter import HeadlineView, VerdictView, headline_view, num, verdict_view
 from .analysis import ReportData, collect
 from .constants import DEFAULT_PAGE_SIZE, MAX_FAIL_ROWS
@@ -32,15 +33,38 @@ TRIAL_COLUMNS = [
 FAILURE_COLUMNS = ["trial_id", "params", "status", "code_hash", "error"]
 
 
+HEATMAP_CAPTION = (
+    '<p class="muted">Each cell is the maximum annualized Sharpe over all trials that share it '
+    "(a maximum projection, not a slice through the best configuration), so it is the more optimistic "
+    "picture.</p>"
+)
+
+
 def _section(title: str, body: str) -> str:
     return f"<h2>{esc(title)}</h2>{body}"
 
 
-def subtitle(version: str, trials: pd.DataFrame) -> str:
-    return (
+def subtitle(version: str, trials: pd.DataFrame, origin: pd.Series | None = None) -> str:
+    text = (
         f"honestsweep {version} · {trials['code_hash'].nunique()} code version(s) seen · "
         f"{len(trials)} trials on current data"
     )
+    if origin is not None:
+        cur = origin[origin.index.isin(trials["cache_key"])]
+        n_opt, n_prop = int((cur == "optuna").sum()), int((cur == "proposed").sum())
+        if n_opt + n_prop:
+            parts = [f"{n} {name}" for n, name in ((n_opt, "optuna"), (n_prop, "proposed")) if n]
+            text += f" · {n_opt + n_prop} of {len(cur)} configurations chosen adaptively ({', '.join(parts)})"
+    return text
+
+
+def trial_origin(res) -> pd.Series | None:
+    """Origin label per configuration when any is adaptive on the current data, else None (the
+    report then stays exactly as in 0.4)."""
+    snap = res.snapshot()
+    origin = derive_origin(snap.all_trials, res.study.ledger.proposals())
+    cur = origin[origin.index.isin(snap.trials["cache_key"])]
+    return origin if n_adaptive(cur) else None
 
 
 def verdict_section(v: VerdictView) -> str:
@@ -93,7 +117,7 @@ def heatmap_sections(
         notes.append(note)
     body_or_none, note = charts.param_heatmap(data, figs)
     if body_or_none:
-        out.append(("Parameter heatmap (annualized Sharpe)", body_or_none))
+        out.append(("Parameter heatmap (annualized Sharpe)", body_or_none + HEATMAP_CAPTION))
     notes.append(note)
     return out, [n for n in notes if n]
 
@@ -122,8 +146,12 @@ def panel_sections(head: HeadlineView, data: ReportData, figs: charts.Figures) -
     return en + panel_html("MinTRL vs observed sample length", mt_rows, mt_note, mt_cls, chart)
 
 
-def trial_table_section(data: ReportData, page_size: int) -> str:
-    return paged_table(trial_rows(data.trials, TRIAL_COLUMNS), TRIAL_COLUMNS, page_size)
+def trial_table_section(data: ReportData, page_size: int, origin: pd.Series | None = None) -> str:
+    trials, cols = data.trials, TRIAL_COLUMNS
+    if origin is not None:  # only when some trial was chosen adaptively: other reports are unchanged
+        trials = trials.assign(origin=trials["cache_key"].map(origin).fillna("grid"))
+        cols = [*TRIAL_COLUMNS, "origin"]
+    return paged_table(trial_rows(trials, cols), cols, page_size)
 
 
 def write_report(res, path: str, *, version: str, page_size: int = DEFAULT_PAGE_SIZE) -> str:
@@ -134,20 +162,23 @@ def write_report(res, path: str, *, version: str, page_size: int = DEFAULT_PAGE_
     data = collect(res)
     figs = charts.Figures()
     heat, notes = heatmap_sections(data, figs)
-    sections = [*evidence_sections(head, data, figs), *heat, equity_section(data, figs)]
+    rob, rob_notes = robust.build(res, figs)
+    notes = [*notes, *rob_notes]
+    origin = trial_origin(res)
+    sections = [*evidence_sections(head, data, figs), *heat, *rob, equity_section(data, figs)]
     body = "".join(_section(t, g) for t, g in sections) + panel_sections(head, data, figs)
     page = render(
         "page.tmpl",
         title=esc(data.name),
         css=load_text("report.css"),
-        subtitle=esc(subtitle(version, data.trials)),
+        subtitle=esc(subtitle(version, data.trials, origin)),
         verdict=verdict_section(verdict),
         caution=caution_section(verdict, head),
         summary=summary_section(head, data),
         notes=diagnostics_section(verdict, notes),
         sections=body,
         table_heading="All trials",
-        table=trial_table_section(data, page_size),
+        table=trial_table_section(data, page_size, origin),
         script=load_text("table.js"),
     )
     Path(path).write_text(page, encoding="utf-8")

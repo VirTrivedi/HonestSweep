@@ -289,9 +289,26 @@ several megabytes and needs no server). Sections: headline numbers and verdict; 
 curve; the distribution of trial Sharpes with the best and SR0 marked; CSCV logits and the
 in-sample versus out-of-sample scatter; a cluster-by-cluster correlation heatmap (the 60 largest
 clusters, with a note if more exist) plus a trial-level heatmap ordered by cluster; a parameter
-heatmap for two-parameter grids (skipped above 40,000 cells); the best configuration's equity
+heatmap for two-parameter grids (skipped above 40,000 cells), captioned as a maximum projection; a
+"Parameter robustness" section (below); the best configuration's equity
 curve; effective N versus N (with the method used); MinTRL versus the observed sample length (it
 says so when the sample is shorter); and a sortable table of all trials with code versions seen.
+
+**Parameter robustness section.** When `res.robustness()` finds a parameter neighbourhood (mode
+`lattice` or `scatter`; the section is absent for mode `none`: no ordered parameter, fewer than 6 trials; when the
+best Sharpe is not positive it shows only a note and the `robust.not_applicable` diagnostic, with no table or
+chart), the report adds it after the parameter heatmap: a summary line (plateau
+score, worst retention, neighbours found of slots) with the `robust.*` diagnostics; a table with each ordered
+parameter's value, Sharpe, drop and `z` one step below and above the best; one profile line chart per ordered
+parameter (at most 6, the most sensitive first; every other parameter held at the best's value); a slice
+heatmap of the two most sensitive parameters (skipped above 40,000 cells); and a table of categorical levels.
+It is a slice through the best configuration, not the maximum projection of the parameter heatmap above it, and
+it uses the same memoised result as `res.robustness()`. Its text says what it is not: a description of the
+sample, not a test, with no p-value, biased by selection, and not independent evidence; it names the
+`ROBUSTNESS_V1` thresholds and the options used. It changes no number elsewhere in the report. When any
+configuration was chosen adaptively (Optuna, or a proposal recorded in the ledger) the subtitle counts them
+("... 5 of 40 configurations chosen adaptively (5 optuna)") and the trial table gains an `origin` column; a study
+with no adaptive rows has neither.
 
 The report stays usable at large N. The trial-level heatmap shows at most 300 trials (evenly spaced
 in cluster order, and it says so); the cluster heatmap covers all of them. The trial table is
@@ -309,6 +326,8 @@ honestsweep ls                                   # studies under $HONESTSWEEP_HO
 honestsweep show momentum                        # ledger rows, distinct trials, failures, code versions, last 10 rows
 honestsweep show momentum --json                 # the honest() statistics as JSON
 honestsweep export momentum --format csv --out runs/momentum.csv   # every ledger row, failed trials included
+honestsweep robustness momentum                  # the parameter robustness of the best configuration, as text
+honestsweep robustness momentum --json           # the same as a JSON document (not part of show --json)
 honestsweep verify momentum                        # check every ledger row against its returns file (exit 1 if damaged; --json for machines)
 honestsweep prune momentum                       # dry run: list orphan and superseded returns files (nothing changes)
 honestsweep prune momentum --orphans --superseded --apply   # move them to returns-pruned/<timestamp>/
@@ -320,6 +339,17 @@ The CLI reads the ledger and the stored returns, so it works without your data o
 succeeded), so a study that has seen several datasets is reported on its most recent one. If no
 trial succeeded, `report` still writes the failure page, prints a warning to stderr and exits 0; an
 empty study exits 1.
+
+`robustness` prints `Results.robustness()` for the latest data hash with a successful trial: text by default,
+`--json` for the `Robustness.to_dict()` document (its keys are stable: `mode`, `best_cache_key`,
+`plateau_score`, `median_retention`, `worst_retention`, `n_slots`, `n_found`, `axes`, `diagnostics`,
+`thresholds_version`, `options` and the rest listed in [`Robustness`](api.md#honestsweepanalysis)). It is a
+separate command on purpose: `show --json` is unchanged. Options: `--neighbourhood axial|full`,
+`--include-adaptive`, and `--scale NAME=linear|log` (repeatable, once per ordered parameter; a categorical or
+unknown name is a usage error); they are the arguments of
+`Results.robustness()` and are recorded in the output's `options`. Exit 0 on success (including mode `none`),
+1 when no trial succeeded (ledger errors keep their usual exit codes), 2 for a bad option. Trying several options and keeping the
+flattering result is a forking path the library cannot count.
 
 `export` writes every ledger row (failed trials too) as CSV or JSON, to stdout by default or to
 `--out PATH` (missing parent folders are created). Output is always UTF-8. In JSON, `params` is

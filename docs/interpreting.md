@@ -180,6 +180,13 @@ What it is, and what it is not:
 
 - **It is a diagnostic, not a grade.** It is not part of `honest()`, changes no number there and cannot rescue a
   `likely_overfit` verdict. A wide plateau says the winner is not a single fluke cell; it does not say the edge is real.
+- **A flag, or no flag, does not show robustness.** Where neighbours share most of their returns (a family of
+  moving averages, say) a surface that is flat in truth can show high retention and a high plateau score; where
+  neighbours are independent, a flat surface is usually flagged `robust.spike`. Neither the flag nor its absence shows
+  that a configuration is robust, and a high plateau score is expected when neighbours share returns even with no
+  edge. The report section and `honestsweep robustness` say so.
+- **The `z` column is for scale only.** It assumes iid returns, ignores that the best was selected, and can be very
+  large when neighbours share returns.
 - **Some drop is expected.** The best of many tries is an argmax, so its neighbours look worse by selection alone, even
   on a surface that is flat in truth. `robust.spike` (worst neighbour below half, or median below 80 percent, of the
   best) marks a surface that is markedly peaked in the sample; its absence is not a certificate.
@@ -196,6 +203,10 @@ What it is, and what it is not:
 - **The two charts differ.** The report's parameter heatmap takes the maximum over the hidden parameters, which is an
   optimistic picture. `Robustness.surface(x, y)` is the slice through the best with the other parameters held at its
   values.
+- **The report section says the same.** "Parameter robustness" in the HTML report (and `honestsweep robustness`)
+  shows the numbers above, profile lines and a slice heatmap, and repeats these limits: not a test, no p-value,
+  biased by selection, neighbours not independent, thresholds are the `ROBUSTNESS_V1` conventions, and the absence
+  of `robust.spike` is not a certificate. It has no green or red colouring on purpose.
 - **Choosing options is a forking path.** `neighbourhood`, `include_adaptive` and `scale` are recorded on the result;
   trying several and keeping the flattering one is selection the library cannot count.
 
