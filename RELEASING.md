@@ -2,7 +2,7 @@
 
 This is the exact procedure the repository uses, as it works on `main`. It was written from
 `.github/workflows/release.yml`, `.github/workflows/ci.yml`, `pyproject.toml`, `CHANGELOG.md`,
-the git history and the releases so far (v0.1.0 to v0.2.1). Replace `X.Y.Z` with the new version.
+the git history and the releases so far (v0.1.0 to v0.3.0). Replace `X.Y.Z` with the new version.
 
 ## What happened for v0.1.0
 

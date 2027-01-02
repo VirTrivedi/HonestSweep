@@ -168,7 +168,7 @@ Key-value settings, with `value` always stored as text.
 | `value` | TEXT | Value, as a string. |
 
 Only one key is written today: `periods_per_year`, the number of return periods per year used to
-annualize Sharpe ratios. It is set at the end of every `Study.run` (to the `periods_per_year`
+annualize Sharpe ratios. It is set at the start of every `Study.run`, after the arguments are validated (to the `periods_per_year`
 argument, or inferred from the data's index, falling back to 252), so it reflects the latest run.
 The `honestsweep report` command reads it. The ledger does not store the annualized Sharpe;
 annualize with `sharpe * sqrt(periods_per_year)`.
@@ -179,7 +179,7 @@ are the environment keys. They say which software created the study:
 | Key | Example | Meaning |
 | --- | --- | --- |
 | `env_python` | `3.12` | Python major.minor. |
-| `env_honestsweep` | `0.2.1` | honestsweep version. |
+| `env_honestsweep` | `0.3.0` | honestsweep version. |
 | `env_pandas` | `2` | pandas major version. |
 | `env_numpy` | `2` | numpy major version. |
 
