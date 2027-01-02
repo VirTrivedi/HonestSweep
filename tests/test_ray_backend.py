@@ -256,9 +256,7 @@ def test_window_is_reread_every_200_completions(fake_ray, data):
 def test_window_can_shrink_on_reread(fake_ray, data):
     from honestsweep.backends.ray import run_ray
     cl = _Cluster(fake_ray, 10)  # window 40
-    n = 0
-    for _ in run_ray(_quick, data, _tasks([{"a": i} for i in range(450)])):
-        n += 1
+    for n, _ in enumerate(run_ray(_quick, data, _tasks([{"a": i} for i in range(450)])), start=1):
         if n == 100:
             cl.cpus = 1
     assert max(cl.inflight[:150]) == 40 and max(cl.inflight[-100:]) == 8
