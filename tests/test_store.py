@@ -316,9 +316,47 @@ def test_fs_type_picks_the_longest_mount_point():
 def test_darwin_mount_output_is_parsed(monkeypatch):
     out = ("/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n"
            "//user@host/share on /Volumes/share (smbfs, nodev, nosuid, mounted by user)\n")
+    monkeypatch.setattr(fs, "_mount_executable", lambda: "/sbin/mount")
     monkeypatch.setattr(fs.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": out})())
     table = fs._mount_table_darwin()
     assert fs.fs_type(table, Path("/Volumes/share/study")) == "smbfs" and fs.fs_type(table, Path("/Users/x")) == "apfs"
+
+
+def test_mount_executable_prefers_path_then_system_dirs(monkeypatch):
+    monkeypatch.setattr(fs.shutil, "which", lambda name: "/opt/bin/mount")
+    assert fs._mount_executable() == "/opt/bin/mount"
+    monkeypatch.setattr(fs.shutil, "which", lambda name: None)  # PATH without /sbin
+    present = {"/usr/sbin/mount"}
+    monkeypatch.setattr(fs.os.path, "isfile", lambda p: p in present)
+    monkeypatch.setattr(fs.os, "access", lambda p, mode: True)
+    assert fs._mount_executable() == "/usr/sbin/mount"
+    present.add("/sbin/mount")
+    assert fs._mount_executable() == "/sbin/mount"
+    present.clear()
+    assert fs._mount_executable() is None
+
+
+def test_darwin_mount_found_outside_path_is_run_by_absolute_path_no_shell(monkeypatch):
+    out = "//u@h/share on /Volumes/share (smbfs, nodev)\n"
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen["argv"], seen["kw"] = argv, kw
+        return type("R", (), {"stdout": out})()
+
+    monkeypatch.setattr(fs.shutil, "which", lambda name: None)
+    monkeypatch.setattr(fs.os.path, "isfile", lambda p: p == "/sbin/mount")
+    monkeypatch.setattr(fs.os, "access", lambda p, mode: True)
+    monkeypatch.setattr(fs.subprocess, "run", fake_run)
+    table = fs._mount_table_darwin()
+    assert seen["argv"] == ["/sbin/mount"] and not seen["kw"].get("shell") and seen["kw"]["timeout"] == 5
+    assert fs.fs_type(table, Path("/Volumes/share/x")) == "smbfs"
+
+
+def test_darwin_without_any_mount_program_is_local_not_a_crash(monkeypatch):
+    monkeypatch.setattr(fs.shutil, "which", lambda name: None)
+    monkeypatch.setattr(fs.os.path, "isfile", lambda p: False)
+    assert fs._mount_table_darwin() == []
 
 
 def test_network_fs_uses_rollback_journal_and_says_so(tmp_path, monkeypatch):

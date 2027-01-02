@@ -1,6 +1,7 @@
 import math
 
 import numpy as np
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from scipy.special import ndtr, ndtri
@@ -117,3 +118,58 @@ def test_clustering_quiet_without_sysctl(tmp_path):
     assert 1 <= int(p.stdout.strip()) <= 12  # cluster count varies with sklearn/numpy; test is about noise
     for bad in ("sysctl", "Traceback", "UserWarning", "Errno"):
         assert bad not in p.stderr, p.stderr
+
+
+def _running_curve_reference(sharpes_in_order, var_sharpe_fn_or_value=None):
+    """The pre-0.4.0 O(N^2) implementation, kept as the oracle for the vectorized one."""
+    s = np.asarray(sharpes_in_order, dtype=float)
+    s = np.where(np.isfinite(s), s, np.nan)
+    n = s.size
+    best = np.fmax.accumulate(s) if n else s.copy()
+    sr0 = np.zeros(n)
+    for i in range(n):
+        N = i + 1
+        prefix = s[:N]
+        if var_sharpe_fn_or_value is None:
+            fin = prefix[~np.isnan(prefix)]
+            v = float(np.var(fin, ddof=1)) if fin.size >= 2 else 0.0
+        elif callable(var_sharpe_fn_or_value):
+            v = float(var_sharpe_fn_or_value(prefix))
+        else:
+            v = float(var_sharpe_fn_or_value)
+        sr0[i] = expected_max_sharpe(N, v)
+    return best, sr0
+
+
+@pytest.mark.parametrize("seed", range(8))
+@pytest.mark.parametrize("mode", ["none", "float", "callable"])
+def test_running_curve_matches_reference(seed, mode):
+    rng = np.random.default_rng(seed)
+    n = int(rng.integers(0, 300))
+    s = rng.normal(rng.normal(0, 3), rng.uniform(0.01, 2), n)
+    if n and seed % 2:
+        s[rng.integers(0, n, size=max(1, n // 5))] = rng.choice([np.nan, np.inf, -np.inf])
+    arg = {"none": None, "float": 0.37, "callable": lambda p: float(np.nanvar(p)) if p.size else 0.0}[mode]
+    b0, r0 = _running_curve_reference(s, arg)
+    b1, r1 = running_curve(s, arg)
+    np.testing.assert_array_equal(b0, b1)
+    np.testing.assert_allclose(r1, r0, rtol=1e-12, atol=1e-12, equal_nan=True)
+
+
+@pytest.mark.parametrize(
+    "vals",
+    [[], [1.0], [np.nan], [np.nan, 1.0], [2.0, 2.0, 2.0], [np.nan, np.nan, 3.0, 3.0, 4.0],
+     [1e6, 1e6 + 1e-3, 1e6 + 2e-3, 1e6], [np.inf, 1.0, -np.inf, 2.0, 5.0]],
+)
+def test_running_curve_edge_inputs_match_reference(vals):
+    b0, r0 = _running_curve_reference(vals)
+    b1, r1 = running_curve(vals)
+    np.testing.assert_array_equal(b0, b1)
+    np.testing.assert_allclose(r1, r0, rtol=1e-9, atol=1e-12, equal_nan=True)
+
+
+def test_running_curve_callable_bad_variance_semantics():
+    with pytest.raises(ValueError):
+        running_curve([1.0, 2.0, 3.0], lambda p: -1.0)
+    _, r = running_curve([1.0, 2.0, 3.0], lambda p: float("inf"))
+    assert np.isnan(r).all()  # as the scalar function: non-finite V is NaN even at N=1

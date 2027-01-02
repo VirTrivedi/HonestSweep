@@ -179,6 +179,24 @@ def mintrl(sr: float, skew: float, kurt: float, sr_benchmark: float = 0.0, alpha
     return float(1.0 + d * (z / (sr - sr_benchmark)) ** 2)
 
 
+def _expanding_variance(s: np.ndarray) -> np.ndarray:
+    """Expanding ddof=1 variance of the finite entries of s (NaN = ignored); 0 while fewer than
+    2 finite values or while all finite values so far are equal. O(n) via shifted cumulative sums."""
+    fin = ~np.isnan(s)
+    cnt = np.cumsum(fin)
+    x = np.where(fin, s, 0.0)
+    if fin.any():
+        x = np.where(fin, x - s[fin].mean(), 0.0)  # shift: limits cancellation in sum of squares
+    c1 = np.cumsum(x)
+    c2 = np.cumsum(x * x)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        v = (c2 - c1 * c1 / cnt) / (cnt - 1)
+    v = np.where(cnt >= 2, np.maximum(v, 0.0), 0.0)
+    with np.errstate(invalid="ignore"):
+        const = np.fmax.accumulate(s) == np.fmin.accumulate(s)
+    return np.where(const, 0.0, v)
+
+
 def running_curve(
     sharpes_in_order,
     var_sharpe_fn_or_value: None | float | Callable[[np.ndarray], float] = None,
@@ -198,17 +216,24 @@ def running_curve(
     n = s.size
     best = np.fmax.accumulate(s) if n else s.copy()
     sr0 = np.zeros(n)
-    for i in range(n):
-        N = i + 1
-        prefix = s[:N]
-        if var_sharpe_fn_or_value is None:
-            fin = prefix[~np.isnan(prefix)]
-            v = float(np.var(fin, ddof=1)) if fin.size >= 2 else 0.0
-        elif callable(var_sharpe_fn_or_value):
-            v = float(var_sharpe_fn_or_value(prefix))
-        else:
-            v = float(var_sharpe_fn_or_value)
-        sr0[i] = expected_max_sharpe(N, v)
+    if n == 0:
+        return best, sr0
+    if var_sharpe_fn_or_value is None:
+        v = _expanding_variance(s)
+    elif callable(var_sharpe_fn_or_value):
+        v = np.array([float(var_sharpe_fn_or_value(s[: i + 1])) for i in range(n)])
+    else:
+        v = np.full(n, float(var_sharpe_fn_or_value))
+    N = np.arange(1, n + 1, dtype=float)
+    ok = np.isfinite(v) & (v > 0) & (N > 1)
+    if ok.any():
+        g = EULER_GAMMA
+        Nk = N[ok]
+        z = (1 - g) * _st.norm.ppf(1 - 1 / Nk) + g * _st.norm.ppf(1 - 1 / (Nk * math.e))
+        sr0[ok] = np.sqrt(v[ok]) * z
+    # negative / NaN / inf variances: defer to the scalar function for its raise / NaN semantics
+    for i in np.flatnonzero(~np.isfinite(v) | (v < 0)):
+        sr0[i] = expected_max_sharpe(int(i) + 1, float(v[i]))
     return best, sr0
 
 

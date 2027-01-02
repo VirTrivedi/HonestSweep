@@ -41,6 +41,7 @@ def run_ray(fn: Callable, data, tasks: list[Task], address: str | None = None,
         started_here = True
     try:
         data_ref = ray.put(data)  # once; workers share it via the object store
+        fn_ref = ray.put(fn)  # once too: a closure over big globals is not re-serialized per task
         remote = ray.remote(num_cpus=1)(_task)
         # None and -1 mean "no cap": the driver cannot know the cluster's size
         cap = len(tasks) if n_jobs in (None, -1) else resolve_n_jobs(n_jobs)
@@ -53,7 +54,7 @@ def run_ray(fn: Callable, data, tasks: list[Task], address: str | None = None,
                 if nxt is None:
                     return
                 idx, params = nxt
-                pending[remote.remote(fn, data_ref, idx, params)] = idx
+                pending[remote.remote(fn_ref, data_ref, idx, params)] = idx
 
         submit_more()
         try:
