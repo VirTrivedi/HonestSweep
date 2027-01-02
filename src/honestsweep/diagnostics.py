@@ -27,6 +27,7 @@ identity.uncaptured_global caution the strategy reads globals that are not part 
 identity.capture_drift   warning the strategy changed something it captures while it ran
 store.network_fs         warning the study folder is on a network filesystem: one host only, no WAL
 study.reset_drops_n      info    a reset moved trials aside: N restarted from the carried external count
+run.pool_overhead        info    a pooled run was probably slower than n_jobs=1 for trials this cheap
 ======================== ======= =========================================================
 """
 from __future__ import annotations
@@ -51,6 +52,7 @@ __all__ = [
     "invalid_keys",
     "network_fs",
     "pbo_high",
+    "pool_overhead",
     "render_cli",
     "render_warning",
     "reset_drops_n",
@@ -75,6 +77,7 @@ CODES: dict[str, tuple[str, str | None]] = {
     "identity.capture_drift": ("warning", None),
     "store.network_fs": ("warning", "see docs/ledger-format.md, 'Network filesystems'"),
     "study.reset_drops_n": ("info", None),
+    "run.pool_overhead": ("info", None),
 }
 
 _SEEN: set = set()  # process-wide dedupe for warnings about things that do not change within a run
@@ -187,6 +190,17 @@ def network_fs(fs_type: str, path: str, wal_kept: bool = False) -> Diagnostic:
                  "for one machine using the study at a time; do not run sweeps from several machines on "
                  "the same study folder, because locking over the network is not guaranteed",
                  fs_type=fs_type, path=path, wal_kept=wal_kept)
+
+
+def pool_overhead(n_jobs: int, median_s: float, wall_s: float, serial_s: float, n_trials: int) -> Diagnostic:
+    """Info: a pooled run took longer than the serial estimate built from its own measured trial times."""
+    return _make("run.pool_overhead",
+                 f"n_jobs={n_jobs} was probably slower than n_jobs=1 for trials of about {median_s * 1000:.2g} ms: "
+                 f"the run took {wall_s:.2f} s and the same {n_trials} trials in-process would have taken "
+                 f"about {serial_s:.2f} s (estimated from their measured times); "
+                 "pass n_jobs=1, or n_jobs='auto' to let honestsweep decide",
+                 n_jobs=n_jobs, median_trial_s=median_s, wall_s=wall_s, serial_estimate_s=serial_s,
+                 n_trials=n_trials)
 
 
 def data_windows(n_windows: int, n_pairs: int) -> Diagnostic | None:

@@ -46,6 +46,7 @@ nav:
       - Architecture: architecture.md
   - Design:
       - 0.3.0 target architecture: design/honestsweep-architecture.md
+      - 0.5.0 plan: design/0.5.0.md
   - Archive:
       - Security audit (0.1.0 snapshot): security-audit.md
 
