@@ -83,6 +83,7 @@ class Study:
         self._source_cache: dict = {}  # normalized sources, read once: see identity.code
         self._identity_diag: dg.Diagnostic | None = None
         self._drift_diag: dg.Diagnostic | None = None
+        self._reset_diag: dg.Diagnostic | None = None
         self._pool_diag: dg.Diagnostic | None = None  # run.pool_overhead of the last run that ran trials
         self._identity_final = False  # True once a run/results/property took the per-run snapshot
         self._data_hash = data_id(data) if data is not None else None
@@ -326,14 +327,25 @@ class Study:
         return self._honest_results[1].honest(S=S, seed=seed, _depth=1)
 
     def reset(self, confirm: bool = False) -> Path:
-        """Start the study over. The whole study folder is moved aside to ``<study>.reset-<timestamp>``
-        (nothing is deleted, so the history stays recoverable) and a new, empty one takes its
-        place; its path is returned. Declared external trials, annotations and the event log are
-        carried over. Do not reset while another process has the study open."""
+        """Moves the study's whole folder aside to ``<study>.reset-<timestamp>`` and starts a new,
+        empty one; returns the path of the old folder. Nothing is deleted.
+
+        **After a reset, N restarts**: trials in the moved folder no longer count toward N, so the
+        next ``honest()`` deflates only for trials run afterwards plus the external trials that
+        were carried over. If you are continuing the same search, declare the old trials first
+        with ``add_external_trials(n, reason)`` (it carries over), or do not reset. Annotations
+        and the event log are carried over; returns files and trial rows stay in the moved folder.
+        The event log records how many distinct trials were moved, and ``honest().diagnostics``
+        carries the info diagnostic ``study.reset_drops_n`` with the same count. Do not reset
+        while another process has the study open."""
         if not confirm:
             raise UsageError("reset() moves the study history aside; pass confirm=True")
         self._honest_results = None
-        return self.ledger.reset()
+        n_moved = self.ledger.count_trials()
+        aside = self.ledger.reset()
+        self._reset_diag = (dg.reset_drops_n(n_moved, self.ledger.external_total(), aside.name)
+                            if n_moved else None)
+        return aside
 
     # -- running ---------------------------------------------------------------
     @_reject_removed_keywords

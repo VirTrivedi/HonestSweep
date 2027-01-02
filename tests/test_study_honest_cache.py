@@ -146,8 +146,13 @@ def test_reset_and_a_new_strategy_with_the_same_row_count_is_not_stale(make_data
     s.strategy(strat_b)
     s.run({"k": [2, 3, 5]}, n_jobs=1, progress=False)
     assert s.ledger.signature()[:2] == sig[:2]  # the ledger signature alone could not tell the two apart
-    b = s.honest()
-    assert b.to_dict() == _fresh(data, fn=strat_b) and b.to_dict() != a.to_dict()
+    b = s.honest().to_dict()
+    # the reset adds one info diagnostic (N restarted); everything else equals a fresh study's
+    assert "study.reset_drops_n" in [d["code"] for d in b["diagnostics"]]
+    b["diagnostics"] = [d for d in b["diagnostics"] if d["code"] != "study.reset_drops_n"]
+    b["flags"] = [f for f in b["flags"] if not f.startswith("this study was reset")]
+    fresh = _fresh(data, fn=strat_b)
+    assert b == fresh and b != a.to_dict()
 
 
 def test_reregistering_the_strategy_switches_results(make_data):

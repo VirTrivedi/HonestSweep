@@ -134,7 +134,7 @@ def test_reset_moves_the_folder_aside_as_documented(study):
     assert store.trial_count(aside) == 3
     assert study.trials().empty
     assert [m.split(" to ")[0] for (m,) in store.live(study, "SELECT message FROM events")] == [
-        "study reset: history moved"]
+        "study reset: 3 distinct trials moved"]
     assert list((study.root / "returns").iterdir()) == []
 
 
