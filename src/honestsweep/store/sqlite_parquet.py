@@ -409,14 +409,22 @@ class SqliteParquetStore:
             return False
         return rfiles.footer_ok(path, n_obs)
 
-    def load_returns(self, cache_key: str) -> pd.Series:
-        """The returns of a trial, checked against the row count and SHA-256 its newest ok row recorded
-        (``LedgerCorruptError`` if the file was changed since)."""
+    def _returns_row(self, cache_key: str):
         rfiles.path_for(self.root, cache_key)  # rejects an unsafe key before any query
         row = self.con.execute("SELECT n_obs, returns_sha256 FROM trials WHERE cache_key=? AND status='ok' "
                                "ORDER BY trial_id DESC LIMIT 1", (cache_key,)).fetchone()
         n_obs, sha = row or (None, None)
-        return rfiles.read_checked(rfiles.path_for(self.root, cache_key, sha), n_obs, sha)
+        return rfiles.path_for(self.root, cache_key, sha), n_obs, sha
+
+    def load_returns(self, cache_key: str) -> pd.Series:
+        """The returns of a trial, checked against the row count and SHA-256 its newest ok row recorded
+        (``LedgerCorruptError`` if the file was changed since)."""
+        return rfiles.read_checked(*self._returns_row(cache_key))
+
+    def load_returns_values(self, cache_key: str):
+        """Same checks as ``load_returns``, but ``(values, index_meta, index_table)`` without pandas
+        (see ``store.returns.read_checked_values``); ``None`` if the file needs the pandas path."""
+        return rfiles.read_checked_values(*self._returns_row(cache_key))
 
     def verify(self) -> IntegrityReport:
         """Check every ok trial's returns file against its row (existence, length, SHA-256)."""

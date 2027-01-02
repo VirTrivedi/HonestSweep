@@ -43,16 +43,17 @@ class ReportData:
 
 def collect(res, seed: int = 0) -> ReportData:
     """Load tables and returns once; run CSCV and clustering once. Requires a successful trial."""
-    trials = res.trials
-    ok = trials[trials["status"] == "ok"].reset_index(drop=True)
-    mat = res.returns_matrix()
+    snap = res.snapshot()  # one read of the ledger; honest() shares its matrix, CSCV and clusters
+    trials = snap.trials
+    ok = snap.ok
+    mat = snap.matrix()
     best = res.best()
     best_n = ok.loc[ok["trial_id"] == best["trial_id"], "n_obs"]
     ext = res.study.external_trials()
-    cscv = st.cscv(mat, S=16, seed=seed) if mat.shape[1] >= 2 and len(mat) >= 4 else None
+    cscv = snap.cscv(16, seed) if mat.shape[1] >= 2 and len(mat) >= 4 else None
     clusters = None
     if mat.shape[1] >= 3 and len(mat) >= 10:
-        k, labels, order = st.effective_n_clustering(mat, seed=seed)
+        k, labels, order = snap.clustering(seed)
         clusters = Clusters(int(k), np.asarray(labels), np.asarray(order))
     return ReportData(
         name=res.study.name, ppy=res.ppy, trials=trials, ok=ok, mat=mat,

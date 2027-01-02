@@ -95,7 +95,8 @@ class Results:
         return Snapshot(all_trials=all_t, trials=df, n_external=ledger.external_total(),
                         ppy=self.ppy, data_hash=self.data_hash, invalid_rows=invalid_rows,
                         invalid_keys=invalid_keys, env_diagnostic=ledger.env_diagnostic(), study_diagnostics=self._study_diagnostics(),
-                        _loader=ledger.load_returns)
+                        _loader=ledger.load_returns,
+                        _values_loader=getattr(ledger, "load_returns_values", None))
 
     # -- data ------------------------------------------------------------------
     @property
@@ -114,7 +115,7 @@ class Results:
         return self.snapshot().n_trials
 
     def returns_matrix(self) -> pd.DataFrame:
-        return self.snapshot().returns_matrix()
+        return self.snapshot().returns_matrix()  # a copy; the snapshot keeps its own
 
     def best(self) -> dict:
         snap = self.snapshot()

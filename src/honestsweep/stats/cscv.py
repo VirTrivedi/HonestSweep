@@ -6,7 +6,6 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.stats import rankdata
 
 from .core import is_constant
 
@@ -19,6 +18,18 @@ class CSCVResult:
     oos_sharpe: np.ndarray   # OOS Sharpe of that same config
     n_combinations: int
     S: int = 0               # block count actually used
+
+
+_CHUNK_ELEMENTS = 1 << 20  # combos x trials handled per chunk (8 MB per float64 array)
+
+
+def _block_sum(blocks: np.ndarray, picks: np.ndarray) -> np.ndarray:
+    """``blocks[picks[i]].sum(0)`` for every row i of ``picks`` at once (c x N), adding the picked
+    blocks left to right like the reduction it replaces."""
+    acc = blocks[picks[:, 0]]
+    for p in range(1, picks.shape[1]):
+        acc += blocks[picks[:, p]]
+    return acc
 
 
 def _sharpe_from_sums(n, s, ss):
@@ -78,28 +89,39 @@ def cscv(returns_df, S: int = 16, max_combinations: int = 5000, seed: int = 0) -
             seen.add(tuple(sorted(rng.choice(S, size=half, replace=False).tolist())))
         combos = sorted(seen)
 
-    all_idx = np.arange(S)
-    logit_list: list[float] = []
-    is_sr: list[float] = []
-    oos_sr: list[float] = []
     n = half * L
-    for c in combos:
-        ins = np.array(c)
-        oos = np.setdiff1d(all_idx, ins)
-        sr_is = _sharpe_from_sums(n, bs[ins].sum(0), bss[ins].sum(0))
-        sr_oos = _sharpe_from_sums(n, bs[oos].sum(0), bss[oos].sum(0))
-        b = int(np.argmax(sr_is))
-        rank = rankdata(sr_oos)[b]  # 1..N
-        omega = rank / (N + 1)
-        logit_list.append(math.log(omega / (1 - omega)))
-        is_sr.append(sr_is[b])
-        oos_sr.append(sr_oos[b])
+    ins_all = np.asarray(combos, dtype=np.intp).reshape(len(combos), half)
+    in_mask = np.zeros((len(combos), S), dtype=bool)
+    np.put_along_axis(in_mask, ins_all, True, axis=1)
+    oos_all = np.nonzero(~in_mask)[1].reshape(len(combos), S - half)  # ascending, like setdiff1d
+    logit_list: list[float] = []
+    is_parts: list[np.ndarray] = []
+    oos_parts: list[np.ndarray] = []
+    # combinations are processed in chunks; the block sums are added one block at a time in
+    # ascending block order, exactly as ``bs[ins].sum(0)`` does, so the numbers are bit-identical
+    step = max(1, min(512, _CHUNK_ELEMENTS // N))
+    for lo in range(0, len(combos), step):
+        ins, oos = ins_all[lo:lo + step], oos_all[lo:lo + step]
+        sr_is = _sharpe_from_sums(n, _block_sum(bs, ins), _block_sum(bss, ins))
+        sr_oos = _sharpe_from_sums(n, _block_sum(bs, oos), _block_sum(bss, oos))
+        b = sr_is.argmax(axis=1)
+        rows = np.arange(len(ins))
+        is_parts.append(sr_is[rows, b])
+        v = sr_oos[rows, b]
+        # average rank, as scipy.stats.rankdata: (# below) + (# equal, itself included + 1) / 2
+        rank = (sr_oos < v[:, None]).sum(axis=1) + ((sr_oos == v[:, None]).sum(axis=1) + 1) / 2
+        rank = np.where(np.isnan(sr_oos).any(axis=1), np.nan, rank)  # rankdata propagates NaN
+        oos_parts.append(v)
+        for r in (rank / (N + 1)).tolist():  # math.log, not np.log: bit-identical to the scalar loop
+            logit_list.append(math.log(r / (1 - r)))
+    is_sr = np.concatenate(is_parts)
+    oos_sr = np.concatenate(oos_parts)
     logits = np.array(logit_list)
     return CSCVResult(
         pbo=float(np.mean(logits <= 0)),
         logits=logits,
-        is_sharpe=np.array(is_sr),
-        oos_sharpe=np.array(oos_sr),
+        is_sharpe=is_sr,
+        oos_sharpe=oos_sr,
         n_combinations=len(combos),
         S=S,
     )

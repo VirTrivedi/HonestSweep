@@ -181,7 +181,7 @@ def test_measure_reads_once(tmp_path):
     s, S, seed = g.build("noise_s0", tmp_path)
     r = s.results()   # Study.results() itself reads the ledger to infer periods_per_year
     counts: Counter = Counter()
-    orig = {n: getattr(Ledger, n) for n in ("trials", "load_returns")}
+    orig = {n: getattr(Ledger, n) for n in ("trials", "load_returns", "load_returns_values")}
 
     def wrap(name):
         def f(self, *a, **k):
@@ -198,7 +198,7 @@ def test_measure_reads_once(tmp_path):
         for n, f in orig.items():
             setattr(Ledger, n, f)
     assert counts["trials"] == 1
-    assert counts["load_returns"] == 60   # 60 ok trials, one read each
+    assert counts["load_returns"] + counts["load_returns_values"] == 60   # 60 ok trials, one read each
 
 
 def test_snapshot_refreshes_when_ledger_changes(tmp_path):

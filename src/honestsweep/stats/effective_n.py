@@ -36,6 +36,46 @@ def _corr(returns_df) -> np.ndarray:
     return np.clip(c, -1.0, 1.0)
 
 
+_BLOCK_COLS = 2048  # columns standardised at a time: bounds temporaries to T x 2048 floats
+
+
+def _standardised(block: np.ndarray):
+    """Unit-norm centred columns of ``block`` (T x m) and the mask of columns that have one: a
+    column is usable when it has no NaN and a non-zero spread (else its correlations are undefined)."""
+    ok = ~np.isnan(block).any(axis=0)
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        xm = block - block.mean(axis=0)
+        ss = np.einsum("ij,ij->j", xm, xm)
+        ok &= np.isfinite(ss) & (ss > 0)
+        z = xm / np.sqrt(ss)
+    z[:, ~ok] = 0.0  # unusable columns contribute nothing (and carry no NaN into the products)
+    return z, ok
+
+
+def _mean_offdiag_corr(a: np.ndarray) -> float:
+    """Mean off-diagonal entry of the matrix ``_corr(a)`` (a: T x N, N >= 2), in O(T*N) time and
+    O(T*block) memory instead of forming the N x N matrix.
+
+    With unit-norm centred columns z_j, sum_jk corr_jk = |sum_j z_j|^2, so the off-diagonal sum is
+    |sum_j z_j|^2 - n_usable. The conventions of ``_corr`` are kept: a column with a NaN or a
+    zero-variance column correlates 0 with everything else, except that two constant columns
+    (``nanstd == 0``) correlate 1; the diagonal is 1.
+    """
+    T, n = a.shape
+    const = np.nanstd(a, axis=0) == 0  # same test as _corr
+    total = np.zeros(T)
+    n_use = 0
+    for lo in range(0, n, _BLOCK_COLS):
+        z, ok = _standardised(a[:, lo:lo + _BLOCK_COLS])
+        ok &= ~const[lo:lo + _BLOCK_COLS]
+        if ok.any():
+            total += z[:, ok].sum(axis=1)
+            n_use += int(ok.sum())
+    m = int(const.sum())
+    off = float(total @ total) - n_use + m * (m - 1)
+    return off / (n * (n - 1))
+
+
 def effective_n_fallback(corr_matrix_or_returns_df) -> float:
     """Simple N_eff = rho_bar + (1 - rho_bar) * N, rho_bar = mean off-diagonal correlation,
     clipped to [1, N].
@@ -56,12 +96,31 @@ def effective_n_fallback(corr_matrix_or_returns_df) -> float:
     is_corr = _is_corr_matrix(a)
     if np.isinf(a).any() or (not is_corr and a.shape[0] < 2):
         return float("nan")
-    c = a if is_corr else _corr(a)
-    n = c.shape[0]
-    if n < 2:
-        return 1.0
-    rho = (c.sum() - np.trace(c)) / (n * (n - 1))
+    if is_corr:
+        n = a.shape[0]
+        rho = (a.sum() - np.trace(a)) / (n * (n - 1))
+    else:
+        n = a.shape[1]
+        if n < 2:
+            return 1.0
+        rho = _mean_offdiag_corr(a)
     return float(np.clip(rho + (1 - rho) * n, 1.0, n))
+
+
+def _assign_to_reps(cols: np.ndarray, reps: np.ndarray) -> np.ndarray:
+    """For each column of ``cols`` (T x m), the index of the column of ``reps`` (T x k) it correlates
+    with most (first on ties). A column with a NaN or no spread correlates with nothing (-2 for all),
+    so it goes to representative 0, as does a representative like that for every column (-2)."""
+    zr, rok = _standardised(reps)
+    out = np.empty(cols.shape[1], dtype=int)
+    for lo in range(0, cols.shape[1], _BLOCK_COLS):
+        z, ok = _standardised(cols[:, lo:lo + _BLOCK_COLS])
+        c = z.T @ zr
+        c[~ok, :] = -2.0
+        c[:, ~rok] = -2.0
+        np.nan_to_num(c, copy=False, nan=-2.0)
+        out[lo:lo + _BLOCK_COLS] = c.argmax(axis=1)
+    return out
 
 
 def _prime_cpu_count() -> None:
@@ -132,11 +191,9 @@ def effective_n_clustering(returns_df, max_trials: int = 2000, seed: int = 0):
     labels[idx] = best_lab
     rest = np.setdiff1d(np.arange(N), idx)
     if rest.size:
-        reps = np.column_stack([X[:, idx][:, best_lab == j].mean(axis=1) for j in range(best_k)])
-        for i in rest:
-            with np.errstate(invalid="ignore", divide="ignore"):
-                cc = [np.corrcoef(X[:, i], reps[:, j])[0, 1] for j in range(best_k)]
-            labels[i] = int(np.nanargmax(np.nan_to_num(cc, nan=-2.0)))
+        Xs = X[:, idx]
+        reps = np.column_stack([Xs[:, best_lab == j].mean(axis=1) for j in range(best_k)])
+        labels[rest] = _assign_to_reps(X[:, rest], reps)
     # relabel to contiguous 0..k-1 in case a cluster ended up empty
     _, labels = np.unique(labels, return_inverse=True)
     order = np.argsort(labels, kind="stable")
