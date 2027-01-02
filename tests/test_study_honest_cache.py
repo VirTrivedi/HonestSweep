@@ -361,3 +361,18 @@ def test_concurrent_clusterings_each_run_limited_and_leave_no_limit():
     [t.join() for t in ts]
     assert not errs and after == [before, before]
     assert [i["num_threads"] for i in threadpool_info()] == before
+
+
+def test_an_unusable_threadpoolctl_only_skips_the_limit(monkeypatch):
+    import threadpoolctl
+
+    a = en.effective_n_clustering(_matrix(11), seed=0)
+
+    def broken(*args, **kwargs):
+        raise AttributeError("cannot read the BLAS config")
+
+    monkeypatch.setattr(threadpoolctl, "threadpool_limits", broken)
+    b = en.effective_n_clustering(_matrix(11), seed=0)
+    assert a[0] == b[0] and np.array_equal(a[1], b[1])
+    with pytest.raises(ZeroDivisionError), en._one_openmp_thread():
+        raise ZeroDivisionError  # an error in the body still propagates

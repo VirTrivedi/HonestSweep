@@ -156,6 +156,24 @@ def _assign_to_reps(cols: np.ndarray, reps: np.ndarray) -> np.ndarray:
 _PRECOMPUTE_MAX = 3000  # 3000^2 floats = 72 MB; below scikit-learn's single-chunk limit for the distance matrix
 
 
+@contextlib.contextmanager
+def _one_openmp_thread():
+    """Run the body with the calling thread's OpenMP pool limited to one thread, then restore it.
+
+    threadpoolctl is a scikit-learn requirement (>=2.0.0 at scikit-learn 1.1.3), so it adds no
+    dependency. The limit only changes how many threads do the work, never the result, so if
+    threadpoolctl cannot be used (an old release that cannot read the BLAS of this build) the body
+    simply runs unlimited."""
+    try:
+        from threadpoolctl import threadpool_limits
+        limit = threadpool_limits(limits=1, user_api="openmp")
+    except Exception:  # noqa: BLE001
+        yield
+        return
+    with limit:
+        yield
+
+
 def _prime_cpu_count() -> None:
     """Probe the physical core count once, silently.
 
@@ -210,7 +228,6 @@ def effective_n_clustering(returns_df, max_trials: int = 2000, seed: int = 0):
     D = np.sqrt(np.clip((1 - c) / 2, 0, None))
     from sklearn.cluster import KMeans  # lazy: sklearn is slow to import
     from sklearn.metrics import pairwise_distances, silhouette_score
-    from threadpoolctl import threadpool_limits
 
     _prime_cpu_count()
     kmax = min(m - 1, max(2, m // 2), 50)
@@ -219,10 +236,9 @@ def effective_n_clustering(returns_df, max_trials: int = 2000, seed: int = 0):
     # compute them once (the value is the one silhouette_score gets for itself: one chunk, same
     # routine) instead of 49 times. Only while they fit one chunk and a modest amount of memory.
     E = pairwise_distances(D) if m <= _PRECOMPUTE_MAX else None
-    # threadpoolctl is a scikit-learn requirement (>=2.0.0 at scikit-learn 1.1.3), so no new dependency.
     # KMeans runs on OpenMP threads, which on matrices this small cost far more CPU (spinning) than they save;
-    # one thread gives the same labels. The limit is the calling thread's own setting and is undone on exit.
-    with threadpool_limits(limits=1, user_api="openmp"):
+    # one thread gives the same labels.
+    with _one_openmp_thread():
         for k in range(2, kmax + 1):
             lab = KMeans(n_clusters=k, n_init=3, random_state=seed).fit_predict(D)
             if len(set(lab)) < 2:
