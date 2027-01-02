@@ -202,6 +202,7 @@ protocol (no SQL, no file paths); `Study.ledger` is the open store. One implemen
 | `Ledger.count_trials(external=False)`, `Ledger.count_rows()` | N (distinct `(code_hash, params)`, plus external trials if asked) and the number of rows |
 | `Ledger.has_ok_rows(code_hash, data_hash)` | whether any `ok` row exists for that code and data (an `EXISTS` query, no table load) |
 | `Ledger.add_code_version(code_hash, source)`, `Ledger.code_versions()` | record (once per `code_hash`) and list the normalized strategy source kept in the `code_versions` table |
+| `Ledger.add_proposal(kind, basis, configs, options=None, run_id=None)`, `Ledger.proposals()` | record (append-only) and list proposals, the `proposals` table added in 0.5.0: created in the write transaction of the first proposal for a 0.4.x ledger, never on open; `proposals()` is an empty frame where the table is absent |
 | `Ledger.reset()` | what `Study.reset(confirm=True)` calls: moves the study folder aside; returns the folder the old history was moved to (`<study>.reset-<timestamp>`) |
 
 ## `honestsweep.errors`
