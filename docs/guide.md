@@ -137,8 +137,8 @@ Workers only compute; the parent writes the ledger.
 A pool costs about 0.7 s to start and the parent writes every trial to the ledger either way, so
 a strategy that takes well under a millisecond per trial is usually faster with `n_jobs=1`. An
 integer `n_jobs` always means what it says; when a pooled run was probably slower than running
-in-process, honestsweep adds the info diagnostic `run.pool_overhead` to the results (it never
-changes a number). `n_jobs="auto"` is the opt-in that decides for you: it runs the first 3 trials
+in-process, honestsweep records the info diagnostic `run.pool_overhead` (in `study.run_diagnostics` and the
+ledger's event log; it never changes a number and is not part of `honest()`). `n_jobs="auto"` is the opt-in that decides for you: it runs the first 3 trials
 in-process (recorded like any other trial, so every one of them counts toward N), times them, and
 starts the pool for the rest only if the projected serial time is more than twice the pool start
 cost. It needs the local backend and no `timeout`. Because the rule compares against the whole

@@ -35,8 +35,8 @@ def _study(tmp_path, sleep=0.0):
     return s
 
 
-def _codes(res):
-    return [d.code for d in res.honest().diagnostics]
+def _codes(study):
+    return [d.code for d in study.run_diagnostics]
 
 
 @pytest.fixture
@@ -73,9 +73,10 @@ def test_auto_uses_pool_rule():
 # -- the diagnostic, end to end -----------------------------------------------------------------
 def test_diagnostic_fires_for_a_cheap_strategy_on_a_pool(tmp_path, slow_pool):
     s = _study(tmp_path)
-    res = s.run(GRID, n_jobs=4, progress=False)
-    d = next(d for d in res.honest().diagnostics if d.code == "run.pool_overhead")
-    assert d.severity == "info" and d.message.startswith("n_jobs=4 was probably slower than n_jobs=1")
+    s.run(GRID, n_jobs=4, progress=False)
+    (d,) = s.run_diagnostics
+    assert d.code == "run.pool_overhead" and d.severity == "info"
+    assert d.message.startswith("n_jobs=4 was probably slower than n_jobs=1")
     assert d.details["n_trials"] == 30 and d.details["wall_s"] > d.details["serial_estimate_s"]
     assert json.dumps(d.to_dict())
 
@@ -85,37 +86,52 @@ def test_diagnostic_is_never_a_python_warning(tmp_path, slow_pool, recwarn):
     assert not [w for w in recwarn if "slower than n_jobs=1" in str(w.message)]
 
 
-def test_diagnostic_does_not_fire_for_serial_or_slow_trials(tmp_path, slow_pool):
-    assert "run.pool_overhead" not in _codes(_study(tmp_path).run(GRID, n_jobs=1, progress=False))
+def test_diagnostic_does_not_fire_for_serial(tmp_path, slow_pool):
+    s = _study(tmp_path)
+    s.run(GRID, n_jobs=1, progress=False)
+    assert s.run_diagnostics == ()
 
 
 def test_diagnostic_does_not_fire_for_a_20ms_strategy(tmp_path):
     s = _study(tmp_path, sleep=0.02)  # real pool: the median is far above the threshold
-    res = s.run({"a": list(range(24))}, n_jobs=2, progress=False)
-    assert "run.pool_overhead" not in _codes(res)
+    s.run({"a": list(range(24))}, n_jobs=2, progress=False)
+    assert s.run_diagnostics == ()
 
 
-def test_diagnostic_does_not_change_numbers_or_verdict(tmp_path, slow_pool):
-    a = _study(tmp_path / "a").run(GRID, n_jobs=1, progress=False).honest()
-    b = _study(tmp_path / "b").run(GRID, n_jobs=4, progress=False).honest()
-    da, db = a.to_dict(), b.to_dict()
-    assert [d["code"] for d in db["diagnostics"] if d["code"] != "run.pool_overhead"] == \
-        [d["code"] for d in da["diagnostics"]]
-    for k in ("verdict", "n_trials", "dsr"):
-        if k in da:
-            assert da[k] == db[k]
+def test_diagnostic_stays_out_of_honest_and_changes_no_number(tmp_path, slow_pool):
+    sa, sb = _study(tmp_path / "a"), _study(tmp_path / "b")
+    a = sa.run(GRID, n_jobs=1, progress=False).honest().to_dict()
+    b = sb.run(GRID, n_jobs=4, progress=False).honest().to_dict()
+    assert sb.run_diagnostics and not sa.run_diagnostics
+    assert "run.pool_overhead" not in json.dumps(b)
+    for k in ("n_trials_raw", "n_trials_ok", "verdict_status", "flags", "psr", "dsr_raw_n", "pbo", "diagnostics"):
+        assert a[k] == b[k], k
+
+
+def test_diagnostic_is_logged_as_an_event(tmp_path, slow_pool):
+    s = _study(tmp_path)
+    s.run(GRID, n_jobs=4, progress=False)
+    con = __import__("sqlite3").connect(next((tmp_path / "s").rglob("ledger.sqlite")))
+    try:
+        msgs = [r[0] for r in con.execute("select message from events")]
+    finally:
+        con.close()
+    assert any("slower than n_jobs=1" in m for m in msgs)
 
 
 def test_diagnostic_is_replaced_by_the_next_run(tmp_path, slow_pool):
     s = _study(tmp_path)
-    assert "run.pool_overhead" in _codes(s.run({"a": list(range(20))}, n_jobs=4, progress=False))
-    assert "run.pool_overhead" not in _codes(s.run({"a": list(range(20, 40))}, n_jobs=1, progress=False))
+    s.run({"a": list(range(20))}, n_jobs=4, progress=False)
+    assert _codes(s) == ["run.pool_overhead"]
+    s.run({"a": list(range(20, 40))}, n_jobs=1, progress=False)
+    assert _codes(s) == []
 
 
 def test_diagnostic_skipped_for_auto_and_timeout(tmp_path, slow_pool):
-    assert "run.pool_overhead" not in _codes(_study(tmp_path / "a").run(GRID, n_jobs="auto", progress=False))
-    assert "run.pool_overhead" not in _codes(_study(tmp_path / "b").run({"a": [1, 2, 3]}, n_jobs=2, timeout=30,
-                                                                       progress=False))
+    a, b = _study(tmp_path / "a"), _study(tmp_path / "b")
+    a.run(GRID, n_jobs="auto", progress=False)
+    b.run({"a": [1, 2, 3]}, n_jobs=2, timeout=30, progress=False)
+    assert a.run_diagnostics == () and b.run_diagnostics == ()
 
 
 # -- n_jobs="auto" ----------------------------------------------------------------------------------

@@ -275,6 +275,13 @@ class Study:
             return keys[0]
         raise UsageTypeError("expected a cache_key string or a params dict, got " + type(ref).__name__)
 
+    @property
+    def run_diagnostics(self) -> tuple[dg.Diagnostic, ...]:
+        """Diagnostics about how the last ``run()`` that ran trials executed (today only the info
+        ``run.pool_overhead``). They describe timing on this machine, so they are kept out of
+        ``Results.honest()``, which depends only on the ledger."""
+        return (self._pool_diag,) if self._pool_diag is not None else ()
+
     @staticmethod
     def _check_pool_overhead(backend: str, n_jobs, timeout, n_todo: int, durations: list[float],
                              parent_s: float, wall_s: float) -> dg.Diagnostic | None:
@@ -414,6 +421,8 @@ class Study:
             if todo:
                 self._pool_diag = self._check_pool_overhead(backend, n_jobs, timeout, len(todo), durations,
                                                             parent_s, wall_s)
+                if self._pool_diag is not None:
+                    self.ledger.log_event(f"run {run_id}: {self._pool_diag.message}")
         finally:
             close = getattr(outcomes, "close", None)  # generators have it; the protocol says Iterator
             if close is not None:

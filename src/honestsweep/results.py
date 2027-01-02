@@ -55,8 +55,7 @@ class Results:
         """What the strategy's identity says about itself: globals it reads but does not hash, and
         state it changed during the last run."""
         return tuple(d for d in (getattr(self.study, "_identity_diag", None),
-                                 getattr(self.study, "_drift_diag", None),
-                                 getattr(self.study, "_pool_diag", None)) if d is not None)
+                                 getattr(self.study, "_drift_diag", None)) if d is not None)
 
     # -- the snapshot: the one place the ledger is read -----------------------------------------
     def snapshot(self) -> Snapshot:
