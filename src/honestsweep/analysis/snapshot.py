@@ -101,6 +101,25 @@ class Snapshot:
                     self._returns[cache_key] = self._loader(cache_key)
             return self._returns[cache_key]
 
+    def peek_returns(self, cache_key: str) -> pd.Series:
+        """One trial's returns without recording them in the snapshot's per-key cache.
+
+        ``returns`` fills ``_returns``, and a non-empty ``_returns`` turns the fast matrix read off
+        (``_read_block``), which would change how a later ``honest()`` builds its matrix. Diagnostics
+        that read a few series before (or without) the matrix use this instead: it serves what is
+        already loaded and otherwise reads the file once, leaving the snapshot as it was.
+        """
+        with self._lock:
+            if cache_key in self._returns:
+                return self._returns[cache_key]
+            if self._raw is not None and cache_key in self._raw.pos:
+                r = self._raw
+                j = r.pos[cache_key]
+                return pd.Series(r.rows[j].copy(), index=r.indexes[r.gid[j]], name="returns")
+            if self._loader is None:
+                raise KeyError(cache_key)
+            return self._loader(cache_key)
+
     def matrix(self) -> pd.DataFrame:
         """The T x n_ok returns matrix (shared and read-only by convention; ``returns_matrix`` gives a copy).
         Built once per snapshot."""

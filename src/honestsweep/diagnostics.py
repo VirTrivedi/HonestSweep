@@ -26,8 +26,17 @@ n.external               info    external trials count toward raw N only
 identity.uncaptured_global caution the strategy reads globals that are not part of its code_hash
 identity.capture_drift   warning the strategy changed something it captures while it ran
 store.network_fs         warning the study folder is on a network filesystem: one host only, no WAL
+robust.spike             caution the best configuration's neighbours keep little of its Sharpe
+robust.edge              info    the best sits at the first or last value of a parameter's axis
+robust.thin              info    few neighbours were run, or they are not close to the best
+robust.adaptive          caution adaptively chosen trials were included in the neighbourhood
+robust.scope             info    other code versions exist; only the best's version was used
+robust.not_applicable    info    no parameter neighbourhood to measure, or the best Sharpe is not positive
 run.pool_overhead        info    a pooled run was probably slower than n_jobs=1 for trials this cheap
 ======================== ======= =========================================================
+
+The ``robust.*`` codes belong to ``Results.robustness()`` only: they are never part of
+``Evidence.diagnostics``, ``Honest.diagnostics`` or ``Honest.flags``.
 """
 from __future__ import annotations
 
@@ -55,6 +64,12 @@ __all__ = [
     "render_cli",
     "render_warning",
     "reset_seen",
+    "robust_adaptive",
+    "robust_edge",
+    "robust_not_applicable",
+    "robust_scope",
+    "robust_spike",
+    "robust_thin",
     "stats_undefined",
     "uncaptured_globals",
 ]
@@ -74,6 +89,12 @@ CODES: dict[str, tuple[str, str | None]] = {
     "identity.uncaptured_global": ("caution", None),
     "identity.capture_drift": ("warning", None),
     "store.network_fs": ("warning", "see docs/ledger-format.md, 'Network filesystems'"),
+    "robust.spike": ("caution", None),
+    "robust.edge": ("info", None),
+    "robust.thin": ("info", None),
+    "robust.adaptive": ("caution", None),
+    "robust.scope": ("info", None),
+    "robust.not_applicable": ("info", None),
     "run.pool_overhead": ("info", None),
 }
 
@@ -271,3 +292,64 @@ def capture_drift(names: Iterable[str], specs: Iterable[str]) -> Diagnostic:
                  "run; the next run() would see a different one and rerun every config as a new trial "
                  f"(raw N would grow). Exclude it: @study.strategy(ignore_captures={specs!r})",
                  names=names, ignore_captures=specs)
+
+
+# -- parameter robustness (Results.robustness(); never part of Honest) -------------------------
+def robust_spike(worst: float | None, median: float | None, n_found: int,
+                 spike_worst: float, spike_median: float) -> Diagnostic:
+    w = "n/a" if worst is None else f"{worst:.2f}"
+    m = "n/a" if median is None else f"{median:.2f}"
+    return _make("robust.spike",
+                 f"the best configuration's neighbours keep little of its Sharpe (worst {w}, median {m} of "
+                 f"its Sharpe over {n_found} neighbours; the convention flags worst < {spike_worst:g} or "
+                 f"median < {spike_median:g}). The best of many tries is biased upward, so some drop is "
+                 "expected even on a flat surface; this describes the sample surface and is not a test",
+                 worst_retention=worst, median_retention=median, n_found=n_found,
+                 spike_worst=spike_worst, spike_median=spike_median)
+
+
+def robust_edge(axes: Iterable[str]) -> Diagnostic:
+    axes = sorted(axes)
+    return _make("robust.edge",
+                 f"the best configuration sits at the first or last value of {', '.join(repr(a) for a in axes)}: "
+                 "the optimum may lie outside the values that were tried, and that axis has a neighbour on "
+                 "one side only", axes=axes)
+
+
+def robust_thin(n_found: int, n_slots: int, radius: float | None = None, radius_max: float | None = None,
+                n_failed: int = 0) -> Diagnostic:
+    if radius is not None and radius_max is not None and radius > radius_max:
+        why = (f"the nearest trials are not local (the largest offset on any axis is {radius:.2f} of that "
+               f"axis's range, above {radius_max:g})")
+        if n_found < n_slots / 2:
+            why += f", and only {n_found} of {n_slots} neighbours have a usable trial"
+    else:
+        why = f"only {n_found} of {n_slots} neighbour positions have a usable trial"
+    extra = f" ({n_failed} failed trial(s) of this code version)" if n_failed else ""
+    return _make("robust.thin", f"the neighbourhood is thin: {why}{extra}; missing neighbours are not "
+                 "imputed, so the numbers rest on what was run", n_found=n_found, n_slots=n_slots,
+                 radius=radius, radius_max=radius_max, n_failed=n_failed)
+
+
+def robust_adaptive(n_adaptive: int, n_scoped: int, reason: str) -> Diagnostic:
+    why = {"requested": "include_adaptive=True",
+           "only_adaptive": "every trial of this code version was chosen adaptively"}.get(reason, reason)
+    return _make("robust.adaptive",
+                 f"{n_adaptive} of {n_scoped} trials in the neighbourhood were chosen after seeing earlier "
+                 f"results ({why}); refinements and samplers place values at uneven steps, so one step is "
+                 "not the same size everywhere and a plateau can look flatter than it is",
+                 n_adaptive=n_adaptive, n_scoped=n_scoped, reason=reason)
+
+
+def robust_scope(n_other_versions: int, n_other_trials: int) -> Diagnostic | None:
+    if not n_other_versions:
+        return None
+    return _make("robust.scope",
+                 f"{n_other_trials} successful trial(s) of {n_other_versions} other code version(s) exist; "
+                 "only the best configuration's code version was used, because another version is a "
+                 "different strategy whose Sharpe is not a neighbour",
+                 n_other_versions=n_other_versions, n_other_trials=n_other_trials)
+
+
+def robust_not_applicable(reason: str) -> Diagnostic:
+    return _make("robust.not_applicable", f"no parameter robustness to report: {reason}", reason=reason)

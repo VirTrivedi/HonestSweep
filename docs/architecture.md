@@ -43,6 +43,7 @@ repository root.
 | `src/honestsweep/analysis/snapshot.py` | `Snapshot` (one immutable read of the ledger; each returns file read once) and the one definition of N (`n_trials`). |
 | `src/honestsweep/analysis/evidence.py` | `Evidence` (frozen measured numbers and measurement diagnostics) and `compute_evidence`. No thresholds. |
 | `src/honestsweep/analysis/verdict.py` | `Policy`, `ThresholdPolicyV1` (the 0.95 and 0.5 thresholds, defined once), `Verdict` and `render_verdict` (the only verdict text). |
+| `src/honestsweep/analysis/robustness.py` | `Robustness`, `ROBUSTNESS_V1` (its conventions, apart from the verdict policy) and `compute_robustness`: lattice and scatter neighbourhoods of the best configuration, memoised on the `Snapshot`. Diagnostic only: never enters `Evidence` or `Honest`. |
 | `src/honestsweep/analysis/honest.py` | `Honest`, the flat backward-compatible view of an `Evidence` and a `Verdict`. |
 | `src/honestsweep/analysis/origin.py` | `derive_origin`: whether each configuration came from the grid, Optuna or a recorded proposal, derived from the trials and proposals frames (0.5.0). Labels only; never changes a count. |
 | `src/honestsweep/backends/base.py` | The `Backend` protocol, `Capabilities`, `TrialOutcome` (index, returns, error, duration, `kind`) and `check_timeout`. |
