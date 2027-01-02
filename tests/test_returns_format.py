@@ -1,7 +1,6 @@
 """The returns Parquet files: the direct-pyarrow writer reads back exactly like a pandas-written (0.3.0)
 file, is deterministic, and ledgers written by 0.3.0 still open, verify and read next to new files."""
 import hashlib
-import json
 import shutil
 from pathlib import Path
 
@@ -129,7 +128,7 @@ def test_new_files_next_to_old_ones_verify_and_read(old):
     old_file = rmod.path_for(old.root, ok.cache_key.iloc[0], ok.returns_sha256.iloc[0])
     so, sn = pq.read_schema(old_file), pq.read_schema(new_file)
     assert so.equals(sn)  # same columns and types (the pandas version that wrote the metadata may differ)
-    assert json.loads(so.pandas_metadata)["index_columns"] == json.loads(sn.pandas_metadata)["index_columns"]
+    assert so.pandas_metadata["index_columns"] == sn.pandas_metadata["index_columns"]
     rep = old.verify()
     assert rep.ok and rep.checked == 7
     assert old.has_ok_many([key, *ok.cache_key]) == {key, *ok.cache_key}
