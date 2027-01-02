@@ -2,6 +2,7 @@
 Workers compute; the parent is the only ledger writer."""
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
@@ -17,10 +18,33 @@ from .worker import evaluate
 _STATE: dict = {}
 
 
+_PARENT_POLL_S = 1.0
+
+
+def _exit_with_parent() -> None:
+    """Shared-data workers leave when the parent is gone. An orphaned ``ProcessPoolExecutor`` worker
+    would otherwise wait forever, and while any process holds the resource tracker's pipe the tracker
+    cannot unlink a segment whose creator was killed."""
+    import multiprocessing as mp
+    import threading
+
+    parent = mp.parent_process()
+    if parent is None:
+        return
+
+    def watch() -> None:
+        while parent.is_alive():
+            time.sleep(_PARENT_POLL_S)
+        os._exit(0)
+
+    threading.Thread(target=watch, name="honestsweep-parent-watch", daemon=True).start()
+
+
 def _init(fn_bytes: bytes, data_bytes: bytes | None, spec: ShareSpec | None = None) -> None:
     _STATE["fn"] = cloudpickle.loads(fn_bytes)
     if spec is not None:
         _STATE["data"], _STATE["shm"] = attach(spec)  # keep the segment mapped for the process lifetime
+        _exit_with_parent()
     else:
         _STATE["data"] = cloudpickle.loads(data_bytes)  # type: ignore[arg-type]
     _STATE["shared"] = spec is not None

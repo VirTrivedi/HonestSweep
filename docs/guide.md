@@ -153,8 +153,10 @@ units and time zone), column order and `data_hash`; the numbers and ledger rows 
 Things to know:
 
 - **Read-only.** A strategy that writes into its input in place (`data.iloc[0, 0] = 1`,
-  `data["x"][0] = 1`, `data.loc[...] = ...`) raises `ValueError: assignment destination is
-  read-only`; the trial is recorded as failed with a hint to `data.copy()` first. `data["x"] = ...`
+  `data.loc[...] = ...`, `data.values[...] = ...`) either raises `ValueError: assignment destination is
+  read-only` (the trial is recorded as failed, with a hint to `data.copy()` first) or, for chained
+  assignment such as `data["x"][0] = 1` on pandas 3 (copy on write), is silently ineffective. A write
+  never reaches the shared data. `data["x"] = ...`
   (replacing a column) and `data.copy()` work. That is why it is off by default.
 - **Only numeric data.** `float`, `int`, `bool`, `datetime64`, `timedelta64` columns. Object/string
   columns, extension dtypes (nullable `Int64`, `category`, tz-aware columns) or data that is not a
@@ -163,10 +165,14 @@ Things to know:
 - **Memory.** The parent holds the data plus one shared copy; workers add about nothing for the data.
   On Linux the segment lives in `/dev/shm` (check it is large enough, for example in a small Docker
   container).
-- **Cleanup.** The segment is unlinked when the run ends, fails, is interrupted, or a worker crashes. If
-  the parent is killed with `SIGKILL`, POSIX's resource tracker unlinks it shortly after; if that also
-  failed, look for `psm_*` files in `/dev/shm` and delete them. On Windows the segment is freed when the
-  last process closes it.
+- **Cleanup.** The segment is unlinked when the run ends, fails, is interrupted with Ctrl-C, or a
+  worker crashes. Not guaranteed: if the parent is killed without running cleanup (`SIGKILL`, or
+  `SIGTERM`, which Python does not turn into an exception), the segment is unlinked only once every
+  process of the run has exited, because POSIX's resource tracker does that when its last user goes
+  away. Shared-data workers exit by themselves within about a second of losing their parent, so this
+  normally happens within a few seconds; if you still see leftover `python` worker processes, kill them.
+  On Linux a segment that survives anyway is a `psm_*` file in `/dev/shm` (RAM): delete it by hand.
+  On Windows the segment is freed when the last process closes it.
 - Local backend only (Ray already shares through its object store). Not used for `n_jobs=1`.
 
 !!! warning "Scripts need an `if __name__ == \"__main__\":` guard"

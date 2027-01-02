@@ -49,7 +49,7 @@ counts toward raw N, so the skip can only make the verdict more conservative.
 
 ## SQLite database
 
-`ledger.sqlite` has these tables (the DDL below is the core of them).
+`ledger.sqlite` has these tables (the DDL below is the core of them). `proposals` (new in 0.5.0) is described [separately](#table-proposals) because an older ledger does not have it.
 
 ```sql
 CREATE TABLE trials (
@@ -235,6 +235,61 @@ ledger whose strategy you want private.
 | `source` | TEXT | The function's source with comments, docstrings and decorators removed and reformatted by `ast.unparse`; helpers the strategy calls follow, each under a `# name` line. |
 | `first_seen` | TEXT | `CURRENT_TIMESTAMP` (UTC) of the first run that used this version. |
 
+### Table `proposals`
+
+Added in honestsweep 0.5.0, additively: the ledger stays **format 1**. One row records that a set of
+configurations was proposed to be run next (the proposal feature of 0.5.0) and what it was derived
+from, so an auditor can see which trials were chosen after looking at which results. It is written
+before the proposed trials run, so an interrupted run still shows its intent; which trials actually
+ran is read from `trials`. It never adds a trial and never changes N. Suggestions and robustness
+results are not recorded: they are functions of the ledger. The table is append-only
+(update and delete are aborted by triggers), and `Study.reset()` does **not** copy it, because it
+refers to trials of the history that moved aside.
+
+```sql
+CREATE TABLE proposals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT DEFAULT CURRENT_TIMESTAMP,
+  kind TEXT NOT NULL,
+  run_id INTEGER,
+  basis TEXT NOT NULL,
+  configs TEXT NOT NULL,
+  options TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TRIGGER proposals_no_update BEFORE UPDATE ON proposals
+  BEGIN SELECT RAISE(ABORT, 'proposals is append-only'); END;
+CREATE TRIGGER proposals_no_delete BEFORE DELETE ON proposals
+  BEGIN SELECT RAISE(ABORT, 'proposals is append-only'); END;
+```
+
+(honestsweep runs these as `CREATE TABLE IF NOT EXISTS` and `CREATE TRIGGER IF NOT EXISTS`.)
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `id` | INTEGER | Primary key, `AUTOINCREMENT`. |
+| `ts` | TEXT | When the proposal was recorded (`CURRENT_TIMESTAMP`, UTC). |
+| `kind` | TEXT | The kind of proposal, such as `refine`, `extend` or `coarse_to_fine`. |
+| `run_id` | INTEGER | The `run_id` of the run that executed it (the same number as in `trials.run_id`); `NULL` if it was not run by honestsweep. |
+| `basis` | TEXT | JSON object (plain JSON only: a value that has no JSON form is refused, never turned into text): what it was derived from (`n_trials` at the time, `last_trial_id`, `code_hash`, `data_hash`, the centre `cache_key`, `stage`). |
+| `configs` | TEXT | JSON list of `{"cache_key", "params", "reason"}`, one per proposed configuration. |
+| `options` | TEXT | JSON object with the options used, `{}` by default. |
+
+**Where the table exists.** A study created by 0.5.0 has it from the start. A ledger written by 0.4.x
+does not, and honestsweep does **not** add it when it opens the ledger: `show`, `report`, `export`
+and read-only opens change nothing. The table (and its two triggers) is created inside the write
+transaction of the first proposal that is recorded. `Store.proposals()` returns an empty frame when
+the table is absent. It is not in the list of tables a format-1 ledger must have, so a ledger without it is valid.
+
+**How origin is derived (not stored).** A configuration's origin is `optuna` if its newest ok row has
+an `optuna_trial` (a key that has only failed rows is judged by its newest row instead); otherwise `proposed` if a proposal lists its `cache_key` and the key's first row
+in `trials` has a `trial_id` greater than that proposal's `basis.last_trial_id` (a configuration that was
+already in the ledger when it was proposed keeps its earlier origin); otherwise `grid`.
+
+**What honestsweep 0.4.x does with it.** 0.4.x checks only that the tables it knows are present and
+ignores any other table, so it opens a ledger that has `proposals`, reads the same trials and
+computes the same verdict; the proposals are invisible to it. A 0.4.x `run` into such a study works,
+and its trials are simply not labelled as proposed. A 0.4.x `reset` moves `proposals` aside together with the old history.
+
 ### Index
 
 | Index | On | Used for |
@@ -358,6 +413,10 @@ On open, honestsweep checks both:
 | a table missing (`meta`, `events` ...) | `LedgerCorruptError` naming the table. A missing `trials` table next to returns files is `LedgerLostHistoryError`. |
 | a file that is not a SQLite database | `LedgerCorruptError` |
 
+The `proposals` table of 0.5.0 did not change the format: it is additive, it is not required to be
+present, and a 0.4.x reader ignores it (see [table `proposals`](#table-proposals)). A change that
+made a new table or column required, or changed what a trial means, would be format 2.
+
 A future format change will add a migration registry that runs in one transaction and never on a
 read-only open; version 1 has none.
 
@@ -382,7 +441,7 @@ mount does not provide.
 
 Guaranteed by the code:
 
-* **Rows are only inserted.** A trigger aborts every `UPDATE` and `DELETE` on `trials`, and a
+* **Rows are only inserted.** A trigger aborts every `UPDATE` and `DELETE` on `trials` (and on `external_trials`, `annotations` and `proposals`), and a
   failed or repeated attempt becomes a new row instead of overwriting the old one. There is no
   exception: `Study.reset(confirm=True)` does not delete rows, it moves the whole study folder to
   `<study>.reset-<timestamp>` and starts a new one (the event log records it). The triggers guard against

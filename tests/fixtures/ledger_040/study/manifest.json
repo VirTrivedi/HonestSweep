@@ -1,0 +1,10 @@
+{
+  "format": "honestsweep-ledger",
+  "schema_version": 1,
+  "hash_schemes": [
+    1
+  ],
+  "created_by": "honestsweep 0.4.0",
+  "created_at": "2027-01-02T17:04:44.818342+00:00",
+  "first_write_done": true
+}

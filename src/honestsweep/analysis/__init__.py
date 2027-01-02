@@ -13,6 +13,14 @@ from .evidence import (
     thaw,
 )
 from .honest import Honest, build_honest
+from .robustness import (
+    ROBUSTNESS_V1,
+    AxisResult,
+    NeighbourPoint,
+    Robustness,
+    RobustnessThresholds,
+    compute_robustness,
+)
 from .snapshot import Snapshot, best_trial, data_window_stats, n_trials
 from .verdict import (
     DEFAULT_POLICY,
@@ -30,9 +38,14 @@ __all__ = [
     "DSR_MIN",
     "FEW_TRIALS",
     "PBO_MAX",
+    "ROBUSTNESS_V1",
+    "AxisResult",
     "Evidence",
     "Honest",
+    "NeighbourPoint",
     "Policy",
+    "Robustness",
+    "RobustnessThresholds",
     "Snapshot",
     "ThresholdPolicyV1",
     "Verdict",
@@ -43,6 +56,7 @@ __all__ = [
     "best_trial",
     "build_honest",
     "compute_evidence",
+    "compute_robustness",
     "data_window_stats",
     "freeze",
     "n_trials",

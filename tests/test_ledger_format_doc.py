@@ -146,3 +146,35 @@ def test_documented_manifest_and_triggers(study):
     for needle in ("honestsweep-ledger", "trials_no_update", "trials_no_delete", "LedgerVersionError",
                    "Network filesystems", "writer_id", "returns_sha256", "failure_kind"):
         assert needle in text
+
+
+def test_proposals_table_is_documented_with_its_ddl_and_triggers(study):
+    text = doc_text()
+    assert "proposals" in documented_tables()
+    start = text.index("CREATE TABLE proposals")
+    block = text[start:text.index("```", start)]
+    from honestsweep.store.schema import PROPOSALS_DDL
+
+    def norm(sql: str) -> str:
+        return re.sub(r"\s+", " ", sql.replace("IF NOT EXISTS ", "")).strip().rstrip(";")
+    documented = [norm(x) for x in re.split(r"(?<=\);)\n|(?<=END;)\n", block.strip()) if x.strip()]
+    assert documented == [norm(x) for x in PROPOSALS_DDL]
+    for needle in ("proposals_no_update", "proposals_no_delete", "Table `proposals`", "format 1", "0.4.x"):
+        assert needle in text
+    names = {r[0] for r in store.sql(study.root / "ledger.sqlite", "SELECT name FROM sqlite_master")}
+    assert {"proposals", "proposals_no_update", "proposals_no_delete"} <= names
+
+
+def test_proposals_table_is_optional_for_validation(tmp_path):
+    """A ledger without the table (what 0.4.x wrote) opens without anything being added to it."""
+    s = hs.Study("old", data=None, root=tmp_path / "old")
+    root = s.root
+    store.close(s)
+    store.script(root / "ledger.sqlite", "DROP TRIGGER proposals_no_update; DROP TRIGGER proposals_no_delete; "
+                                         "DROP TABLE proposals;")
+    s = hs.Study("old", data=None, root=root)
+    try:
+        assert s.ledger.proposals().empty
+        assert "proposals" not in real_schema(root / "ledger.sqlite")
+    finally:
+        store.close(s)

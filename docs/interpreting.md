@@ -169,6 +169,45 @@ How to read it:
 - None of these numbers includes trading costs or carry, and the choice of this one currency pair
   is itself a selection that is not counted in N.
 
+## Reading parameter robustness
+
+`res.robustness()` looks at the surface around the best configuration: when each parameter moves one step, how much of
+the best Sharpe is left? `plateau_score` is the median share kept by the neighbours (1 means they do as well as the
+best, 0 a lone spike), `worst_retention` is the worst neighbour, and `n_found` of `n_slots` says how many neighbours
+were actually run. Each axis reports the Sharpe one step down and one step up, with the drop in annualised Sharpe.
+
+What it is, and what it is not:
+
+- **It is a diagnostic, not a grade.** It is not part of `honest()`, changes no number there and cannot rescue a
+  `likely_overfit` verdict. A wide plateau says the winner is not a single fluke cell; it does not say the edge is real.
+- **Some drop is expected.** The best of many tries is an argmax, so its neighbours look worse by selection alone, even
+  on a surface that is flat in truth. `robust.spike` (worst neighbour below half, or median below 80 percent, of the
+  best) marks a surface that is markedly peaked in the sample; its absence is not a certificate.
+- **One parameter is an irregular lattice.** With a single ordered parameter the neighbours are the next smaller and
+  larger value by rank, so `robust.spike` works for a one-parameter grid (and for `N` values times a bool). For a
+  one-parameter random sample the neighbours can be far apart; the result does not flag that, so compare the
+  neighbours' `value`s with the best's.
+- **Read it with the step size.** A very fine grid makes everything look like a plateau, a very coarse one makes
+  everything look like a spike. The neighbours' `value`s show the step that was measured.
+- **A plateau and a low effective N go together.** Adjacent configurations share returns, so they cluster. That is a
+  reason N overstates the independent bets, not extra evidence, and it does not justify a smaller N.
+- **Adaptive trials are left out by default.** Optuna trials (and, later, proposed ones) are chosen after seeing earlier
+  results and sit at uneven steps; `include_adaptive=True` brings them back with a caution.
+- **The two charts differ.** The report's parameter heatmap takes the maximum over the hidden parameters, which is an
+  optimistic picture. `Robustness.surface(x, y)` is the slice through the best with the other parameters held at its
+  values.
+- **Choosing options is a forking path.** `neighbourhood`, `include_adaptive` and `scale` are recorded on the result;
+  trying several and keeping the flattering one is selection the library cannot count.
+
+| Plateau or spike | PBO | Reading |
+|---|---|---|
+| plateau | low | the usual case in which the verdict decides; the plateau adds no evidence of an edge |
+| plateau | high | the winner is not a fluke cell, but the whole region may be fitted to the same period |
+| spike | low | rare: a narrow optimum that also ranks well across splits; look at the grid step |
+| spike | high | consistent with overfitting; the verdict already says so |
+
+The exact definitions are in [How the statistics work](statistics.md#parameter-robustness).
+
 ## Common misreadings
 
 **"DSR 0.95 means the strategy works."** No. A DSR at or above 0.95 means that, under the
@@ -205,6 +244,10 @@ the two DSRs disagree, as in the real-data example, report both and rely on the 
 **"MinTRL is shorter than my sample, so the Sharpe is significant."** MinTRL treats the Sharpe as
 true. The best of N trials is biased upward, so MinTRL understates the history needed. See the
 null demo above.
+
+**"The plateau score is high, so the strategy is robust."** No. It measures one thing: whether the winner's neighbours
+in parameter space do about as well in the same sample. It says nothing about regime change, costs, look-ahead or the
+search you did not log, and a plateau of noise scores high.
 
 **"No flags, so the research is clean."** The flags only test what the ledger knows. They do not
 detect lookahead, survivorship, costs, or selection done outside the study.

@@ -379,3 +379,130 @@ def test_attach_does_not_register_with_tracker(monkeypatch):
     assert len(calls) == 1
     shm.close()
     s.close()
+
+
+# ---------------------------------------------------------------- review round: mutations, orphans, memory
+
+def _doubled(d):
+    return d.assign(ret=d["ret"] * 2)
+
+
+def test_mismatching_rebuild_falls_back_and_unlinks(monkeypatch, segments):
+    """If the frame rebuilt from the segment differs, nothing is shared (guards the verification)."""
+    real = sh.rebuild
+    monkeypatch.setattr(sh, "rebuild", lambda spec, shm: _doubled(real(spec, shm)))
+    with pytest.raises(sh.Unshareable, match="does not match"):
+        sh.SharedData(_frame())
+    assert len(segments) == 1  # created, then released by the failure path
+
+
+def test_dtype_mismatch_alone_is_caught(monkeypatch, segments):
+    real = sh.rebuild
+    monkeypatch.setattr(sh, "data_id", lambda d: "same")
+    monkeypatch.setattr(sh, "rebuild", lambda spec, shm: real(spec, shm).astype("float32"))
+    with pytest.raises(sh.Unshareable, match="does not match"):
+        sh.SharedData(pd.DataFrame({"a": np.arange(5.0)}))
+
+
+def test_study_falls_back_with_diagnostic_on_mismatch(tmp_path, monkeypatch, segments):
+    real = sh.rebuild
+    monkeypatch.setattr(sh, "rebuild", lambda spec, shm: _doubled(real(spec, shm)))
+    s = hs.Study("t", data=_frame(), root=tmp_path)
+    s.strategy(strat)
+    s.run({"a": [1, 2, 3]}, n_jobs=2, share_data=True)
+    assert (s.trials().status == "ok").all()
+    assert [d.code for d in s.run_diagnostics if d.code == "run.share_data_fallback"]
+    assert "does not match" in s.run_diagnostics[-1].message
+
+
+def test_finalizer_unlinks_a_dropped_handle(segments):
+    """Without close(): garbage collection (and atexit) must still unlink the segment."""
+    import gc
+    s = sh.SharedData(_frame())
+    name = s.spec.name
+    assert not _gone(name)
+    del s
+    gc.collect()
+    assert _gone(name)
+
+
+def test_workers_get_views_backed_by_the_segment(segments):
+    """Deterministic memory proxy: the data a worker holds is the segment itself, not a copy."""
+    from honestsweep.backends import pool
+    df = _frame()
+    s = sh.SharedData(df)
+    try:
+        pool._STATE.clear()
+        pool._init(__import__("cloudpickle").dumps(strat), None, s.spec)
+        data, shm = pool._STATE["data"], pool._STATE["shm"]
+        seg = np.frombuffer(shm.buf, dtype="u1")
+        for col in ("ret", "vol"):
+            arr = data[col].to_numpy()
+            assert np.shares_memory(arr, seg) and not arr.flags.writeable
+        del data, arr, seg
+        pool._STATE.clear()
+        import gc
+        gc.collect()
+    finally:
+        s.close()
+
+
+def _maxrss_probe(data, a):
+    import resource
+    mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
+    return pd.Series([mb / 1e4, 0.001, -0.001, 0.002])  # the first value is the worker's peak RSS in MB / 1e4
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs the resource module")
+def test_worker_peak_memory_does_not_scale_with_data(tmp_path, segments):
+    n = 1_500_000
+    df = pd.DataFrame(np.random.default_rng(0).normal(size=(n, 10)))  # 120 MB
+    df.columns = [str(c) for c in df.columns]
+    peaks = {}
+    for on in (False, True):
+        s = hs.Study("t", data=df, root=tmp_path / str(on))
+        s.strategy(_maxrss_probe)
+        s.run({"a": [1, 2, 3, 4]}, n_jobs=2, share_data=on)
+        peaks[on] = float(s.results().returns_matrix().iloc[0].max()) * 1e4
+    data_mb = df.memory_usage().sum() / 1e6
+    # pickling costs a worker at least one full copy; sharing must save most of that
+    assert peaks[False] - peaks[True] > 0.6 * data_mb, (peaks, data_mb)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX resource tracker")
+def test_killed_parent_with_pool_workers_is_cleaned_up(tmp_path):
+    script = textwrap.dedent("""
+        import sys, time, numpy as np, pandas as pd, honestsweep as hs
+        from honestsweep.backends import shared as sh
+        real = sh.SharedData.__init__
+        def init(self, data):
+            real(self, data)
+            print(self.spec.name, flush=True)
+        sh.SharedData.__init__ = init
+        def slow(data, a):
+            time.sleep(600)
+            return data["ret"]
+        if __name__ == "__main__":
+            d = pd.DataFrame({"ret": np.random.default_rng(0).normal(0, .01, 300)},
+                             index=pd.date_range("2020", periods=300))
+            s = hs.Study("t", data=d, root=sys.argv[1]); s.strategy(slow)
+            s.run({"a": list(range(8))}, n_jobs=2, share_data=True)
+    """)
+    path = tmp_path / "killed_parent.py"
+    path.write_text(script)
+    p = subprocess.Popen([sys.executable, str(path), str(tmp_path / "st")], stdout=subprocess.PIPE, text=True)
+    try:
+        name = p.stdout.readline().strip()
+        assert name
+        time.sleep(3)  # let the workers attach and start a trial
+        assert not _gone(name)
+        p.kill()
+        p.wait()
+        for _ in range(300):  # workers notice the dead parent within ~1 s; the tracker then unlinks
+            if _gone(name):
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("segment survived a killed parent with orphaned workers")
+    finally:
+        p.stdout.close()

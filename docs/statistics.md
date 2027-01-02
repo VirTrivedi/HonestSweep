@@ -250,6 +250,134 @@ Luck alone produces a rising threshold. A real edge shows as a running best that
 the threshold and stays there. `honestsweep.stats.running_curve`. The 2026 arXiv paper
 listed below is cited as the motivation for logging every trial so that search effort is visible.
 
+## Parameter robustness
+
+`Results.robustness()` asks a different question from the verdict. The verdict asks whether the best of N
+configurations survives deflation. Robustness asks what the surface looks like around the winner: if each
+parameter moves one step, how much of the best Sharpe is left? It is a **diagnostic, not a correction**: it is
+not in `Evidence` or `Honest`, does not change N, effective N, PSR, DSR, PBO, MinTRL or the verdict, and cannot turn
+a `likely_overfit` sweep into a survivor. `honest()` and `honestsweep show --json` are byte-identical with and
+without it. The docs of the API are in [`Results.robustness`](api.md#honestsweepresultsresults); how to read it is
+in [Interpreting the verdict](interpreting.md#reading-parameter-robustness).
+
+### Definitions
+
+Everything is computed from the snapshot's trial table (plus at most \(2d + 1\) returns files for the optional `z`
+column, where \(d\) is the number of ordered parameters). \(S\) is the per-period Sharpe; every ratio below is scale
+free, so annualising changes nothing in them.
+
+**Scope.** The successful trials of the current data hash whose `code_hash` equals the overall best trial's. Another
+code version is a different strategy, so its Sharpes are not neighbours; when any exist the result carries
+`robust.scope`. Rows chosen adaptively (an Optuna trial, or a proposed one once the ledger records them) are left out
+by default, because a sampler or a refinement places values at uneven steps and makes "one step" smaller than the
+user's own grid, which flatters the plateau. `include_adaptive=True` keeps them and adds `robust.adaptive`. If every
+row of the code version is adaptive (a pure Optuna study) they are used, with the same caution. The best configuration
+\(b\) of the analysis is the argmax of the rows that remain (first row on a tie, as `best()`), so that \(S_n \le S_b\)
+for every neighbour; when the overall best was an excluded adaptive row, `best_cache_key` differs from `best()`'s and
+`best_is_overall_best` is `False`.
+
+**Parameter kinds.** Each key is classified once, over the scoped trials:
+
+| Kind | Rule | Treatment |
+|---|---|---|
+| constant | one distinct value | ignored |
+| ordered | every trial has it, and it is a finite `int` or `float` (not `bool`) with at least 3 distinct values | an axis with steps |
+| categorical | anything else that varies: bools, strings, `None`, lists and dicts (their canonical JSON is the level), a numeric key with 2 distinct values, a key present in only some trials (`<absent>` is a level) | held at the best's value; reported per level |
+
+Levels are compared by canonical JSON, so `True`, `1`, `1.0` and `"true"` are four different levels.
+
+**Lattice mode** (what `Study.run(grid)` produces). Decided once. Let the *cells* be the product of the ordered keys'
+distinct values. With two or more ordered keys, lattice mode applies when at least 50 percent of the cells hold a trial;
+a random sample in \(d \ge 2\) dimensions fills about \(1/n\) of the cells, so this separates grids from samples. With
+one ordered key every cell is occupied by construction, so a one-parameter study is always a lattice, including a
+one-parameter random sample: it is then an *irregular lattice*, whose neighbours are the next smaller and larger
+value by rank, however far away that is. Read the step (`value` of each neighbour) next to the score there. The only
+exception is a study whose included trials are all adaptive (a pure Optuna study), which is scatter mode. Numeric
+values within a relative \(10^{-9}\) of each other (`0.1 + 0.2` and `0.3`) are one axis value (merging is single-linkage: a chain of values each within that tolerance of the next is one value); the cell keeps the higher
+Sharpe. A config with a non-finite value (`nan`, `inf`) in a numeric key that has at least 3 other distinct values is
+*off-lattice*: it cannot be placed on that axis, so it is left out of the analysis and counted in `n_off_lattice`. For each ordered key \(i\), with sorted distinct values
+\(v_1 < \dots < v_m\) and the best at index \(j\), the axial neighbours are the configurations equal to \(b\) in every
+other key (categorical ones included) with key \(i\) at \(v_{j-1}\) and \(v_{j+1}\). A neighbour that was not run, failed,
+or has a non-finite Sharpe is **missing**, not imputed. The step is one index on the sorted distinct values, so a
+log-spaced grid and a linear one give the same numbers. At the first or last value of an axis there is one neighbour,
+and the axis is flagged `at_edge`. `neighbourhood="full"` (at most 3 ordered keys) instead pools all \(3^d - 1\) cells
+around the best; the per-axis `lo`, `hi` and `z` stay axial.
+
+**Scatter mode** (everything else). Each ordered key is rescaled to \([0, 1]\): min-max of the raw value, or of its
+base-10 logarithm when every value is positive and they span more than two decades (override with
+`scale={"lr": "log"}` or `"linear"`). Among the scoped trials with the best's categorical values, the neighbours are
+the \(k = \max(4, 2d)\) nearest to \(b\) by Euclidean distance in that space (ties broken by `cache_key`, so the result
+does not depend on row order). There are \(k\) slots. The `radius` is the largest per-axis offset between \(b\) and any
+of those neighbours, in units of the axis's range. Scatter mode has no per-axis drop, only the pooled numbers.
+
+**The numbers.** For each available neighbour \(n\), the retention is \(r_n = S_n / S_b\), defined only when
+\(S_b\) is above \(10^{-9}\) per period (otherwise every ratio is `None`, a tiny denominator giving meaningless ratios,
+and `robust.not_applicable` says so).
+
+| Field | Definition |
+|---|---|
+| `median_retention` | median of \(r_n\) over the available neighbours |
+| `worst_retention` | minimum of \(r_n\) |
+| `plateau_score` | \(\operatorname{clip}(\text{median\_retention}, 0, 1)\): 1 means the neighbours do as well as the best |
+| per axis `drop` | \(S_b - S_n\) for the neighbour below (`lo`) and above (`hi`), annualised |
+| per axis `z` | \((S_b - S_n) / \mathrm{se}\), below |
+| `n_slots`, `n_found` | neighbour positions that exist, and how many have a usable trial |
+
+**The standard error behind `z`.** With the iid approximation PSR already uses, \(\operatorname{Var}(\widehat{S}) =
+(1 + S^2/2)/T\) per period, and for two strategies on the same dates with return correlation \(\rho\),
+\(\operatorname{Var}(\widehat{S}_b - \widehat{S}_n) \approx V_b + V_n - 2\rho\sqrt{V_b V_n}\). \(T\) is the number of
+common periods of the two returns files and \(\rho\) their sample correlation on them (clipped to \([-1, 1]\)). `z` is
+`None` when a file is unreadable, the overlap is under 20 periods, a series is constant, or the variance is not
+positive. `z` is shown for scale only and feeds no diagnostic.
+
+### Thresholds and diagnostics
+
+The conventions live in one named, versioned set, `ROBUSTNESS_V1`
+(`honestsweep.analysis.ROBUSTNESS_V1`), separate from the verdict policy, and every result records
+`thresholds_version`. Like `DSR_MIN` and `PBO_MAX` they are conventions, not derived quantities; changing one is a new
+version, not an edit.
+
+| Code | Severity | Raised when |
+|---|---|---|
+| `robust.spike` | caution | lattice mode, at least 2 neighbours found, and `worst_retention < 0.5` or `median_retention < 0.8` (both strict) |
+| `robust.edge` | info | the best sits at the first or last value of an ordered axis |
+| `robust.thin` | info | fewer than half of the neighbour slots have a usable trial, or (scatter) the radius is above 0.25 |
+| `robust.adaptive` | caution | adaptive rows are in the neighbourhood |
+| `robust.scope` | info | other code versions exist |
+| `robust.not_applicable` | info | mode `none` (no ordered key, or fewer than 6 scoped trials), or \(S_b\) not above \(10^{-9}\) per period |
+
+These codes appear on `Robustness.diagnostics` only. They are never added to `Evidence.diagnostics`,
+`Honest.diagnostics` or `Honest.flags`.
+
+### What it does and does not say
+
+1. **The best is an argmax, so its Sharpe is biased upward, and so is its drop.** Even when every configuration is
+   equal, the best of N looks better than its neighbours by selection alone. A drop of 10 percent is therefore not
+   evidence of a spike. The score describes how the sample surface looks around the winner, not the true drop, which is
+   why it has no p-value and no confidence interval.
+2. **Neighbours are not independent.** Adjacent configurations share most of their returns, so \(2d\) neighbours are not
+   \(2d\) pieces of evidence. The median is the headline because the minimum of correlated, selected quantities is the
+   most selected of all; the minimum is still reported as the worst case.
+3. **No multiple-comparison correction is applied.** Nothing is tested; the spike rule uses two summaries, not \(2d\)
+   separate ones, for that reason.
+4. **Step size is a user choice.** A very fine grid makes everything look like a plateau and a very coarse one makes
+   everything look like a spike. Read the score next to the step sizes (the `value` of each neighbour).
+5. **One dimension at a time.** Axial neighbours miss diagonal structure; `neighbourhood="full"` covers up to three
+   parameters.
+6. **It is a property of the sample path.** A plateau in sample can be a plateau of noise, and a narrow true optimum
+   can look like a spike. Robustness addresses "is the winner a fluke of one cell"; it does not address regime change,
+   costs or look-ahead.
+7. **Calling it with different options is a choice the library cannot count.** `neighbourhood`, `include_adaptive`
+   and `scale` are recorded on the result (`options`), the method is deterministic, and a different option is a
+   different forking path.
+
+Relation to the other statistics: raw N and DSR ask how good a best Sharpe luck alone would give among N tries;
+effective N asks how many independent bets the trials amount to (return correlation between trials); PBO asks whether
+the in-sample winner ranks below the median out of sample across time splits; robustness asks whether the winner's
+neighbourhood in parameter space looks like the winner. A wide plateau is expected to coincide with a low effective N,
+because neighbouring configurations are highly correlated; that explains why N overstates the independent bets and is
+not extra evidence. Robustness is not an input to DSR, effective N or PBO, and a plateau does not allow a smaller N.
+
 ## References
 
 - Bailey, D. and López de Prado, M. (2012). The Sharpe Ratio Efficient Frontier. *Journal of
