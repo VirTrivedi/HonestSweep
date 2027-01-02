@@ -144,6 +144,37 @@ starts the pool for the rest only if the projected serial time is more than twic
 cost. It needs the local backend and no `timeout`. Because the rule compares against the whole
 pool start, it stays serial a little beyond the break-even point.
 
+**Sharing the data between workers (`share_data=True`, opt-in).** By default every pool worker
+unpickles its own copy of the data, so `n_jobs=4` holds about five copies (more briefly while
+unpickling). `study.run(grid, n_jobs=4, share_data=True)` copies the numeric blocks of a
+`DataFrame` or `Series` once into one `multiprocessing.shared_memory` segment, and each worker
+rebuilds the frame around read-only views of it: same dtypes, index (including `DatetimeIndex`
+units and time zone), column order and `data_hash`; the numbers and ledger rows do not change.
+Things to know:
+
+- **Read-only.** A strategy that writes into its input in place (`data.iloc[0, 0] = 1`,
+  `data.loc[...] = ...`, `data.values[...] = ...`) either raises `ValueError: assignment destination is
+  read-only` (the trial is recorded as failed, with a hint to `data.copy()` first) or, for chained
+  assignment such as `data["x"][0] = 1` on pandas 3 (copy on write), is silently ineffective. A write
+  never reaches the shared data. `data["x"] = ...`
+  (replacing a column) and `data.copy()` work. That is why it is off by default.
+- **Only numeric data.** `float`, `int`, `bool`, `datetime64`, `timedelta64` columns. Object/string
+  columns, extension dtypes (nullable `Int64`, `category`, tz-aware columns) or data that is not a
+  DataFrame/Series fall back to the normal pickle path, with the info diagnostic
+  `run.share_data_fallback`. The index and column labels are small and still pickled per worker.
+- **Memory.** The parent holds the data plus one shared copy; workers add about nothing for the data.
+  On Linux the segment lives in `/dev/shm` (check it is large enough, for example in a small Docker
+  container).
+- **Cleanup.** The segment is unlinked when the run ends, fails, is interrupted with Ctrl-C, or a
+  worker crashes. Not guaranteed: if the parent is killed without running cleanup (`SIGKILL`, or
+  `SIGTERM`, which Python does not turn into an exception), the segment is unlinked only once every
+  process of the run has exited, because POSIX's resource tracker does that when its last user goes
+  away. Shared-data workers exit by themselves within about a second of losing their parent, so this
+  normally happens within a few seconds; if you still see leftover `python` worker processes, kill them.
+  On Linux a segment that survives anyway is a `psm_*` file in `/dev/shm` (RAM): delete it by hand.
+  On Windows the segment is freed when the last process closes it.
+- Local backend only (Ray already shares through its object store). Not used for `n_jobs=1`.
+
 !!! warning "Scripts need an `if __name__ == \"__main__\":` guard"
     With `n_jobs > 1`, put `study.run(...)` under the guard or the workers die. See
     [the guard](troubleshooting.md#missing-if-__name__-__main__-guard) for why and what the

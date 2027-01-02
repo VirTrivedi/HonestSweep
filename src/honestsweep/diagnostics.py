@@ -33,6 +33,7 @@ robust.adaptive          caution adaptively chosen trials were included in the n
 robust.scope             info    other code versions exist; only the best's version was used
 robust.not_applicable    info    no parameter neighbourhood to measure, or the best Sharpe is not positive
 run.pool_overhead        info    a pooled run was probably slower than n_jobs=1 for trials this cheap
+run.share_data_fallback  info    share_data=True was asked for but the data cannot be shared (pickled instead)
 ======================== ======= =========================================================
 
 The ``robust.*`` codes belong to ``Results.robustness()`` only: they are never part of
@@ -70,6 +71,7 @@ __all__ = [
     "robust_scope",
     "robust_spike",
     "robust_thin",
+    "share_data_fallback",
     "stats_undefined",
     "uncaptured_globals",
 ]
@@ -96,6 +98,7 @@ CODES: dict[str, tuple[str, str | None]] = {
     "robust.scope": ("info", None),
     "robust.not_applicable": ("info", None),
     "run.pool_overhead": ("info", None),
+    "run.share_data_fallback": ("info", None),
 }
 
 _SEEN: set = set()  # process-wide dedupe for warnings about things that do not change within a run
@@ -219,6 +222,13 @@ def pool_overhead(n_jobs: int, median_s: float, wall_s: float, serial_s: float, 
                  "pass n_jobs=1, or n_jobs='auto' to let honestsweep decide",
                  n_jobs=n_jobs, median_trial_s=median_s, wall_s=wall_s, serial_estimate_s=serial_s,
                  n_trials=n_trials)
+
+
+def share_data_fallback(reason: str) -> Diagnostic:
+    """Info: ``share_data=True`` could not share this data, so the workers got pickled copies (as without it)."""
+    return _make("run.share_data_fallback",
+                 f"share_data=True was ignored: {reason}. The workers received pickled copies of the data, as "
+                 "they do without share_data; results are unaffected", reason=reason)
 
 
 def data_windows(n_windows: int, n_pairs: int) -> Diagnostic | None:

@@ -38,7 +38,7 @@ returns the `TrialKey` of one configuration, whose `.cache_key` names its ledger
 file; it raises `StrategyNotRegisteredError` or `MissingDataError` when either is missing, and
 `UnstableParamError` for a parameter value without a stable form.
 
-### `Study.run(grid, backend="local", n_jobs=None, periods_per_year=None, force=False, progress=None, timeout=None, ray_address=None) -> Results`
+### `Study.run(grid, backend="local", n_jobs=None, periods_per_year=None, force=False, progress=None, timeout=None, ray_address=None, share_data=False) -> Results`
 
 | Argument | Meaning |
 |---|---|
@@ -50,6 +50,7 @@ file; it raises `StrategyNotRegisteredError` or `MissingDataError` when either i
 | `progress` | `None` (default): show the tqdm bar only when stderr is a TTY or notebook; `True`/`False` force it. `HONESTSWEEP_PROGRESS=0/1` applies when `None`. The bar goes to stderr |
 | `timeout` | per-trial limit in seconds; local backend only |
 | `ray_address` | address of an existing Ray cluster |
+| `share_data` | `False` (default). `True` puts the study data in shared memory once instead of giving every pool worker its own copy; see [Backends](guide.md#backends). Local backend only (`UsageError` with `backend="ray"`, or if not a bool). Works with the pool, `n_jobs="auto"` and `timeout`; with `n_jobs=1` or a single trial there is no pool and it does nothing. Every number, the data hash and the ledger rows are identical with and without it. The workers see the data as **read-only**: writing into it in place (`data.iloc[0, 0] = 1`) raises `ValueError` and the trial is recorded as failed (its error text says to copy first), or is silently ineffective (chained assignment on pandas 3); it never reaches the shared data; replacing a column (`data["x"] = ...`) works. Only a `DataFrame` or `Series` of plain numeric, bool, datetime64 or timedelta64 NumPy dtypes is shared; anything else (object/string columns, extension dtypes, other types) is pickled as usual and the info diagnostic `run.share_data_fallback` says why |
 
 Raises `RuntimeError` if no strategy is registered or the study has no data, and `ValueError` for
 an unknown backend or an unsupported option combination (`timeout=` with `backend="ray"`).
@@ -290,6 +291,7 @@ warning never changes a statistic or the verdict.
 | `robust.scope` | info | `Results.robustness()` only: other code versions exist; only the best's was used | `n_other_versions`, `n_other_trials` |
 | `robust.not_applicable` | info | `Results.robustness()` only: no ordered parameter or fewer than 6 trials (mode `none`), or the best Sharpe is not above 1e-9 per period | `reason` |
 | `identity.capture_drift` | warning | the strategy changed something it captures while a run executed (a memoize cache, a counter). The run's trials are recorded and returned, under the identity taken before the run; the next `run()` would see a different identity and rerun everything. The message names the variable and gives the exact `ignore_captures=[...]` | `names`, `ignore_captures` |
+| `run.share_data_fallback` | info | `share_data=True` was passed but the data cannot be shared (an object/string/extension column, or not a DataFrame/Series): the workers got pickled copies, exactly as without the option. Results are unaffected. Read it from `Study.run_diagnostics` (also in the event log) | `reason` |
 | `run.pool_overhead` | info | a run on the local process pool took longer than the serial estimate (the trials' measured times plus the time spent recording them) and the median trial took under 1 ms: `n_jobs=N` was probably slower than `n_jobs=1`. Measured facts only, timing is machine dependent, so it is never a warning, never changes a number and is not part of `honest()`; read it from `Study.run_diagnostics` (it is also written to the ledger's event log). Not raised for `n_jobs="auto"` or a `timeout` run | `n_jobs`, `median_trial_s`, `wall_s`, `serial_estimate_s`, `n_trials` |
 
 | Name | Meaning |
@@ -299,7 +301,7 @@ warning never changes a statistic or the verdict.
 | `Channel` | collects diagnostics; `emit(d, once=..., scope=..., context=..., stacklevel=2)` also raises a `UserWarning` for a `warning`-severity one, `collect(d)` only records it |
 | `render_warning(d, context="")`, `render_cli(d)` | the Python-warning text and the `honestsweep show` line |
 | `reset_seen()` | forget which once-per-process warnings were already shown |
-| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs`, `pool_overhead` | the builders: the one place each code's message is written, `robust_spike`, `robust_edge`, `robust_thin`, `robust_adaptive`, `robust_scope`, `robust_not_applicable` |
+| `env_mismatch`, `invalid_keys`, `data_windows`, `autocorr_high`, `stats_undefined`, `dsr_below_threshold`, `dsr_effective_diagnostic`, `pbo_high`, `few_trials`, `external_trials`, `uncaptured_globals`, `capture_drift`, `network_fs`, `pool_overhead`, `share_data_fallback` | the builders: the one place each code's message is written, `robust_spike`, `robust_edge`, `robust_thin`, `robust_adaptive`, `robust_scope`, `robust_not_applicable` |
 
 ## `honestsweep.stats`
 

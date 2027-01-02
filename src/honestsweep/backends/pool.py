@@ -2,6 +2,7 @@
 Workers compute; the parent is the only ledger writer."""
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
@@ -11,19 +12,62 @@ import cloudpickle
 
 from ..errors import WorkerPoolError
 from .base import Task, TrialOutcome, outcome_from_result
+from .shared import READ_ONLY_HINT, SharedData, ShareSpec, Unshareable, attach
 from .worker import evaluate
 
 _STATE: dict = {}
 
 
-def _init(fn_bytes: bytes, data_bytes: bytes) -> None:
+_PARENT_POLL_S = 1.0
+
+
+def _exit_with_parent() -> None:
+    """Shared-data workers leave when the parent is gone. An orphaned ``ProcessPoolExecutor`` worker
+    would otherwise wait forever, and while any process holds the resource tracker's pipe the tracker
+    cannot unlink a segment whose creator was killed."""
+    import multiprocessing as mp
+    import threading
+
+    parent = mp.parent_process()
+    if parent is None:
+        return
+
+    def watch() -> None:
+        while parent.is_alive():
+            time.sleep(_PARENT_POLL_S)
+        os._exit(0)
+
+    threading.Thread(target=watch, name="honestsweep-parent-watch", daemon=True).start()
+
+
+def _init(fn_bytes: bytes, data_bytes: bytes | None, spec: ShareSpec | None = None) -> None:
     _STATE["fn"] = cloudpickle.loads(fn_bytes)
-    _STATE["data"] = cloudpickle.loads(data_bytes)
+    if spec is not None:
+        _STATE["data"], _STATE["shm"] = attach(spec)  # keep the segment mapped for the process lifetime
+        _exit_with_parent()
+    else:
+        _STATE["data"] = cloudpickle.loads(data_bytes)  # type: ignore[arg-type]
+    _STATE["shared"] = spec is not None
 
 
 def _work(idx: int, params: dict) -> TrialOutcome:
     r, err, dur = evaluate(_STATE["fn"], _STATE["data"], params)
+    if err and _STATE["shared"] and "read-only" in err:
+        err = f"{err}\nhint: {READ_ONLY_HINT}"
     return outcome_from_result(idx, r, err, dur)
+
+
+def open_share(data, share_data: bool, on_fallback: Callable[[str], None] | None) -> SharedData | None:
+    """A ``SharedData`` for ``data`` if ``share_data`` and the data qualifies, else None (after telling
+    ``on_fallback`` why, so the run can report it)."""
+    if not share_data:
+        return None
+    try:
+        return SharedData(data)
+    except Unshareable as e:
+        if on_fallback is not None:
+            on_fallback(str(e))
+        return None
 
 
 _POOL_HELP = (
@@ -44,8 +88,8 @@ def _pool_error(orig: BaseException) -> WorkerPoolError:
     return WorkerPoolError(_POOL_HELP.format(orig=f"{type(orig).__name__}: {orig}"))
 
 
-def _timeout_worker(conn, fn_bytes: bytes, data_bytes: bytes) -> None:
-    _init(fn_bytes, data_bytes)
+def _timeout_worker(conn, fn_bytes: bytes, data_bytes: bytes | None, spec: ShareSpec | None = None) -> None:
+    _init(fn_bytes, data_bytes, spec)
     conn.send("ready")
     while True:
         try:
@@ -57,21 +101,26 @@ def _timeout_worker(conn, fn_bytes: bytes, data_bytes: bytes) -> None:
         conn.send(_work(*msg))
 
 
-def run_with_timeout(fn: Callable, data, tasks: list[Task], n_jobs: int, timeout: float) -> Iterator[TrialOutcome]:
+def run_with_timeout(fn: Callable, data, tasks: list[Task], n_jobs: int, timeout: float, *,
+                     share_data: bool = False,
+                     on_fallback: Callable[[str], None] | None = None) -> Iterator[TrialOutcome]:
     """Each worker is a killable process; a trial past its deadline gets its worker killed and respawned.
     The deadline starts when a trial is dispatched to an initialised worker, not at process start."""
     import contextlib
     import multiprocessing as mp
     from multiprocessing.connection import wait
     ctx = mp.get_context("spawn")
-    fn_b, data_b = cloudpickle.dumps(fn), cloudpickle.dumps(data)
+    shared = open_share(data, share_data, on_fallback)
+    fn_b = cloudpickle.dumps(fn)
+    data_b = None if shared is not None else cloudpickle.dumps(data)
+    spec = shared.spec if shared is not None else None
     pending = list(reversed(tasks))
     n_workers = min(n_jobs, len(tasks))
     workers: list[dict] = []
 
     def spawn() -> dict:
         parent, child = ctx.Pipe()
-        proc = ctx.Process(target=_timeout_worker, args=(child, fn_b, data_b), daemon=True)
+        proc = ctx.Process(target=_timeout_worker, args=(child, fn_b, data_b, spec), daemon=True)
         proc.start()
         child.close()
         w = {"proc": proc, "conn": parent, "task": None, "deadline": None, "ready": False}
@@ -149,13 +198,16 @@ def run_with_timeout(fn: Callable, data, tasks: list[Task], n_jobs: int, timeout
     finally:
         for w in workers[:]:
             kill(w)
+        if shared is not None:
+            shared.close()  # after every worker is gone
 
 
 _WINDOW_PER_WORKER = 4
 _MIN_WINDOW = 8
 
 
-def run_pool(fn: Callable, data, tasks: list[Task], n_jobs: int) -> Iterator[TrialOutcome]:
+def run_pool(fn: Callable, data, tasks: list[Task], n_jobs: int, *, share_data: bool = False,
+             on_fallback: Callable[[str], None] | None = None) -> Iterator[TrialOutcome]:
     """Run ``tasks`` on a process pool, yielding each outcome as it finishes.
 
     Only a bounded window of tasks is in flight (a few per worker), so finished results are handed to
@@ -164,8 +216,18 @@ def run_pool(fn: Callable, data, tasks: list[Task], n_jobs: int) -> Iterator[Tri
     """
     workers = min(n_jobs, len(tasks))
     window = max(_MIN_WINDOW, _WINDOW_PER_WORKER * workers)
-    with ProcessPoolExecutor(max_workers=workers, initializer=_init,
-                             initargs=(cloudpickle.dumps(fn), cloudpickle.dumps(data))) as ex:
+    shared = open_share(data, share_data, on_fallback)
+    try:
+        yield from _pooled(fn, data, tasks, workers, window, shared)
+    finally:
+        if shared is not None:
+            shared.close()  # after the executor has shut down (its workers are gone)
+
+
+def _pooled(fn, data, tasks, workers: int, window: int, shared: SharedData | None) -> Iterator[TrialOutcome]:
+    initargs = (cloudpickle.dumps(fn), None, shared.spec) if shared is not None \
+        else (cloudpickle.dumps(fn), cloudpickle.dumps(data), None)
+    with ProcessPoolExecutor(max_workers=workers, initializer=_init, initargs=initargs) as ex:
         inflight: set[Future] = set()
         todo = iter(tasks)
         try:
