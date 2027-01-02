@@ -815,3 +815,40 @@ def test_returns_file_name_uses_a_16_digit_hash(led):
     name = store.returns_file(led, KEY).name
     assert name.removeprefix(KEY + ".").removesuffix(".parquet") == led.con.execute(
         "SELECT returns_sha256 FROM trials").fetchone()[0][:16]
+
+
+@pytest.mark.parametrize("hook", ["count", "manifest"])
+def test_open_racing_the_first_write_is_not_lost_history(tmp_path, monkeypatch, hook):
+    """A second process opening while the first process commits its very first row and sets
+    first_write_done must not see a stale empty count plus a fresh marker as lost history."""
+    from honestsweep.store import integrity, manifest
+    root = tmp_path / "s"
+    Ledger(root).close()  # empty, marker unset
+    real_count, real_read = integrity._trial_count, manifest.read
+    fired = []
+
+    def first_write():
+        fired.append(1)
+        monkeypatch.setattr(integrity, "_trial_count", real_count)
+        monkeypatch.setattr(manifest, "read", real_read)
+        with Ledger(root) as w:
+            w.add(_row(), _ret())  # commits the row and sets the marker
+
+    def stale_count(con):
+        n = real_count(con)
+        if not fired:
+            first_write()
+        return n
+
+    def stale_read(r):
+        body = real_read(r)
+        if not fired:
+            first_write()
+        return body
+
+    if hook == "count":
+        monkeypatch.setattr(integrity, "_trial_count", stale_count)
+    else:
+        monkeypatch.setattr(manifest, "read", stale_read)
+    with Ledger(root) as lg:  # must not raise (before the fix the "count" case raised LedgerLostHistoryError)
+        assert lg.count_rows() == len(fired)  # the count hook cannot fire once the marker is read first
