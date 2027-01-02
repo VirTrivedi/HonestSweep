@@ -40,15 +40,25 @@ def fingerprint(led: Ledger) -> tuple:
             led.external_total(), len(led.annotations()), len(led.code_versions()), len(led.trials()))
 
 
-def approx_equal(a, b) -> bool:
+def approx_equal(a, b, path="") -> bool:
+    """Exact for everything but floats; floats within 1e-6 (numerics of near-collinear series, such as the
+    simple effective N, differ in the last digits across numpy/pandas/BLAS builds and Python versions)."""
     if isinstance(a, dict):
-        return isinstance(b, dict) and a.keys() == b.keys() and all(approx_equal(a[k], b[k]) for k in a)
+        return isinstance(b, dict) and a.keys() == b.keys() and all(approx_equal(a[k], b[k], f"{path}/{k}") for k in a)
     if isinstance(a, list):
         return isinstance(b, list) and len(a) == len(b) and all(
-            approx_equal(x, y) for x, y in zip(a, b, strict=True))
+            approx_equal(x, y, f"{path}[{i}]") for i, (x, y) in enumerate(zip(a, b, strict=True)))
     if isinstance(a, float) and isinstance(b, float):
-        return (math.isnan(a) and math.isnan(b)) or a == pytest.approx(b, rel=1e-9, abs=1e-12)
+        return (math.isnan(a) and math.isnan(b)) or a == pytest.approx(b, rel=1e-6, abs=1e-9)
     return a == b
+
+
+def without_env_mismatch(h: dict) -> dict:
+    """The env.mismatch warning depends on the machine running the test (the fixture records 0.4.0's Python)."""
+    h = dict(h)
+    h["diagnostics"] = [d for d in h["diagnostics"] if d["code"] != "env.mismatch"]
+    h["flags"] = [f for f in h["flags"] if not f.startswith("this ledger was written under a different environment")]
+    return h
 
 
 class Visible(HTMLParser):
@@ -96,9 +106,11 @@ def test_opens_verifies_and_reads_as_before(home):
 
 def test_show_json_is_the_040_result(home, capsys):
     assert main(["show", "study", "--json"]) == 0
-    got = json.loads(capsys.readouterr().out)
-    want = json.loads((FIXTURE / "expected_honest.json").read_text())
-    assert approx_equal(got, want), (got, want)
+    got = without_env_mismatch(json.loads(capsys.readouterr().out))
+    want = without_env_mismatch(json.loads((FIXTURE / "expected_honest.json").read_text()))
+    for key in ("n_trials_raw", "n_trials_ok", "best_params", "verdict_status", "flags"):
+        assert got.get(key) == want.get(key), key  # counts, N, the pick and the verdict wording: exactly
+    assert approx_equal(got, want), [k for k in want if not approx_equal(got.get(k), want[k])]
 
 
 def test_export_is_the_040_export(home, tmp_path):

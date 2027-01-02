@@ -27,7 +27,7 @@ repository root.
 | `src/honestsweep/identity/data.py` | `data_id` (algorithm d1): canonical column-wise bytes, independent of the pandas version and datetime unit. |
 | `src/honestsweep/identity/keys.py` | `cache_key`, `trial_key`, `trial_identity`, `TrialKey`. |
 | `src/honestsweep/store/__init__.py` | The storage layer: exports `Store`, `Ledger` (the SQLite + Parquet store), `home`, `is_safe_key`. Everything outside `store/` reaches storage only through this API. |
-| `src/honestsweep/store/protocol.py` | `Store`: the protocol `Study`, `Results`, the adapters and the CLI depend on. |
+| `src/honestsweep/store/protocol.py` | `Store`: the protocol `Study`, `Results`, the adapters and the CLI depend on. 0.5.0 added `add_proposal` and `proposals`: third-party stores must implement them. |
 | `src/honestsweep/store/sqlite_parquet.py` | `SqliteParquetStore` (`Ledger`): opening and validating a study folder, inserting trials, lookups, reset (moves the folder aside), close. |
 | `src/honestsweep/store/schema.py` | The format-1 DDL: tables, append-only triggers, the column lists. |
 | `src/honestsweep/store/connection.py` | Bounded-wait connect, the `BEGIN IMMEDIATE` write transaction, the read-only (`immutable=1`) open. |

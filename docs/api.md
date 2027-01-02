@@ -185,7 +185,7 @@ Pure functions, no I/O. Every id is prefixed `v1-`.
 
 The storage layer. `Study`, `Results`, the Optuna adapter and the CLI use it only through the `Store`
 protocol (no SQL, no file paths); `Study.ledger` is the open store. One implementation ships,
-`SqliteParquetStore`, also importable as `Ledger`: see [the ledger format](ledger-format.md).
+`SqliteParquetStore`, also importable as `Ledger`: see [the ledger format](ledger-format.md). 0.5.0 adds two methods to `Store`, `add_proposal` and `proposals`: third-party stores must implement them (a store without them fails with `AttributeError` only when a proposal is recorded or listed).
 
 | Name | Meaning |
 |---|---|

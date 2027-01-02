@@ -2,6 +2,7 @@
 and ``analysis.origin`` (grid / optuna / proposed, derived from trials + proposals)."""
 import json
 import sqlite3
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -9,6 +10,7 @@ import pytest
 
 import honestsweep as hs
 from honestsweep.analysis.origin import derive_origin, n_adaptive
+from honestsweep.errors import UsageError
 from honestsweep.store import Ledger
 from honestsweep.store.schema import DDL, PROPOSALS_DDL, TABLES
 from tests.helpers import store as raw
@@ -48,14 +50,15 @@ def test_new_study_has_the_table_and_triggers(study):
 def test_round_trip_and_json(study):
     led = study.ledger
     pid = led.add_proposal("refine", {"n_trials": 3, "last_trial_id": 3, "centre": "k"},
-                           [cfg("k1", n=1.5), cfg("k2", n=np.int64(2))], {"note": "x", "edited": False}, run_id=2)
+                           [cfg("k1", n=1.5), cfg("k2", n=np.int64(2), w=np.array([1.0, 2.0]), t=(1, 2))], {"note": "x", "edited": False}, run_id=2)
     assert pid == 1
     led.add_proposal("extend", {"last_trial_id": 3}, [])
     df = led.proposals()
     assert df["id"].tolist() == [1, 2] and df["kind"].tolist() == ["refine", "extend"]
     assert df["run_id"][0] == 2 and df["run_id"][1] is None or pd.isna(df["run_id"][1])
     assert df["basis"][0] == {"n_trials": 3, "last_trial_id": 3, "centre": "k"}
-    assert df["configs"][0][1] == {"cache_key": "k2", "params": {"n": "2"}, "reason": "midpoint"}  # default=str
+    assert df["configs"][0][1] == {
+        "cache_key": "k2", "params": {"n": 2, "w": [1.0, 2.0], "t": [1, 2]}, "reason": "midpoint"}  # numpy -> plain
     assert df["options"][0] == {"note": "x", "edited": False} and df["options"][1] == {}
     assert df["configs"][1] == [] and df["ts"].notna().all()
     stored = raw.sql(study.root, "SELECT basis FROM proposals WHERE id=1")[0][0]
@@ -78,13 +81,46 @@ def test_append_only(study):
     ("refine", {"x": float("nan")}, []), ("refine", {"x": float("inf")}, []),
 ])
 def test_invalid_proposals_are_refused_and_write_nothing(study, args):
-    with pytest.raises(ValueError):
+    with pytest.raises(UsageError):
         study.ledger.add_proposal(*args)
     assert study.ledger.proposals().empty
 
 
+@pytest.mark.parametrize("params", [{"s": {1, 2}}, {"p": Path("x")}, {(1, 2): 3}, {1: 1, "1": 2},
+                                    {"ts": pd.Timestamp("2020-01-01")}, {"o": object()}])
+def test_values_with_no_json_form_are_refused_not_stringified(study, params):
+    with pytest.raises(UsageError):
+        study.ledger.add_proposal("refine", {}, [{"cache_key": "k", "params": params}])
+    with pytest.raises(UsageError):
+        study.ledger.add_proposal("refine", {"basis": params}, [])
+    assert study.ledger.proposals().empty
+
+
+def test_numpy_nan_and_deep_nesting_are_refused(study):
+    with pytest.raises(UsageError):
+        study.ledger.add_proposal("refine", {"x": np.float64("nan")}, [])
+    deep: object = 1
+    for _ in range(5000):
+        deep = [deep]
+    with pytest.raises(UsageError):
+        study.ledger.add_proposal("refine", {"x": deep}, [])
+
+
+def test_duplicate_cache_keys_bad_run_id_and_size_are_refused(study):
+    led = study.ledger
+    with pytest.raises(UsageError, match="twice"):
+        led.add_proposal("refine", {}, [cfg("k"), cfg("k")])
+    for bad in ("a", 1.5, True):
+        with pytest.raises(UsageError, match="run_id"):
+            led.add_proposal("refine", {}, [cfg("k")], run_id=bad)
+    with pytest.raises(UsageError, match="MiB"):
+        led.add_proposal("refine", {"blob": "x" * (9 * 1024 * 1024)}, [])
+    assert led.proposals().empty
+    assert led.add_proposal("refine", {}, [], run_id=2) == 1
+
+
 def test_options_must_be_a_dict(study):
-    with pytest.raises(ValueError):
+    with pytest.raises(UsageError):
         study.ledger.add_proposal("refine", {}, [], options=[1])
 
 
@@ -111,7 +147,7 @@ def test_a_refused_proposal_does_not_create_the_table_on_an_old_shaped_ledger(tm
     """Validation runs before the write transaction, so a refused call leaves an old ledger unchanged."""
     with Ledger(tmp_path / "s") as led:
         raw.sql(led, "DROP TRIGGER proposals_no_update", "DROP TRIGGER proposals_no_delete", "DROP TABLE proposals")
-        with pytest.raises(ValueError):
+        with pytest.raises(UsageError):
             led.add_proposal("refine", {}, [{"params": 1}])  # refused before any transaction
         names = {r[0] for r in raw.sql(led, "SELECT name FROM sqlite_master WHERE type='table'")}
         assert "proposals" not in names
@@ -174,6 +210,11 @@ def test_optuna_wins_over_proposed_and_is_judged_by_newest_ok_row():
 def test_a_failed_only_key_uses_its_newest_row():
     t = trials([(1, "a", "failed", 2)])
     assert derive_origin(t, None).to_dict() == {"a": "optuna"}
+
+
+def test_the_boundary_is_strict_greater_than():
+    t = trials([(4, "a", "ok", None), (5, "b", "ok", None)])
+    assert derive_origin(t, props((4, ["a", "b"]))).to_dict() == {"a": "grid", "b": "proposed"}
 
 
 def test_any_of_several_proposals_can_label_a_key():

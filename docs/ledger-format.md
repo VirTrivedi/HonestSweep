@@ -237,7 +237,7 @@ ledger whose strategy you want private.
 ### Table `proposals`
 
 Added in honestsweep 0.5.0, additively: the ledger stays **format 1**. One row records that a set of
-configurations was proposed to be run next (`Study.run_proposal`, 0.5.0) and what it was derived
+configurations was proposed to be run next (the proposal feature of 0.5.0) and what it was derived
 from, so an auditor can see which trials were chosen after looking at which results. It is written
 before the proposed trials run, so an interrupted run still shows its intent; which trials actually
 ran is read from `trials`. It never adds a trial and never changes N. Suggestions and robustness
@@ -269,7 +269,7 @@ CREATE TRIGGER proposals_no_delete BEFORE DELETE ON proposals
 | `ts` | TEXT | When the proposal was recorded (`CURRENT_TIMESTAMP`, UTC). |
 | `kind` | TEXT | The kind of proposal, such as `refine`, `extend` or `coarse_to_fine`. |
 | `run_id` | INTEGER | The `run_id` of the run that executed it (the same number as in `trials.run_id`); `NULL` if it was not run by honestsweep. |
-| `basis` | TEXT | JSON object: what it was derived from (`n_trials` at the time, `last_trial_id`, `code_hash`, `data_hash`, the centre `cache_key`, `stage`). |
+| `basis` | TEXT | JSON object (plain JSON only: a value that has no JSON form is refused, never turned into text): what it was derived from (`n_trials` at the time, `last_trial_id`, `code_hash`, `data_hash`, the centre `cache_key`, `stage`). |
 | `configs` | TEXT | JSON list of `{"cache_key", "params", "reason"}`, one per proposed configuration. |
 | `options` | TEXT | JSON object with the options used, `{}` by default. |
 
@@ -280,7 +280,7 @@ transaction of the first proposal that is recorded. `Store.proposals()` returns 
 the table is absent. It is not in the list of tables a format-1 ledger must have, so a ledger without it is valid.
 
 **How origin is derived (not stored).** A configuration's origin is `optuna` if its newest ok row has
-an `optuna_trial`; otherwise `proposed` if a proposal lists its `cache_key` and the key's first row
+an `optuna_trial` (a key that has only failed rows is judged by its newest row instead); otherwise `proposed` if a proposal lists its `cache_key` and the key's first row
 in `trials` has a `trial_id` greater than that proposal's `basis.last_trial_id` (a configuration that was
 already in the ledger when it was proposed keeps its earlier origin); otherwise `grid`.
 

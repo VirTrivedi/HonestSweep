@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import sqlite3
 import uuid
@@ -53,8 +54,43 @@ def _can_write(root: Path) -> bool:
     return os.access(root, os.W_OK) and (not db.exists() or os.access(db, os.W_OK))
 
 
-def _dumps(obj: Any) -> str:
-    return json.dumps(obj, sort_keys=True, default=str, allow_nan=False)
+MAX_PROPOSAL_BYTES = 8 * 1024 * 1024  # one proposal's JSON (basis + configs + options)
+
+
+def _plain(obj: Any, where: str) -> Any:
+    """``obj`` as plain JSON types, or ``UsageError``: nothing is stringified silently.
+
+    numpy scalars become Python numbers, numpy arrays and tuples become lists, dict keys must be
+    ``str``, floats must be finite. Sets, paths, timestamps and other objects are refused, so what a
+    proposal records is exactly what the caller passed.
+    """
+    import numpy as np
+
+    if isinstance(obj, np.generic):
+        obj = obj.item()
+    if obj is None or isinstance(obj, (bool, int, str)):
+        return obj
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise UsageError(f"a proposal must be JSON-serializable: {where} is {obj}")
+        return obj
+    if isinstance(obj, np.ndarray):
+        obj = obj.tolist()
+    if isinstance(obj, (list, tuple)):
+        return [_plain(v, f"{where}[{i}]") for i, v in enumerate(obj)]
+    if isinstance(obj, dict):
+        bad = [k for k in obj if not isinstance(k, str)]
+        if bad:
+            raise UsageError(f"a proposal's dict keys must be strings: {where} has key {bad[0]!r}")
+        return {k: _plain(v, f"{where}.{k}") for k, v in obj.items()}
+    raise UsageError(f"a proposal must be JSON-serializable: {where} is a {type(obj).__name__} ({obj!r:.60})")
+
+
+def _dumps(obj: Any, where: str) -> str:
+    try:
+        return json.dumps(_plain(obj, where), sort_keys=True, allow_nan=False)
+    except RecursionError:
+        raise UsageError(f"a proposal must be JSON-serializable: {where} is nested too deeply") from None
 
 
 def _close_quietly(con: sqlite3.Connection) -> None:
@@ -502,15 +538,21 @@ class SqliteParquetStore:
         """
         if not isinstance(kind, str) or not kind.strip():
             raise UsageError("a proposal needs a non-empty kind")
-        if not isinstance(basis, dict) or not isinstance(options if options is not None else {}, dict):
+        options = {} if options is None else options
+        if not isinstance(basis, dict) or not isinstance(options, dict):
             raise UsageError("a proposal's basis and options must be dicts")
         if not isinstance(configs, list) or not all(isinstance(c, dict) and isinstance(c.get("cache_key"), str)
                                                     for c in configs):
             raise UsageError("a proposal's configs must be a list of dicts, each with a 'cache_key'")
-        try:
-            args = (kind, run_id, _dumps(basis), _dumps(configs), _dumps(options or {}))
-        except ValueError as e:  # NaN or infinity: not valid JSON
-            raise UsageError(f"a proposal must be JSON-serializable ({e})") from None
+        keys = [c["cache_key"] for c in configs]
+        if len(set(keys)) != len(keys):
+            raise UsageError("a proposal lists the same cache_key twice; deduplicate its configs first")
+        if run_id is not None and (isinstance(run_id, bool) or not isinstance(run_id, int)):
+            raise UsageError(f"a proposal's run_id must be an int or None, not {run_id!r}")
+        args = (kind, run_id, _dumps(basis, "basis"), _dumps(configs, "configs"), _dumps(options, "options"))
+        if sum(len(a) for a in args if isinstance(a, str)) > MAX_PROPOSAL_BYTES:
+            raise UsageError(f"a proposal is larger than {MAX_PROPOSAL_BYTES // (1024 * 1024)} MiB; "
+                             "propose fewer configurations")
         with self._txn() as con:
             for stmt in PROPOSALS_DDL:
                 con.execute(stmt)
@@ -575,8 +617,9 @@ class SqliteParquetStore:
         """Move the whole study folder aside to ``<study>.reset-<timestamp>`` and start a new, empty one.
 
         Nothing is deleted. The external-trial declarations, annotations and event log are carried
-        over to the new ledger, which logs a ``study reset`` event. ``proposals`` is not carried: it refers to trials of the history that moved. Other handles or processes that
-        have the study open are refused at their next write ("reset or moved while open"). Returns
+        over to the new ledger, which logs a ``study reset`` event. ``proposals`` is not carried: it
+        refers to trials of the history that moved. Other handles or processes that have the study
+        open are refused at their next write ("reset or moved while open"). Returns
         the folder the old history now lives in.
         """
         self._writable()
