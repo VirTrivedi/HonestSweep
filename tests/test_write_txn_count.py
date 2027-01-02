@@ -1,4 +1,6 @@
 """run_proposed pays only the write transactions it needs (read first, write only when needed)."""
+import sys
+
 import pytest
 
 from honestsweep.errors import LedgerError
@@ -55,13 +57,17 @@ def test_set_meta_still_changes_value_and_guards_reset(tmp_path, data):
     assert s.ledger.get_meta("k") == "2"
     other = mk(tmp_path, data, S.momentum)  # a second handle on the same study
     other.ledger.set_meta("k", 2)
+    if sys.platform == "win32":  # a folder cannot be moved while a stale handle holds ledger.sqlite open:
+        other.ledger._con.close()  # release its file locks but keep the handle, so the guard is what is tested
     s.ledger.reset()
-    with pytest.raises(LedgerError):
+    with pytest.raises(LedgerError, match="reset or moved while this handle was open"):
         other.ledger.set_meta("k", 2)  # same value, but the handle is stale: still refused
     with pytest.raises(LedgerError):
         other.ledger.add_code_version("abc", "src")
     with pytest.raises(LedgerError):
         other.ledger.record_env()
+    other.ledger.close()
+    s.ledger.close()
 
 
 def test_record_env_fills_missing_keys_on_empty_ledger(tmp_path, data):
