@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 from functools import lru_cache
@@ -39,8 +40,26 @@ def _mount_table_linux() -> list[tuple[str, str]]:
     return parse_proc_mounts(Path("/proc/mounts").read_text(encoding="utf-8", errors="replace"))
 
 
+def _mount_executable() -> str | None:
+    """The ``mount`` program: on PATH if there, else the standard system locations.
+
+    A bare ``mount`` fails with FileNotFoundError when PATH lacks /sbin (cron, some IDE
+    terminals, minimal containers), which would read as "local" and hide a network filesystem.
+    """
+    found = shutil.which("mount")
+    if found:
+        return found
+    for candidate in ("/sbin/mount", "/usr/sbin/mount"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
 def _mount_table_darwin() -> list[tuple[str, str]]:
-    text = subprocess.run(["mount"], capture_output=True, text=True, timeout=5, check=False).stdout
+    exe = _mount_executable()
+    if exe is None:
+        return []
+    text = subprocess.run([exe], capture_output=True, text=True, timeout=5, check=False).stdout
     out = []
     for line in text.splitlines():  # "//u@host/share on /Volumes/x (smbfs, nodev, ...)"
         if " on " in line and line.rstrip().endswith(")") and "(" in line:
