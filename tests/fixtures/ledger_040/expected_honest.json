@@ -1,0 +1,75 @@
+{
+  "best_params": {
+    "a": 1,
+    "b": 2
+  },
+  "best_sharpe": -0.15875051567805692,
+  "best_sharpe_ann": -2.5200863099243938,
+  "n_trials_raw": 13,
+  "n_trials_ok": 6,
+  "n_trials_effective": 1.0,
+  "n_trials_effective_simple": 1.000000000000001,
+  "var_sharpe": 2.7833161855144233e-05,
+  "psr": 0.11168641996443246,
+  "dsr_raw_n": 0.09912858593244417,
+  "dsr_effective_n": 0.11168641996443246,
+  "pbo": 0.0,
+  "mintrl_periods": null,
+  "mintrl_years": null,
+  "verdict": "best Sharpe -2.52 (annualized) after 13 trials (4 run externally); deflated Sharpe probability 0.10; probability of backtest overfitting 0.00: likely overfit",
+  "n_trials_external": 4,
+  "best_autocorr_lag1": 0.015116335360184908,
+  "best_autocorr_vif": 2.1105056521667547,
+  "autocorr_warning": true,
+  "n_data_windows": 1,
+  "n_trials_multi_window": 0,
+  "diagnostics": [
+    {
+      "code": "dsr.below_threshold",
+      "severity": "caution",
+      "message": "deflated Sharpe probability 0.10 < 0.95 at N=13",
+      "details": {
+        "dsr": 0.09912858593244417,
+        "n": 13,
+        "threshold": 0.95
+      }
+    },
+    {
+      "code": "n.few_trials",
+      "severity": "caution",
+      "message": "few trials: statistics are rough",
+      "details": {
+        "n_ok": 6
+      }
+    },
+    {
+      "code": "n.external",
+      "severity": "info",
+      "message": "4 external trials count toward raw N only; effective N is estimated from locally recorded trials",
+      "details": {
+        "n": 4
+      }
+    },
+    {
+      "code": "autocorr.high",
+      "severity": "caution",
+      "message": "caution: the best trial's returns are autocorrelated (lag-1 0.02, variance inflation factor 2.1 > 2); PSR and DSR as implemented here assume independent returns, so the deflated Sharpe probability is probably overconfident (verdict unchanged)",
+      "details": {
+        "lag1": 0.015116335360184908,
+        "vif": 2.1105056521667547,
+        "threshold": 2.0
+      }
+    }
+  ],
+  "flags": [
+    "deflated Sharpe probability 0.10 < 0.95 at N=13",
+    "few trials: statistics are rough",
+    "4 external trials count toward raw N only; effective N is estimated from locally recorded trials",
+    "caution: the best trial's returns are autocorrelated (lag-1 0.02, variance inflation factor 2.1 > 2); PSR and DSR as implemented here assume independent returns, so the deflated Sharpe probability is probably overconfident (verdict unchanged)"
+  ],
+  "verdict_status": "likely_overfit",
+  "policy": {
+    "name": "threshold",
+    "version": 1
+  }
+}

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import sqlite3
 import uuid
@@ -29,7 +30,13 @@ import pandas as pd
 
 from .. import diagnostics as dg
 from ..diagnostics import Diagnostic
-from ..errors import LedgerCorruptError, LedgerError, LedgerReadOnlyError, LedgerVersionError
+from ..errors import (
+    LedgerCorruptError,
+    LedgerError,
+    LedgerReadOnlyError,
+    LedgerVersionError,
+    UsageError,
+)
 from . import env as _env
 from . import manifest
 from . import returns as rfiles
@@ -39,7 +46,7 @@ from .integrity import IntegrityReport, check_not_emptied, verify
 from .layout import DB_NAME, is_safe_key, retry_permission
 from .prune import DEFAULT_MIN_AGE, PruneReport
 from .prune import prune as _prune
-from .schema import DDL, INSERT_COLUMNS, ROW_COLUMNS, SCHEMA_VERSION, TABLES
+from .schema import DDL, INSERT_COLUMNS, PROPOSALS_DDL, ROW_COLUMNS, SCHEMA_VERSION, TABLES
 
 _IN_CHUNK = 500  # cache keys per ``IN (...)`` query
 
@@ -47,6 +54,45 @@ _IN_CHUNK = 500  # cache keys per ``IN (...)`` query
 def _can_write(root: Path) -> bool:
     db = root / DB_NAME
     return os.access(root, os.W_OK) and (not db.exists() or os.access(db, os.W_OK))
+
+
+MAX_PROPOSAL_BYTES = 8 * 1024 * 1024  # one proposal's JSON (basis + configs + options)
+
+
+def _plain(obj: Any, where: str) -> Any:
+    """``obj`` as plain JSON types, or ``UsageError``: nothing is stringified silently.
+
+    numpy scalars become Python numbers, numpy arrays and tuples become lists, dict keys must be
+    ``str``, floats must be finite. Sets, paths, timestamps and other objects are refused, so what a
+    proposal records is exactly what the caller passed.
+    """
+    import numpy as np
+
+    if isinstance(obj, np.generic):
+        obj = obj.item()
+    if obj is None or isinstance(obj, (bool, int, str)):
+        return obj
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise UsageError(f"a proposal must be JSON-serializable: {where} is {obj}")
+        return obj
+    if isinstance(obj, np.ndarray):
+        obj = obj.tolist()
+    if isinstance(obj, (list, tuple)):
+        return [_plain(v, f"{where}[{i}]") for i, v in enumerate(obj)]
+    if isinstance(obj, dict):
+        bad = [k for k in obj if not isinstance(k, str)]
+        if bad:
+            raise UsageError(f"a proposal's dict keys must be strings: {where} has key {bad[0]!r}")
+        return {k: _plain(v, f"{where}.{k}") for k, v in obj.items()}
+    raise UsageError(f"a proposal must be JSON-serializable: {where} is a {type(obj).__name__} ({obj!r:.60})")
+
+
+def _dumps(obj: Any, where: str) -> str:
+    try:
+        return json.dumps(_plain(obj, where), sort_keys=True, allow_nan=False)
+    except RecursionError:
+        raise UsageError(f"a proposal must be JSON-serializable: {where} is nested too deeply") from None
 
 
 def _close_quietly(con: sqlite3.Connection) -> None:
@@ -493,6 +539,55 @@ class SqliteParquetStore:
         df["tags"] = df["tags"].map(json.loads)
         return df
 
+    # -- proposals (0.5.0) -----------------------------------------------------------
+    def add_proposal(self, kind: str, basis: dict, configs: list[dict], options: dict | None = None,
+                     run_id: int | None = None) -> int:
+        """Record that a set of configurations was proposed (and is about to run); returns the row id.
+
+        ``configs`` is a list of ``{"cache_key", "params", "reason"}`` dicts, ``basis`` the JSON-able
+        facts it was derived from (``n_trials``, ``last_trial_id``, ``code_hash``, ``data_hash``,
+        centre, stage). Append-only, like ``trials``. A ledger written by 0.4.x has no ``proposals``
+        table: it is created here, in this write transaction (``CREATE ... IF NOT EXISTS``, so two
+        processes racing to be first are fine), and nowhere else. This adds no trial and changes no N.
+        """
+        if not isinstance(kind, str) or not kind.strip():
+            raise UsageError("a proposal needs a non-empty kind")
+        options = {} if options is None else options
+        if not isinstance(basis, dict) or not isinstance(options, dict):
+            raise UsageError("a proposal's basis and options must be dicts")
+        if not isinstance(configs, list) or not all(isinstance(c, dict) and isinstance(c.get("cache_key"), str)
+                                                    for c in configs):
+            raise UsageError("a proposal's configs must be a list of dicts, each with a 'cache_key'")
+        keys = [c["cache_key"] for c in configs]
+        if len(set(keys)) != len(keys):
+            raise UsageError("a proposal lists the same cache_key twice; deduplicate its configs first")
+        if run_id is not None and (isinstance(run_id, bool) or not isinstance(run_id, int)):
+            raise UsageError(f"a proposal's run_id must be an int or None, not {run_id!r}")
+        args = (kind, run_id, _dumps(basis, "basis"), _dumps(configs, "configs"), _dumps(options, "options"))
+        if sum(len(a) for a in args if isinstance(a, str)) > MAX_PROPOSAL_BYTES:
+            raise UsageError(f"a proposal is larger than {MAX_PROPOSAL_BYTES // (1024 * 1024)} MiB; "
+                             "propose fewer configurations")
+        with self._txn() as con:
+            for stmt in PROPOSALS_DDL:
+                con.execute(stmt)
+            cur = con.execute("INSERT INTO proposals (kind, run_id, basis, configs, options) "
+                              "VALUES (?, ?, ?, ?, ?)", args)
+        return cur.lastrowid  # type: ignore[return-value]
+
+    def proposals(self) -> pd.DataFrame:
+        """id, ts, kind, run_id, basis (dict), configs (list of dicts), options (dict), oldest first.
+
+        An empty frame with those columns when the study has no ``proposals`` table (a 0.4.x ledger
+        nobody has proposed into), including on a read-only open. Reading never creates the table.
+        """
+        cols = ["id", "ts", "kind", "run_id", "basis", "configs", "options"]
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='proposals'").fetchone() is None:
+            return pd.DataFrame({c: pd.Series(dtype=object) for c in cols})
+        df = pd.read_sql_query(f"SELECT {', '.join(cols)} FROM proposals ORDER BY id", self.con)
+        for c in ("basis", "configs", "options"):
+            df[c] = df[c].map(json.loads)
+        return df
+
     # -- environment record (written once, when the ledger gets its first trial) ----
     def record_env(self) -> None:
         """Remember which Python / pandas / numpy / honestsweep wrote this study.
@@ -536,8 +631,9 @@ class SqliteParquetStore:
         """Move the whole study folder aside to ``<study>.reset-<timestamp>`` and start a new, empty one.
 
         Nothing is deleted. The external-trial declarations, annotations and event log are carried
-        over to the new ledger, which logs a ``study reset`` event. Other handles or processes that
-        have the study open are refused at their next write ("reset or moved while open"). Returns
+        over to the new ledger, which logs a ``study reset`` event. ``proposals`` is not carried: it
+        refers to trials of the history that moved. Other handles or processes that have the study
+        open are refused at their next write ("reset or moved while open"). Returns
         the folder the old history now lives in.
         """
         self._writable()

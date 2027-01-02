@@ -27,7 +27,7 @@ repository root.
 | `src/honestsweep/identity/data.py` | `data_id` (algorithm d1): canonical column-wise bytes, independent of the pandas version and datetime unit. |
 | `src/honestsweep/identity/keys.py` | `cache_key`, `trial_key`, `trial_identity`, `TrialKey`. |
 | `src/honestsweep/store/__init__.py` | The storage layer: exports `Store`, `Ledger` (the SQLite + Parquet store), `home`, `is_safe_key`. Everything outside `store/` reaches storage only through this API. |
-| `src/honestsweep/store/protocol.py` | `Store`: the protocol `Study`, `Results`, the adapters and the CLI depend on. |
+| `src/honestsweep/store/protocol.py` | `Store`: the protocol `Study`, `Results`, the adapters and the CLI depend on. 0.5.0 added `add_proposal` and `proposals`: third-party stores must implement them. |
 | `src/honestsweep/store/sqlite_parquet.py` | `SqliteParquetStore` (`Ledger`): opening and validating a study folder, inserting trials, lookups, reset (moves the folder aside), close. |
 | `src/honestsweep/store/schema.py` | The format-1 DDL: tables, append-only triggers, the column lists. |
 | `src/honestsweep/store/connection.py` | Bounded-wait connect, the `BEGIN IMMEDIATE` write transaction, the read-only (`immutable=1`) open. |
@@ -44,6 +44,7 @@ repository root.
 | `src/honestsweep/analysis/evidence.py` | `Evidence` (frozen measured numbers and measurement diagnostics) and `compute_evidence`. No thresholds. |
 | `src/honestsweep/analysis/verdict.py` | `Policy`, `ThresholdPolicyV1` (the 0.95 and 0.5 thresholds, defined once), `Verdict` and `render_verdict` (the only verdict text). |
 | `src/honestsweep/analysis/honest.py` | `Honest`, the flat backward-compatible view of an `Evidence` and a `Verdict`. |
+| `src/honestsweep/analysis/origin.py` | `derive_origin`: whether each configuration came from the grid, Optuna or a recorded proposal, derived from the trials and proposals frames (0.5.0). Labels only; never changes a count. |
 | `src/honestsweep/backends/base.py` | The `Backend` protocol, `Capabilities`, `TrialOutcome` (index, returns, error, duration, `kind`) and `check_timeout`. |
 | `src/honestsweep/backends/worker.py` | `evaluate`: the per-trial function every backend shares. |
 | `src/honestsweep/backends/serial.py` | `SerialBackend` / `run_serial`: one trial after another in the calling process. |
