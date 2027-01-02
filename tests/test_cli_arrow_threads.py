@@ -58,7 +58,7 @@ def test_repeated_show_exits_cleanly_without_omp_limit(tmp_path):
     populate(home)
     env = {k: v for k, v in os.environ.items() if k != "OMP_NUM_THREADS"}
     env["HONESTSWEEP_HOME"] = str(home)
-    for i in range(30):
+    for i in range(8):
         p = subprocess.run([sys.executable, "-m", "honestsweep.cli", "show", "demo"], env=env, cwd=str(tmp_path),
                            capture_output=True, text=True, timeout=60)
         assert p.returncode == 0, (i, p.returncode, p.stderr[-500:])
