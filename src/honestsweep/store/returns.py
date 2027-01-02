@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import json
 import os
 import re
 import uuid
@@ -137,6 +138,36 @@ def read_checked(path: Path, n_obs: int | None, sha256: str | None) -> pd.Series
     if n_obs is not None and len(s) != n_obs:
         raise _bad(path, f"has {len(s)} rows but the ledger recorded {n_obs}")
     return s
+
+
+def read_checked_values(path: Path, n_obs: int | None, sha256: str | None):
+    """Like ``read_checked`` (same checksum, row-count and unreadable-file errors) but returns
+    ``(values, index_meta, index_table)``: the float64 ``returns`` as a numpy array (nulls as NaN),
+    the pandas ``index_columns`` description (it holds a RangeIndex's start/stop/step) and the other
+    stored columns as a ``pyarrow.Table`` (the index), skipping pandas. Returns ``None`` when the
+    ``returns`` column is not float64, so the caller can take the pandas path."""
+    raw = path.read_bytes()
+    if sha256 is not None and hashlib.sha256(raw).hexdigest() != sha256:
+        raise _bad(path, "does not match the checksum recorded in the ledger (it was modified or "
+                   "truncated after it was written)")
+    try:
+        table = pq.read_table(io.BytesIO(raw))
+    except (ValueError, pa.ArrowException) as e:
+        raise _bad(path, f"cannot be read as returns ({type(e).__name__}: {e})") from None
+    if "returns" not in table.schema.names:  # the text pd.read_parquet(...)["returns"] gives
+        raise _bad(path, "cannot be read as returns (KeyError: 'returns')")
+    col = table.column("returns")
+    if n_obs is not None and len(col) != n_obs:
+        raise _bad(path, f"has {len(col)} rows but the ledger recorded {n_obs}")
+    if col.type != pa.float64():
+        return None
+    meta = (table.schema.metadata or {}).get(b"pandas")
+    try:
+        index_meta = json.dumps(json.loads(meta).get("index_columns")) if meta else None
+    except ValueError:
+        return None
+    rest = table.select([n for n in table.schema.names if n != "returns"])
+    return col.to_numpy(), index_meta, rest
 
 
 def _bad(path: Path, what: str) -> LedgerCorruptError:

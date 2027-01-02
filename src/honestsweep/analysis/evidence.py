@@ -104,19 +104,19 @@ def compute_evidence(snap: Snapshot, S: int = 16, seed: int = 0) -> Evidence:
     sharpes = ok["sharpe"].to_numpy()
     var_all = float(np.var(sharpes, ddof=1)) if len(sharpes) > 1 else 0.0
 
-    mat = snap.returns_matrix()
+    mat = snap.matrix()  # shared, not modified here; the clustering and CSCV are computed once per snapshot
     n_eff = n_eff_simple = pbo = None
     var_eff = var_all
     if mat.shape[1] >= 3 and len(mat) >= 10:
-        k, labels, _ = st.effective_n_clustering(mat, seed=seed)
+        k, labels, _ = snap.clustering(seed)
         n_eff = float(k)
         reps = st.cluster_representatives(mat, labels)
         rs = np.array([st.sharpe(reps[c]) for c in reps.columns])
         if len(rs) > 1:
             var_eff = float(np.var(rs, ddof=1))
-        n_eff_simple = float(st.effective_n_fallback(mat))
+        n_eff_simple = snap.n_eff_simple()
     if mat.shape[1] >= 2 and len(mat) >= 4:
-        pbo = float(st.cscv(mat, S=S, seed=seed).pbo)
+        pbo = float(snap.cscv(S, seed).pbo)
 
     psr0 = st.psr(sr, T, skew, kurt, 0.0)
     dsr_raw = st.dsr(sr, T, skew, kurt, n_raw, var_all)
