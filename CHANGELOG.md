@@ -4,6 +4,45 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2027-01-02
+
+0.4.0 is a performance release. The statistics, the verdict rules and their thresholds, ledger
+format 1 and the public API are unchanged, and there are no API breaks. Where a number can differ
+from 0.3.0 it is listed under "Differences from 0.3.0 you may notice" below. Timings were measured
+on one Apple-silicon Mac that was often busy with other jobs, so read them as ratios, not
+promises; Linux and Windows were not measured.
+
+### Changed
+- Faster start: `import honestsweep`, every CLI command and every pool worker no longer import scikit-learn or `scipy.stats` until they are used. `import honestsweep` went from 2.5 s to 0.74 s, `honestsweep --version` from 2.3 s to 0.74 s, and starting a pool of 4 workers from 5.1 s to 1.6 s. The cost moves to the first `honest()` or `report()` call; whole-process times for `show` and `report` are not worse. (#102)
+- Cheaper per-trial recording: skew and kurtosis are computed in NumPy (about 0.5 ms to 0.05 ms per 1,000 values), and a returns file is encoded in memory, written once and hashed from the bytes that were written (no re-read). Measured per-trial library time is about 1.2x to 2.1x lower for cheap strategies (for example 2.46 to 1.45 ms per trial at 10,000 trials, serial). (#103)
+- `Study.run` with `n_jobs` above 1 keeps a bounded window of tasks in flight (4 per worker, at least 8) instead of one future per task for the whole run. At 10,000 trials with 4 workers, peak memory of the parent went from 471 MB to 238 MB, and closing the run early cancels at most one window. (#103)
+- `honest()` and `report()` share one analysis per snapshot. The returns matrix, CSCV, the clustering and the simple effective N are built once, so `Results.report()` and `honestsweep report` no longer redo the CSCV and clustering that `honest()` just ran. CSCV, the simple effective N and the assignment of non-sampled trials to clusters are vectorised, and trial returns are read straight into one preallocated array. At 10,000 trials (synthetic ledger, T = 1000): `honest()` plus `report()` together about 2x faster, `honest()` alone 38 s to 19 s, a fresh `report()` 66 s to 19 s, and peak memory 3.1 GB to 0.95 GB (it no longer grows with N squared). Ledgers where KMeans dominates see little change in `honest()` alone. (#105)
+- `Study.honest()` keeps its `Results` between calls (until `reset()` or `close()`, or the ledger changes), so a second call or another `S` does not re-read the Parquet files or recompute what did not change. On a 1,000-trial ledger a repeat `honest()` went from 3.9 s to 0.00 s and `honest(S=8)` from 3.9 s to 0.01 s. Its emptiness check uses a new `Ledger.has_ok_rows` (`SELECT EXISTS`) instead of loading the trials table. `Study.results()` still returns a new object on every call. (#106)
+- The KMeans and silhouette search in the effective-N clustering runs on one OpenMP thread and uses one precomputed distance matrix (while the sample is at most 3,000 columns). On the benchmark that is up to about 1.5x faster in wall time and 8x to 13x less CPU time; under heavy machine load the wall time was no better. threadpoolctl comes in through scikit-learn's own requirement: it is not listed in honestsweep's dependencies and there is no new direct dependency. If it cannot be used, the search runs unlimited and gives the same result. (#106)
+- `running_curve` (the report's curve chart) is linear instead of quadratic: 0.83 s to 1.3 ms at 10,000 trials, 5.9 s to 5.8 ms at 50,000. (#104)
+- Optuna and `Study.run_proposed` use 1 write transaction for the run id plus 1 per new trial, instead of 5 per call (about 5.4 to 3.2 ms per trial for a seeded 150-trial TPE run, serial). `add_code_version`, `set_meta` and `record_env` read first and only open a write transaction when there is something to write. (#104)
+- The Ray backend puts the strategy function in the object store once instead of once per task (24-25 ms to 16-18 ms per task in a test with a 20 MB closure). (#104)
+- `honestsweep verify` reads each returns file once (0.093 to 0.077 ms per file); its report is unchanged. (#104)
+- Parquet returns files are written with Snappy compression and without dictionary encoding. They are about 13% smaller, carry the same schema and pandas index metadata, and are read identically by 0.3.0 and 0.4.0. The ledger format stays 1. (#103)
+
+### Fixed
+- Network-filesystem detection on macOS: the mount table was read by running a bare `mount`, which fails when `/sbin` is not on `PATH` (and the study was then treated as local). It now uses `shutil.which("mount")`, then `/sbin/mount` and `/usr/sbin/mount`, without a shell. (#104)
+
+### Differences from 0.3.0 you may notice
+- `n_trials_effective_simple` (a diagnostic, computed from the raw trial count) can differ from the 0.3.0 value by at most 1 ulp (at most about 3e-16 relative), because its summation order changed. In a comparison of 44 seeded ledgers, 16 of about 1.15 million compared floats differed, all of this kind. The verdict rules (DSR with raw N, PBO), PBO and all other fields were bit-identical in that comparison. (#105)
+- Skew and kurtosis recorded for each trial are computed in NumPy instead of scipy. A 36-sweep comparison (1,263 rows, including `honest()` output) found no difference, but on random inputs they can differ from scipy by about 2e-16 relative, rarely. (#103)
+- Cluster labels are identical to 0.3.0 except in rare exact ties: in 2 of about 480 seeded test matrices the number of clusters matched but the labels differed. Labels no longer depend on the number of CPU cores, because KMeans now runs single-threaded (the old loop gave core-count-dependent results). (#106)
+- A forced rerun (`force=True`) of a key that already exists in a ledger written by 0.3.0 writes a second returns file whose checksum differs (dictionary encoding is off), so `verify` lists the 0.3.0 file as superseded, as it does for any forced rerun. This is not an error. (#103)
+- `set_meta` skips a write when the stored value is identical. Two processes that race with different `periods_per_year` values no longer always leave the last writer's value. (#104)
+- Returns files hold the same data, and existing 0.3.0 ledgers open, verify and read unchanged next to new files. Nothing in a ledger is migrated.
+
+### For developers of storage backends
+- `has_ok_rows(code_hash, data_hash) -> bool` was added to the `Store` protocol. A third-party store must implement it, or `Study.honest()` will fail on it. `Ledger` (`SqliteParquetStore`) implements it. (#106)
+
+### Added
+- `Ledger.has_ok_rows(code_hash, data_hash)`, listed in the API reference. (#106)
+- New tests for the lazy imports, the NumPy moments, the returns format (including a real ledger written by 0.3.0), the pool window, the write-transaction counts, the analysis equivalence checks and the `Study.honest()` cache. (#102, #103, #104, #105, #106)
+
 ## [0.3.0] - 2027-01-01
 
 0.3.0 reorganises the package into layers (errors, identity, storage, execution, analysis, report,
