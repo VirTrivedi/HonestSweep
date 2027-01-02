@@ -9,6 +9,7 @@ from pathlib import Path
 DB_NAME = "ledger.sqlite"
 MANIFEST_NAME = "manifest.json"
 RETURNS_DIR = "returns"
+PRUNED_DIR = "returns-pruned"
 
 _SAFE_KEY = re.compile(r"[A-Za-z0-9_-]{1,128}")
 

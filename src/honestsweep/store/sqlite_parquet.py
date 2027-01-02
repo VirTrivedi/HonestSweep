@@ -44,6 +44,8 @@ from .connection import _is_busy, open_immutable, open_rw, write_txn
 from .fs import network_fs
 from .integrity import IntegrityReport, check_not_emptied, verify
 from .layout import DB_NAME, is_safe_key, retry_permission
+from .prune import DEFAULT_MIN_AGE, PruneReport
+from .prune import prune as _prune
 from .schema import DDL, INSERT_COLUMNS, PROPOSALS_DDL, ROW_COLUMNS, SCHEMA_VERSION, TABLES
 
 _IN_CHUNK = 500  # cache keys per ``IN (...)`` query
@@ -486,6 +488,18 @@ class SqliteParquetStore:
     def verify(self) -> IntegrityReport:
         """Check every ok trial's returns file against its row (existence, length, SHA-256)."""
         return verify(self.con, self.root)
+
+    def prune(self, *, orphans: bool = False, superseded: bool = False, min_age: float = DEFAULT_MIN_AGE,
+              apply: bool = False, delete: bool = False) -> PruneReport:
+        """Move orphan and/or superseded returns files to ``returns-pruned/<UTC timestamp>/``.
+
+        A dry run (the default) lists what would move and changes nothing; with neither ``orphans`` nor
+        ``superseded`` it considers both, but ``apply=True`` needs a category named. ``delete=True``
+        (needs ``apply``) removes the files for good instead. Files younger than ``min_age`` seconds are
+        skipped, a ledger with no rows is refused, and a file named by the newest ok row of any cache
+        key is never touched. No ledger row is changed; one ``events`` row records what was done.
+        See ``honestsweep.store.prune`` for the full list of guarantees."""
+        return _prune(self, orphans=orphans, superseded=superseded, min_age=min_age, apply=apply, delete=delete)
 
     # -- strategy source, external trials, annotations -----------------------------
     def add_code_version(self, code_hash: str, source: str) -> None:

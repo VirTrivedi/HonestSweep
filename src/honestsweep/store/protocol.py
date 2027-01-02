@@ -14,6 +14,7 @@ import pandas as pd
 
 from ..diagnostics import Diagnostic
 from .integrity import IntegrityReport
+from .prune import PruneReport
 
 
 class Store(Protocol):
@@ -45,6 +46,8 @@ class Store(Protocol):
     # returns
     def load_returns(self, cache_key: str) -> pd.Series: ...
     def verify(self) -> IntegrityReport: ...
+    def prune(self, *, orphans: bool = False, superseded: bool = False, min_age: float = 3600.0,
+              apply: bool = False, delete: bool = False) -> PruneReport: ...
 
     # strategy source, external trials, annotations, proposals, events, meta
     def add_code_version(self, code_hash: str, source: str) -> None: ...
